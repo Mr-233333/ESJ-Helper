@@ -1,0 +1,970 @@
+// ==UserScript==
+// @name         ESJ Helper：一键导出小说全文，支持多种设置
+// @namespace    esjzone-txt
+// @version      2.2.3
+// @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
+// @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
+// @license      MIT
+// @match        https://www.esjzone.one/detail/*.html
+// @match        http://www.esjzone.one/detail/*.html
+// @match        http://www.esjzone.cc/detail/*.html
+// @match        https://www.esjzone.cc/detail/*.html
+// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
+// @grant        unsafeWindow
+// @connect      *
+// @run-at       document-idle
+// ==/UserScript==
+
+/*
+ * ESJ Helper is a modified version of ESJ Zone Novel Exporter (TXT/EPUB) v2.0.1.
+ * Original script by kaimenzzz: https://greasyfork.org/scripts/592759
+ * Generative AI assisted the fork's development, testing, and documentation.
+ *
+ * The MIT License (MIT)
+ *
+ * Copyright (c) 2026 kaimenzzz (original script)
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
+
+(function () {
+  'use strict';
+
+  // ---------- 配置 ----------
+  const CONCURRENCY = 3;      // 并发抓取章节数
+  const REQUEST_DELAY = 250;  // 请求间隔(毫秒)
+  const RETRY = 3;            // 单章失败重试次数
+  const COVER_TIMEOUT = 8000; // 单次封面请求的超时时间(毫秒)
+  const SITE_HOSTS = new Set(['www.esjzone.one', 'www.esjzone.cc']);
+  const COVER_IMAGE = { id: 'cover-image', href: 'images/cover.jpg', type: 'image/jpeg' };
+  const COVER_PAGE = { id: 'cover-page', href: 'cover.xhtml', title: '封面' };
+
+  // ---------- 工具函数 ----------
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+  function getBookInfo() {
+    const heading = document.querySelector('.book-detail h2')?.textContent.trim();
+    const title = heading || (document.title || '')
+      .replace(/\s*-\s*(?:[輕轻]小[說说]\s*-\s*)?ESJ\s*Zone\s*$/i, '')
+      .replace(/\s+-\s+.*\|\|\s*https?:\/\/[^/\s]+\/forum\/\S+\s*$/i, '')
+      .trim() || 'esjzone_novel';
+
+    const authorLabel = /^作者\s*[:：]\s*/;
+    const authorRow = Array.from(document.querySelectorAll('ul.book-detail > li'))
+      .map(row => row.textContent.replace(/\s+/g, ' ').trim())
+      .find(text => authorLabel.test(text));
+    const author = authorRow?.replace(authorLabel, '') || '';
+    return { title, author };
+  }
+
+  function collectChapters() {
+    const chapters = [];
+    const extras = [];
+    const extraTitle = /^[【\[]?(?:人物插[图圖]|插[图圖]|封面|人物[设設]定|角色[设設]定|角色映像|公告)(?:[】\]\s：:（(]|$)/;
+    document.querySelectorAll('#chapterList a[href*="/forum/"]').forEach(a => {
+      const title = (a.textContent.trim() || a.getAttribute('data-title') || '').trim();
+      if (!title) return;
+      let url;
+      try { url = new URL(a.href); } catch { return; }
+      url.hash = '';
+      // 目录里的另一站链接改用当前站点，沿用当前页面的登录状态。
+      const chapterUrl = SITE_HOSTS.has(url.hostname) && ['https:', 'http:'].includes(url.protocol)
+        ? location.origin + url.pathname + url.search
+        : url.href;
+      const entry = { title, url: chapterUrl };
+      const group = extraTitle.test(title) ? extras : chapters;
+      group.push(entry);
+    });
+    return chapters.length ? { chapters, extras } : { chapters: extras, extras: [] };
+  }
+
+  let conversionTables;
+
+  function makeConversionMap(source, target) {
+    const map = new Map();
+    for (let i = 0; i < source.length; i++) {
+      if (source.charCodeAt(i) > 10000 && !map.has(source[i])) map.set(source[i], target[i]);
+    }
+    return map;
+  }
+
+  async function loadConversionTables() {
+    const response = await fetch(new URL('/assets/js/chinese_convert.js', location.origin), {
+      credentials: 'same-origin'
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const script = await response.text();
+    // 只读取网页转换脚本里的字符表，兼容无法访问网页变量的脚本管理器。
+    const simplified = /\bfunction\s+JTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
+    const traditional = /\bfunction\s+FTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
+    if (!simplified || simplified.length !== traditional?.length) throw new Error('無法讀取站內簡繁字表');
+    return {
+      simplified: makeConversionMap(traditional, simplified),
+      traditional: makeConversionMap(simplified, traditional)
+    };
+  }
+
+  async function getConverter(mode, unavailableMessage) {
+    if (mode === 'original') return null;
+    const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+    const convert = mode === 'simplified' ? site.Simplized : site.Traditionalized;
+    if (typeof convert === 'function') return text => convert.call(site, text);
+
+    conversionTables ||= loadConversionTables().catch(error => {
+      conversionTables = undefined;
+      throw error;
+    });
+    try {
+      const map = (await conversionTables)[mode];
+      return text => Array.from(text, char => map.get(char) ?? char).join('');
+    } catch {
+      throw new Error(unavailableMessage);
+    }
+  }
+
+  // ---------- 抓取 ----------
+  async function fetchRaw(ch) {
+    for (let i = 0; i < RETRY; i++) {
+      try {
+        const res = await fetch(ch.url, { credentials: 'include' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return await res.text();
+      } catch (e) {
+        if (i === RETRY - 1) throw e;
+        await sleep(1500 * (i + 1));
+      }
+    }
+  }
+
+  // 提取纯文本（TXT 用）
+  function parseText(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const el = doc.querySelector('.forum-content');
+    if (!el) return null;
+    const chunks = [];
+    el.querySelectorAll('p').forEach(p => {
+      const clone = p.cloneNode(true);
+      clone.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+      clone.querySelectorAll('img').forEach(img => img.replaceWith('[图]'));
+      const t = clone.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
+      chunks.push(t);
+    });
+    return chunks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  // 把 HTML 序列化结果转成严格 XHTML：给空元素(<br> <img> <hr> 等)补上自闭合斜杠，
+  // 否则 XHTML 校验会报"格式不正确"，导致 Calibre/Sigil 保存时弹修补警告
+  const VOID_TAGS = 'area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr';
+  function makeXmlSafe(html) {
+    return html.replace(
+      new RegExp('<((' + VOID_TAGS + ')\\b)([^>]*?)(/?)>', 'gi'),
+      (m, tag, _, attrs) => '<' + tag + attrs.replace(/\/\s*$/, '') + ' />'
+    );
+  }
+
+  // 提取正文 HTML 并重写图片（EPUB 用），返回 { html, images:[{url,name}] }
+  function parseHtml(html, imgCounter, imgMap, convert) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const el = doc.querySelector('.forum-content');
+    if (!el) return null;
+    el.querySelectorAll('script,style').forEach(n => n.remove());
+    if (convert) {
+      const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        node.data = convert(node.data);
+      }
+    }
+    const images = [];
+    el.querySelectorAll('img').forEach(img => {
+      const src = img.getAttribute('src') || img.getAttribute('data-src') || '';
+      if (!src) { img.remove(); return; }
+      let abs;
+      try { abs = new URL(src, location.href).href; } catch (e) { img.remove(); return; }
+      let name = imgMap[abs];
+      if (!name) {
+        imgCounter.n++;
+        const ext = (abs.match(/\.(jpg|jpeg|png|gif|webp|bmp|svg|avif)/i) || [])[1] || 'jpg';
+        name = 'img' + imgCounter.n + '.' + ext;
+        imgMap[abs] = name;
+        images.push({ url: abs, name });
+      } else {
+        images.push({ url: abs, name });
+      }
+      // 章节文件在 OEBPS/ 下，图片在 OEBPS/images/ 下，相对路径应为 images/name
+      img.setAttribute('src', 'images/' + name);
+      img.removeAttribute('data-src');
+      img.removeAttribute('data-original');
+    });
+    const htmlOut = makeXmlSafe(el.innerHTML).replace(/&nbsp;/g, '&#160;');
+    return { html: htmlOut, images };
+  }
+
+  // 并发池：按顺序返回结果
+  async function runPool(chapters, worker, onProgress) {
+    const results = new Array(chapters.length);
+    let idx = 0, done = 0;
+    async function wt() {
+      while (true) {
+        const cur = idx++;
+        if (cur >= chapters.length) return;
+        results[cur] = await worker(chapters[cur]);
+        done++;
+        onProgress(done, chapters.length);
+      }
+    }
+    const n = Math.min(CONCURRENCY, chapters.length);
+    await Promise.all(Array.from({ length: n }, () => wt()));
+    return results;
+  }
+
+  // ---------- 输出：TXT ----------
+  async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress) {
+    const head = [book.title,
+      ...(book.author ? ['作者：' + book.author] : []),
+      '共 ' + realCount + ' 章' + (pinnedCount ? '，附录 ' + pinnedCount + ' 个（图片/公告）' : ''),
+      '来源：' + location.href, ''.padEnd(40, '=')].join('\n');
+    const parts = await runPool(chapters, async (ch) => {
+      const title = convert ? convert(ch.title) : ch.title;
+      try {
+        const html = await fetchRaw(ch);
+        const text = parseText(html);
+        if (text === null) throw new Error('未找到正文');
+        return title + '\n\n' + (convert ? convert(text) : text);
+      } catch (e) {
+        return title + '\n\n[抓取失败: ' + (e && e.message) + ' ' + ch.url + ']';
+      }
+    }, setProgress);
+    const body = parts.filter(Boolean).join('\n\n\n');
+    downloadFile(book.title + '.txt', new Blob(['\ufeff' + head + '\n\n' + body], { type: 'text/plain;charset=utf-8' }));
+  }
+
+  // ---------- 输出：EPUB ----------
+  // 纯 JS 手写 ZIP 写入器（store 无压缩），不依赖任何外部库/CDN
+  const CRC_TABLE = (function () {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(u8) {
+    let c = 0xffffffff;
+    for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  function dosDateTime() {
+    const d = new Date();
+    const t = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xffff;
+    const dt = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xffff;
+    return [t, dt];
+  }
+  const _enc = new TextEncoder();
+  function pushU16(arr, v) { arr.push(v & 255, (v >>> 8) & 255); }
+  function pushU32(arr, v) { arr.push(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255); }
+
+  class ZipWriter {
+    constructor() { this.entries = []; }
+    add(name, data) { this.entries.push({ name, data }); } // data: Uint8Array
+    generate() {
+      const chunks = [];
+      const central = [];
+      let offset = 0;
+      const [dosT, dosD] = dosDateTime();
+      for (const e of this.entries) {
+        const nameBytes = _enc.encode(e.name);
+        const crc = crc32(e.data);
+        const size = e.data.length;
+        // local file header
+        const lh = [];
+        pushU32(lh, 0x04034b50);
+        pushU16(lh, 20); pushU16(lh, 0x0800); pushU16(lh, 0); // ver, utf8, method=store
+        pushU16(lh, dosT); pushU16(lh, dosD);
+        pushU32(lh, crc); pushU32(lh, size); pushU32(lh, size);
+        pushU16(lh, nameBytes.length); pushU16(lh, 0);
+        chunks.push(new Uint8Array(lh), nameBytes, e.data);
+        // central directory entry
+        pushU32(central, 0x02014b50);
+        pushU16(central, 20); pushU16(central, 20); pushU16(central, 0x0800); pushU16(central, 0);
+        pushU16(central, dosT); pushU16(central, dosD);
+        pushU32(central, crc); pushU32(central, size); pushU32(central, size);
+        pushU16(central, nameBytes.length); pushU16(central, 0); pushU16(central, 0);
+        pushU16(central, 0); pushU16(central, 0); pushU32(central, 0);
+        pushU32(central, offset);
+        for (let i = 0; i < nameBytes.length; i++) central.push(nameBytes[i]);
+        offset += 30 + nameBytes.length + size;
+      }
+      const cdSize = central.length;
+      const cdOffset = offset;
+      chunks.push(new Uint8Array(central));
+      // end of central directory
+      const end = [];
+      pushU32(end, 0x06054b50);
+      pushU16(end, 0); pushU16(end, 0);
+      pushU16(end, this.entries.length); pushU16(end, this.entries.length);
+      pushU32(end, cdSize); pushU32(end, cdOffset);
+      pushU16(end, 0);
+      chunks.push(new Uint8Array(end));
+      return new Blob(chunks, { type: 'application/epub+zip' });
+    }
+  }
+
+  const MIME = {
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif',
+    webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml', avif: 'image/avif'
+  };
+
+  async function downloadImage(absUrl) {
+    // 图片在跨域图床，需不带凭据下载（带凭据会被 CORS 拦下）
+    const res = await fetch(absUrl, { credentials: 'omit' });
+    if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + absUrl);
+    const buf = await res.arrayBuffer();
+    return new Uint8Array(buf);
+  }
+
+  function coverCandidates() {
+    const urls = new Set();
+    function add(value) {
+      if (!value?.trim()) return;
+      let url;
+      try { url = new URL(value.trim(), document.baseURI); } catch (e) { return; }
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
+      const filename = url.pathname.split('/').pop();
+      if (/^(?:empty|nophoto|no[-_]?(?:cover|image)|placeholder|(?:fb|site)[-_]?logo|logo)(?:\.[^.]+)?$/i.test(filename)) return;
+      url.hash = '';
+      urls.add(url.href);
+    }
+
+    function addImage(img) {
+      add(img.getAttribute('data-original'));
+      add(img.getAttribute('data-src'));
+      add(img.currentSrc);
+      add(img.getAttribute('src'));
+    }
+
+    document.querySelectorAll('.product-gallery img, .book-cover img, img.book-cover, img[itemprop="image"]')
+      .forEach(addImage);
+    for (const selector of ['meta[property="og:image:secure_url"]', 'meta[property="og:image"]',
+      'meta[name="twitter:image"], meta[property="twitter:image"]', 'meta[itemprop="image"]']) {
+      document.querySelectorAll(selector).forEach(meta => add(meta.getAttribute('content')));
+    }
+    document.querySelectorAll('#details .description img').forEach(img => {
+      const label = [img.getAttribute('alt'), img.getAttribute('title')].filter(Boolean).join(' ');
+      if (/封面|表紙|\bcover\b/i.test(label)) addImage(img);
+    });
+    return urls;
+  }
+
+  function requestExternalCover(url) {
+    const sendRequest = typeof GM_xmlhttpRequest === 'function'
+      ? GM_xmlhttpRequest
+      : typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function'
+        ? GM.xmlHttpRequest.bind(GM)
+        : null;
+    if (!sendRequest) return Promise.reject(new Error('無法使用跨域下載封面'));
+
+    return new Promise((resolve, reject) => {
+      let request;
+      const timer = setTimeout(() => {
+        reject(new Error('封面请求超时'));
+        request?.abort?.();
+      }, COVER_TIMEOUT);
+      function fail(error) {
+        clearTimeout(timer);
+        reject(error);
+      }
+      function loaded(response) {
+        if (response.status < 200 || response.status >= 300 || !response.response?.size) {
+          fail(new Error('封面请求失败：HTTP ' + response.status));
+          return;
+        }
+        clearTimeout(timer);
+        resolve(response.response);
+      }
+      try {
+        request = sendRequest({
+          method: 'GET',
+          url,
+          anonymous: true,
+          timeout: COVER_TIMEOUT,
+          responseType: 'blob',
+          onload: loaded,
+          onerror: () => fail(new Error('封面请求失败')),
+          ontimeout: () => fail(new Error('封面请求超时')),
+          onabort: () => fail(new Error('封面请求已取消'))
+        });
+        if (typeof request?.then === 'function') request.then(loaded, fail);
+      } catch (error) {
+        fail(error);
+      }
+    });
+  }
+
+  async function fetchCover(url) {
+    const sameOrigin = new URL(url).origin === location.origin;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), COVER_TIMEOUT);
+    try {
+      const response = await fetch(url, {
+        credentials: sameOrigin ? 'same-origin' : 'omit',
+        referrerPolicy: 'no-referrer',
+        signal: controller.signal
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return await response.blob();
+    } catch (error) {
+      if (sameOrigin) throw error;
+      return requestExternalCover(url);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function coverAsJpeg(blob) {
+    const image = await createImageBitmap(blob);
+    try {
+      const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext('2d', { alpha: false });
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const jpeg = await new Promise(resolve => canvas.toBlob(resolve, COVER_IMAGE.type, 0.92));
+      if (!jpeg || jpeg.type !== COVER_IMAGE.type) throw new Error('无法生成 JPEG 封面');
+      return new Uint8Array(await jpeg.arrayBuffer());
+    } finally {
+      image.close();
+    }
+  }
+
+  async function loadBookCover() {
+    const urls = coverCandidates();
+    for (const url of urls) {
+      try {
+        const data = await coverAsJpeg(await fetchCover(url));
+        return { data, status: 'coverIncluded' };
+      } catch (e) {
+        console.warn('[ESJ Zone EPUB] 封面下载或转换失败', url, e);
+      }
+    }
+    return { data: null, status: urls.size ? 'coverFailed' : 'coverMissing' };
+  }
+
+  async function exportEpub(chapters, book, convert, setProgress) {
+    const coverPromise = loadBookCover();
+    const imgCounter = { n: 0 };
+    const imgMap = {};   // url -> name
+    const allImages = []; // {url, name}
+
+    // 1) 抓取所有章节正文 HTML（单章失败不中断，标记占位）
+    const episodes = await runPool(chapters, async (ch) => {
+      const title = convert ? convert(ch.title) : ch.title;
+      try {
+        const html = await fetchRaw(ch);
+        const parsed = parseHtml(html, imgCounter, imgMap, convert);
+        if (parsed === null) throw new Error('未找到正文');
+        parsed.images.forEach(im => allImages.push(im));
+        return { title, html: parsed.html };
+      } catch (e) {
+        return { title,
+                 html: '<p>[抓取失败: ' + escapeXml(e && e.message) + ' ' + escapeXml(ch.url) + ']</p>' };
+      }
+    }, setProgress);
+
+    // 2) 下载所有插图（去重）
+    const uniqueImages = [];
+    const seen = new Set();
+    allImages.forEach(im => { if (!seen.has(im.url)) { seen.add(im.url); uniqueImages.push(im); } });
+    const imgData = {};   // name -> Uint8Array
+    let imgDone = 0;
+    for (const im of uniqueImages) {
+      try {
+        imgData[im.name] = await downloadImage(im.url);
+      } catch (e) {
+        imgData[im.name] = null;
+      }
+      imgDone++;
+      setProgress(imgDone, uniqueImages.length, 'images');
+    }
+
+    setProgress(0, 0, 'cover');
+    const cover = await coverPromise;
+
+    // 3) 组装 zip
+    const zip = new ZipWriter();
+    zip.add('mimetype', _enc.encode('application/epub+zip'));
+    zip.add('META-INF/container.xml', _enc.encode(containerXml()));
+    const uid = 'esj-' + Date.now();
+
+    if (cover.data) {
+      zip.add('OEBPS/' + COVER_IMAGE.href, cover.data);
+      zip.add('OEBPS/' + COVER_PAGE.href, _enc.encode(coverXhtml(book.title)));
+    }
+
+    // 图片
+    const imgItems = [];
+    uniqueImages.forEach(im => {
+      if (imgData[im.name]) {
+        const ext = (im.name.split('.').pop() || 'jpg').toLowerCase();
+        zip.add('OEBPS/images/' + im.name, imgData[im.name]);
+        imgItems.push({ id: 'img' + im.name, href: 'images/' + im.name, type: MIME[ext] || 'image/jpeg' });
+      }
+    });
+
+    // 章节
+    const chapterItems = [];
+    episodes.forEach((ep, i) => {
+      const fname = 'chapter' + (i + 1) + '.xhtml';
+      zip.add('OEBPS/' + fname, _enc.encode(chapterXhtml(ep.title, ep.html)));
+      chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title });
+    });
+
+    const documents = cover.data ? [COVER_PAGE, ...chapterItems] : chapterItems;
+    const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
+    zip.add('OEBPS/toc.ncx', _enc.encode(ncxXml(uid, book.title, documents)));
+    zip.add('OEBPS/package.opf', _enc.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
+
+    const blob = zip.generate();
+    downloadFile(book.title + '.epub', blob);
+    return { chapters: chapterItems.length, images: imgItems.length, coverStatus: cover.status };
+  }
+
+  function containerXml() {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`;
+  }
+
+  function chapterXhtml(title, bodyHtml) {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head><title>${escapeXml(title)}</title></head>
+<body>
+<h1>${escapeXml(title)}</h1>
+<div class="chapter">${bodyHtml}</div>
+</body>
+</html>`;
+  }
+
+  function coverXhtml(bookTitle) {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>封面</title></head>
+<body style="margin:0; padding:0; text-align:center">
+<div><img src="${COVER_IMAGE.href}" alt="${escapeXml(bookTitle)} 封面" style="max-width:100%; max-height:100%" /></div>
+</body>
+</html>`;
+  }
+
+  function opfXml(uid, book, documents, images, hasCover) {
+    const manifest = [
+      '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
+      ...documents.map(c => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"/>`),
+      ...images.map(im => `<item id="${im.id}" href="${im.href}" media-type="${im.type}"/>`)
+    ].join('\n    ');
+    const spine = documents.map(c => `<itemref idref="${c.id}"/>`).join('\n    ');
+    const authorMeta = book.author ? `\n    <dc:creator opf:role="aut">${escapeXml(book.author)}</dc:creator>` : '';
+    const coverMeta = hasCover ? `\n    <meta name="cover" content="${COVER_IMAGE.id}"/>` : '';
+    const guide = hasCover ? `\n  <guide><reference type="cover" title="封面" href="${COVER_PAGE.href}"/></guide>` : '';
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:title>${escapeXml(book.title)}</dc:title>${authorMeta}
+    <dc:language>${book.language}</dc:language>
+    <dc:identifier id="uid">${escapeXml(uid)}</dc:identifier>${coverMeta}
+  </metadata>
+  <manifest>
+    ${manifest}
+  </manifest>
+  <spine toc="ncx">
+    ${spine}
+  </spine>${guide}
+</package>`;
+  }
+
+  function ncxXml(uid, bookTitle, chapterItems) {
+    const navPoints = chapterItems.map((c, i) =>
+      `<navPoint id="nc${i + 1}" playOrder="${i + 1}">
+        <navLabel><text>${escapeXml(c.title)}</text></navLabel>
+        <content src="${c.href}"/>
+      </navPoint>`
+    ).join('\n    ');
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head>
+    <meta name="dtb:uid" content="${escapeXml(uid)}"/>
+    <meta name="dtb:depth" content="1"/>
+    <meta name="dtb:totalPageCount" content="0"/>
+    <meta name="dtb:maxPageNumber" content="0"/>
+  </head>
+  <docTitle><text>${escapeXml(bookTitle)}</text></docTitle>
+  <navMap>
+    ${navPoints}
+  </navMap>
+</ncx>`;
+  }
+
+  function escapeXml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+  }
+
+  // ---------- 下载触发 ----------
+  function downloadFile(filename, blob) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename.replace(/[\x00-\x1f\\/:*?"<>|]/g, '_');
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+
+  // ---------- 下载界面 ----------
+  const actions = document.querySelector('.book-detail .sp-buttons');
+  if (!actions) return;
+
+  const triggerStyle = document.createElement('style');
+  triggerStyle.textContent = `
+    #esj-download-trigger.btn { color: #fff; background-color: #4f755d; border-color: #4f755d; }
+    #esj-download-trigger.btn:hover { background-color: #40614d; border-color: #40614d; }
+    #esj-download-trigger.btn:focus-visible { outline: 2px solid #4f755d; outline-offset: 3px; }
+    @media (max-width: 400px) {
+      #esj-download-trigger.btn { padding-inline: 12px; }
+    }
+  `;
+  (document.head || document.documentElement).appendChild(triggerStyle);
+
+  const trigger = document.createElement('button');
+  trigger.id = 'esj-download-trigger';
+  trigger.type = 'button';
+  trigger.className = 'btn btn-success m-b-10';
+  trigger.setAttribute('aria-haspopup', 'dialog');
+  trigger.innerHTML = '<i class="icon-download" aria-hidden="true"></i> <span></span>';
+  const triggerLabel = trigger.querySelector('span');
+  actions.appendChild(trigger);
+
+  // 隔离站点的全局排版和整页简繁转换，界面文字由当前站内设置统一更新。
+  const panel = document.createElement('div');
+  panel.id = 'esj-download-panel';
+  const root = panel.attachShadow({ mode: 'open' });
+  root.innerHTML = `
+    <style>
+      dialog, *, *::before, *::after { box-sizing: border-box; }
+      dialog {
+        position: fixed; inset: 0; width: min(420px, calc(100% - 28px));
+        max-height: calc(100% - 28px); max-height: calc(100dvh - 28px);
+        margin: auto; padding: clamp(16px, 5vw, 24px); border: 1px solid #e3e3e3; border-radius: 16px;
+        background: #fff; color: #242424; font: inherit; line-height: 1.45; color-scheme: light;
+        box-shadow: 0 16px 48px rgb(0 0 0 / 16%); overflow: auto; overscroll-behavior: contain;
+      }
+      dialog::backdrop { background: rgb(0 0 0 / 30%); }
+      :focus-visible { outline: 2px solid #4f755d; outline-offset: 2px; }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+      h2 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 650; }
+      button, input, select { font: inherit; }
+      .esj-close {
+        flex: 0 0 36px; height: 36px; padding: 0; border: 0; border-radius: 8px;
+        background: transparent; color: #555; font-size: 23px; line-height: 1; cursor: pointer;
+      }
+      .esj-meta { display: grid; gap: 8px; margin: 0 0 16px; padding: 12px 0; border-block: 1px solid #e8e8e8; }
+      .esj-meta-row { display: grid; grid-template-columns: 3em minmax(0, 1fr); gap: 12px; align-items: center; }
+      .esj-meta-row label { color: #5b5b5b; font-size: 14px; }
+      fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+      .esj-section + .esj-section { margin-top: 16px; }
+      .esj-label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 650; }
+      .esj-range { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; }
+      .esj-separator { color: #5b5b5b; font-size: 14px; }
+      input, select {
+        width: 100%; min-width: 0; height: 42px; margin: 0; padding: 0 10px;
+        border: 1px solid #d6d6d6; border-radius: 9px; background: #fff; color: #242424; font-size: 16px;
+      }
+      .esj-hint, .esj-preview, .esj-status {
+        margin: 6px 0 0; color: #5b5b5b; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+      }
+      .esj-preview { margin-top: 2px; }
+      .esj-preview:empty, .esj-status:empty { display: none; }
+      .esj-status { margin-top: 10px; }
+      .esj-status[data-error] { color: #a43131; }
+      .esj-formats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+      .esj-formats button {
+        height: 42px; padding: 0 8px; border: 1px solid #d6d6d6; border-radius: 9px;
+        background: #fff; color: #333; font-size: 14px; font-weight: 650; cursor: pointer;
+      }
+      .esj-formats .esj-epub { background: #46614f; border-color: #46614f; color: #fff; }
+      .esj-close:hover:not(:disabled), .esj-formats button:hover:not(:disabled) { background: #f4f4f4; }
+      .esj-formats .esj-epub:hover:not(:disabled) { background: #384f40; border-color: #384f40; }
+      button:disabled { opacity: .55; cursor: default; }
+    </style>
+    <dialog id="esj-download-dialog" aria-labelledby="esj-dialog-title">
+      <header>
+        <h2 id="esj-dialog-title" data-text="panelTitle"></h2>
+        <button class="esj-close" type="button" data-aria="close" autofocus>×</button>
+      </header>
+      <form novalidate>
+        <fieldset>
+          <div class="esj-meta">
+            <div class="esj-meta-row">
+              <label for="esj-export-title" data-text="title"></label>
+              <input id="esj-export-title" name="title" type="text" required>
+            </div>
+            <div class="esj-meta-row">
+              <label for="esj-export-author" data-text="author"></label>
+              <input id="esj-export-author" name="author" type="text" data-placeholder="unknownAuthor">
+            </div>
+          </div>
+          <div class="esj-section" role="group" aria-labelledby="esj-range-label">
+            <span class="esj-label" id="esj-range-label" data-text="chapters"></span>
+            <div class="esj-range">
+              <input name="start" type="number" inputmode="numeric" data-aria="start" aria-describedby="esj-range-hint esj-range-preview" min="1" step="1" required>
+              <span class="esj-separator" aria-hidden="true">至</span>
+              <input name="end" type="number" inputmode="numeric" data-aria="end" aria-describedby="esj-range-hint esj-range-preview" min="1" step="1" required>
+            </div>
+            <p class="esj-hint" id="esj-range-hint"></p>
+            <p class="esj-preview" id="esj-range-preview"></p>
+          </div>
+          <div class="esj-section">
+            <label class="esj-label" for="esj-export-script" data-text="script"></label>
+            <select id="esj-export-script" name="script">
+              <option value="original" data-text="original"></option>
+              <option value="simplified" data-text="simplified"></option>
+              <option value="traditional" data-text="traditional"></option>
+            </select>
+          </div>
+          <div class="esj-formats">
+            <button type="submit" value="txt" data-text="txt"></button>
+            <button class="esj-epub" type="submit" value="epub" data-text="epub"></button>
+          </div>
+        </fieldset>
+        <p class="esj-status" role="status" aria-live="polite"></p>
+      </form>
+    </dialog>`;
+  document.body.appendChild(panel);
+
+  const dialog = root.querySelector('dialog');
+  const form = dialog.querySelector('form');
+  const fields = dialog.querySelector('fieldset');
+  const close = dialog.querySelector('.esj-close');
+  const titleInput = form.elements.namedItem('title');
+  const authorInput = form.elements.namedItem('author');
+  const rangeHint = dialog.querySelector('#esj-range-hint');
+  const rangePreview = dialog.querySelector('#esj-range-preview');
+  const status = dialog.querySelector('.esj-status');
+  const from = form.elements.namedItem('start');
+  const to = form.elements.namedItem('end');
+  const scriptOption = form.elements.namedItem('script');
+  const languageCodes = { original: 'zh', simplified: 'zh-Hans', traditional: 'zh-Hant' };
+
+  const translations = {
+    download: ['下載', '下载'],
+    panelTitle: ['下載小說', '下载小说'],
+    close: ['關閉', '关闭'],
+    title: ['書名', '书名'],
+    author: ['作者', '作者'],
+    unknownAuthor: ['未標示', '未标注'],
+    missingTitle: ['請輸入書名。', '请输入书名。'],
+    chapters: ['章節', '章节'],
+    start: ['起始章節', '起始章节'],
+    end: ['結束章節', '结束章节'],
+    script: ['簡繁轉換', '简繁转换'],
+    original: ['不轉換', '不转换'],
+    simplified: ['簡體中文', '简体中文'],
+    traditional: ['繁體中文', '繁体中文'],
+    txt: ['匯出 TXT', '导出 TXT'],
+    epub: ['匯出 EPUB', '导出 EPUB'],
+    range: ['共 {0} 章，按目前目錄順序編號。', '共 {0} 章，按当前目录顺序编号。'],
+    extras: ['另含 {0} 項附錄。', '另含 {0} 项附录。'],
+    invalidRange: ['請輸入 1 至 {0} 的整數，起始章節不能大於結束章節。', '请输入 1 至 {0} 的整数，起始章节不能大于结束章节。'],
+    noChapters: ['找不到章節，請先登入後重試。', '找不到章节，请先登录后重试。'],
+    noConverter: ['暫時無法使用站內簡繁轉換，請重新整理頁面後再試。', '暂时无法使用站内简繁转换，请刷新页面后再试。'],
+    preparing: ['準備下載…', '准备下载…'],
+    chapterProgress: ['正在下載章節 {0} / {1}', '正在下载章节 {0} / {1}'],
+    images: ['正在下載圖片 {0} / {1}', '正在下载图片 {0} / {1}'],
+    cover: ['正在處理封面…', '正在处理封面…'],
+    doneTxt: ['TXT 已匯出。', 'TXT 已导出。'],
+    doneEpub: ['EPUB 已匯出，含 {0} 張正文圖片。', 'EPUB 已导出，含 {0} 张正文图片。'],
+    coverIncluded: ['已嵌入封面。', '已嵌入封面。'],
+    coverFailed: ['封面下載失敗。', '封面下载失败。'],
+    coverMissing: ['詳情頁未找到封面。', '详情页未找到封面。'],
+    exportError: ['匯出失敗：{0}', '导出失败：{0}']
+  };
+  let catalog;
+  let titleDraft;
+  let lastPreviewedTitle;
+  let previewRequest = 0;
+  let busy = false;
+  let locale;
+  let statusMessage = () => '';
+
+  function text(key, ...values) {
+    return translations[key][locale === 'zh-Hans' ? 1 : 0].replace(/\{(\d+)\}/g, (_, index) => values[index]);
+  }
+
+  function readInterfaceLanguage() {
+    const active = document.querySelector('.customizer-text-switch .trans.active[data-encode]');
+    if (active) return active.dataset.encode === '1' ? 'zh-Hans' : 'zh-Hant';
+    const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+    const encoding = Number(site.targetEncoding);
+    if (encoding === 1 || encoding === 2) return encoding === 2 ? 'zh-Hans' : 'zh-Hant';
+    return /^zh-(?:Hans|CN|SG)(?:-|$)/i.test(document.documentElement.lang) ? 'zh-Hans' : 'zh-Hant';
+  }
+
+  function syncInterface() {
+    locale = readInterfaceLanguage();
+    if (triggerLabel.textContent !== text('download')) triggerLabel.textContent = text('download');
+    trigger.lang = locale;
+    if (dialog.lang === locale) return;
+
+    dialog.lang = locale;
+    for (const label of dialog.querySelectorAll('[data-text]')) label.textContent = text(label.dataset.text);
+    for (const label of dialog.querySelectorAll('[data-aria]')) label.setAttribute('aria-label', text(label.dataset.aria));
+    authorInput.placeholder = text(authorInput.dataset.placeholder);
+    if (dialog.open) {
+      updateRangeHint();
+      status.textContent = statusMessage();
+    }
+  }
+
+  const siteLanguageControls = document.querySelector('.customizer-text-switch');
+  if (siteLanguageControls) {
+    new MutationObserver(syncInterface).observe(siteLanguageControls, {
+      subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'data-encode']
+    });
+  }
+  window.addEventListener('pageshow', syncInterface);
+  syncInterface();
+
+  function setStatus(render = () => '', error = false) {
+    statusMessage = render;
+    status.textContent = render();
+    status.toggleAttribute('data-error', error);
+  }
+
+  function readRange() {
+    const start = from.valueAsNumber;
+    const end = to.valueAsNumber;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || start > end || end > catalog.chapters.length) {
+      return null;
+    }
+    return { start, end };
+  }
+
+  function updateRangeHint() {
+    const total = catalog.chapters.length;
+    const range = readRange();
+    const wholeBook = range?.start === 1 && range.end === total;
+    const extra = wholeBook && catalog.extras.length ? text('extras', catalog.extras.length) : '';
+    rangeHint.textContent = text('range', total) + extra;
+    rangePreview.textContent = '';
+    if (!range) return;
+    const first = catalog.chapters[range.start - 1].title;
+    const last = catalog.chapters[range.end - 1].title;
+    rangePreview.textContent = range.start === range.end ? `「${first}」` : `「${first}」至「${last}」`;
+  }
+
+  trigger.addEventListener('click', () => {
+    previewRequest++;
+    syncInterface();
+    catalog = collectChapters();
+    const book = getBookInfo();
+    form.reset();
+    const total = catalog.chapters.length;
+    from.max = to.max = String(total || 1);
+    from.value = total ? '1' : '';
+    to.value = total ? String(total) : '';
+    fields.disabled = !total;
+    titleInput.value = titleDraft = lastPreviewedTitle = book.title;
+    authorInput.value = book.author;
+    updateRangeHint();
+    setStatus(total ? undefined : () => text('noChapters'), !total);
+    dialog.showModal();
+  });
+
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  for (const input of [from, to]) {
+    input.addEventListener('input', () => {
+      updateRangeHint();
+      setStatus();
+    });
+  }
+  for (const input of [titleInput, authorInput]) {
+    input.addEventListener('input', () => setStatus());
+  }
+  scriptOption.addEventListener('change', async () => {
+    const request = ++previewRequest;
+    try {
+      const convert = await getConverter(scriptOption.value, text('noConverter'));
+      if (!dialog.open || busy || request !== previewRequest) return;
+      if (titleInput.value !== lastPreviewedTitle) titleDraft = titleInput.value;
+      titleInput.value = lastPreviewedTitle = convert ? convert(titleDraft) : titleDraft;
+      setStatus();
+    } catch (error) {
+      if (dialog.open && !busy && request === previewRequest) setStatus(() => error.message, true);
+    }
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy || !catalog.chapters.length) return;
+    const title = (titleInput.value === lastPreviewedTitle ? titleDraft : titleInput.value).trim();
+    if (!title) {
+      setStatus(() => text('missingTitle'), true);
+      titleInput.focus();
+      return;
+    }
+    const range = readRange();
+    if (!range) {
+      setStatus(() => text('invalidRange', catalog.chapters.length), true);
+      return;
+    }
+
+    busy = true;
+    previewRequest++;
+    fields.disabled = true;
+    close.disabled = true;
+    setStatus(() => text('preparing'));
+    try {
+      const script = scriptOption.value;
+      const convert = await getConverter(script, text('noConverter'));
+      const exportBook = { title: convert ? convert(title) : title, author: authorInput.value.trim(), language: languageCodes[script] };
+      const chapters = catalog.chapters.slice(range.start - 1, range.end);
+      const wholeBook = range.start === 1 && range.end === catalog.chapters.length;
+      const extras = wholeBook ? catalog.extras : [];
+      const selection = [...extras, ...chapters];
+      const setProgress = (done, total, stage = 'chapterProgress') => setStatus(() => text(stage, done, total));
+      if (event.submitter?.value === 'txt') {
+        await exportTxt(selection, exportBook, chapters.length, extras.length, convert, setProgress);
+        setStatus(() => text('doneTxt'));
+      } else {
+        const info = await exportEpub(selection, exportBook, convert, setProgress);
+        setStatus(() => text('doneEpub', info.images) + ' ' + text(info.coverStatus));
+      }
+    } catch (error) {
+      setStatus(() => text('exportError', error.message), true);
+    } finally {
+      fields.disabled = false;
+      close.disabled = false;
+      busy = false;
+    }
+  });
+})();
