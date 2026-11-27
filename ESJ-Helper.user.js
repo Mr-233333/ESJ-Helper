@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ESJ Helper：一键导出小说全文，支持多种设置
 // @namespace    esjzone-txt
-// @version      2.2.3
+// @version      2.2.4
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
 // @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
 // @license      MIT
@@ -179,6 +179,27 @@
     );
   }
 
+  // 从章末向前清理空行，遇到正文、图片或分隔线就停止。
+  function trimChapterEnd(container) {
+    while (container.lastChild) {
+      const node = container.lastChild;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.data.replace(/[\s\u200b]+$/, '');
+        if (text) {
+          node.data = text;
+          return;
+        }
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (!node.matches('br,p,div,span,b,strong,i,em,u,s,sub,sup,font,center,blockquote,section,article')) return;
+        trimChapterEnd(node);
+        if (node.hasChildNodes()) return;
+      } else if (node.nodeType !== Node.COMMENT_NODE) {
+        return;
+      }
+      node.remove();
+    }
+  }
+
   // 提取正文 HTML 并重写图片（EPUB 用），返回 { html, images:[{url,name}] }
   function parseHtml(html, imgCounter, imgMap, convert) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -212,6 +233,7 @@
       img.removeAttribute('data-src');
       img.removeAttribute('data-original');
     });
+    trimChapterEnd(el);
     const htmlOut = makeXmlSafe(el.innerHTML).replace(/&nbsp;/g, '&#160;');
     return { html: htmlOut, images };
   }
