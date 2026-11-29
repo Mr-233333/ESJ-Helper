@@ -1,6 +1,5 @@
 <div class="readme-hero" align="center">
-  <h1>ESJ Helper</h1>
-  <p class="hero-links">简体中文 · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/README.zh-TW.md">繁體中文</a> · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md"><strong>更新日志</strong></a></p>
+  <h1>📚 ESJ Helper</h1>
   <p class="hero-tagline">一键导出小说全文 · TXT / EPUB</p>
   <p class="hero-screenshot">
     <img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/esj-helper-download.webp" width="780" alt="ESJ Helper 下载窗口，显示章节范围、原文简繁检测与 TXT、EPUB 导出按钮">
@@ -15,15 +14,16 @@
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/license.png" width="172" alt="查看项目与第三方许可"></a>
   </p>
   <p class="hero-credit"><a href="https://chatgpt.com/"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/built-with-chatgpt.png" width="132" alt="Built with ChatGPT"></a></p>
+  <p class="hero-links">简体中文 · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/README.zh-TW.md">繁體中文</a> · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md">Changelog</a></p>
 </div>
 
-## 安装与使用
+## 🧭 安装与使用
 
 1. 从 [Greasy Fork](https://greasyfork.org/zh-CN/scripts/606727) 安装脚本，并在浏览器中登录 ESJ Zone。
 2. 打开 `www.esjzone.one` 或 `www.esjzone.cc` 上的小说详情页，点击书籍操作栏里的 **下载／下載**。
 3. 确认书名、作者、章节范围和简繁设置，再选择 **导出 TXT** 或 **导出 EPUB**。
 
-## 导出功能
+## 📦 导出功能
 
 | 功能 | 说明 |
 | --- | --- |
@@ -33,7 +33,7 @@
 | EPUB | 保留篇章和小章节层级，写入书籍信息，并嵌入成功下载的封面和插图。 |
 | TXT | 导出 UTF-8 纯文本，插图显示为文字占位。 |
 
-## 简繁转换怎么选
+## 🔤 简繁转换
 
 1. 想保留原文时，选 **不转换**。脚本会抽读所选章节，显示原文的简繁检测结果。
 2. 选 **简体中文** 或 **繁体中文** 后，再选转换引擎。**默认转换引擎**沿用 ESJ Zone 的站内字表。**OpenCC** 按词组和上下文转换，简体使用大陆字形，繁体使用台湾正体。**繁化姬**目前是灰色预留项。
@@ -44,11 +44,11 @@
 | OpenCC → 繁体中文 | 鼠标、软件、自行车 | 鼠標、軟件、自行車 | 滑鼠、軟體、腳踏車 |
 | OpenCC → 简体中文 | 滑鼠、軟體、腳踏車 | 滑鼠、软体、脚踏车 | 鼠标、软件、自行车 |
 
-## 兼容性
+## 🖥️ 兼容性
 
 已在 Android Via 和 iPadOS Safari Userscripts 上使用，并通过桌面 Chrome 的页面和下载测试。
 
-## 网络与使用范围
+## 🌐 网络与使用范围
 
 脚本使用浏览器当前的登录状态读取目录里的章节，必要时读取站内简繁字表。选择 EPUB 时，脚本还会访问页面提供的封面和插图地址。跨域请求权限用于下载这些图片。
 
@@ -56,7 +56,7 @@
 
 文件在浏览器本地生成。脚本没有遥测或上传导出文件的功能。请只导出你有权保存的内容，并遵守网站规则和作品版权。
 
-## 来源与许可
+## 📜 来源与许可
 
 本脚本基于 kaimenzzz 发布的《ESJ Zone 整本小说导出 TXT / EPUB》v2.0.1，增加了章节选择、可编辑的书籍信息、封面嵌入、简繁切换和移动端适配。[原脚本](https://greasyfork.org/scripts/592759)
 
@@ -64,6 +64,6 @@
 
 OpenCC 转换使用 `opencc-js 1.4.2`。引擎代码采用 MIT，内含的 OpenCC 字典采用 Apache-2.0。相关署名和许可随依赖说明列在仓库许可文件中。[opencc-js](https://github.com/nk2028/opencc-js)
 
-## AI 辅助开发
+## 🤖 AI 辅助开发
 
 ESJ Helper 改版过程中使用了生成式 AI，辅助编写代码、排查兼容性问题、编写测试和整理文档。维护者负责确定功能，并在 Android Via 和 iPadOS Safari Userscripts 上做了实际使用验证。
