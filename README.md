@@ -1,27 +1,41 @@
-# ESJ Helper：一键导出小说全文，支持多种设置
+<div class="readme-hero" align="center">
+  <h1>ESJ Helper</h1>
+  <p class="hero-tagline">一键导出小说全文 · TXT / EPUB</p>
+  <p class="hero-screenshot">
+    <img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/esj-helper-download.webp" width="780" alt="ESJ Helper 下载窗口，显示章节范围、原文简繁检测与 TXT、EPUB 导出按钮">
+  </p>
+  <p class="hero-actions">
+    <a href="https://greasyfork.org/zh-CN/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/greasy-fork.png" width="44%" alt="在 Greasy Fork 安装"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 查看源码"></a>
+  </p>
+  <p class="hero-meta">
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#230"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png" width="105" alt="版本 2.3.0"></a>
+    <a href="https://greasyfork.org/zh-CN/scripts/606727/stats"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/installs.png" width="85" alt="Greasy Fork 累计安装量快照，点击查看实时统计"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/license.png" width="172" alt="查看 CC BY-NC-ND 4.0 与上游 MIT 许可"></a>
+  </p>
+  <p class="hero-credit"><a href="https://chatgpt.com/"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/built-with-chatgpt.png" width="132" alt="Built with ChatGPT"></a></p>
+  <p class="hero-links">简体中文 · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/README.zh-TW.md">繁體中文</a> · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md">Changelog</a></p>
+</div>
 
-[繁體中文](https://github.com/Mr-233333/ESJ-Helper/blob/main/README.zh-TW.md)
+## 安装与使用
 
-在 ESJ Zone 的小说详情页导出 TXT 或 EPUB。可以选择章节范围、编辑导出用的书名和作者，以及指定简体或繁体。
+1. 从 [Greasy Fork](https://greasyfork.org/zh-CN/scripts/606727) 安装脚本，并在浏览器中登录 ESJ Zone。
+2. 打开 `www.esjzone.one` 或 `www.esjzone.cc` 上的小说详情页，点击书籍操作栏里的 **下载／下載**。
+3. 确认书名、作者、章节范围和简繁设置，再选择 **导出 TXT** 或 **导出 EPUB**。
 
-## 功能
+## 导出功能
 
-- **章节范围**按目录顺序填写起止位置。两个数字相同就导出单章。
-- **书名与作者**自动填入详情页的信息，导出前可以修改。书名也用于命名文件。
-- **简繁转换**可选不转换、简体或繁体，应用到书名、章节标题和正文。按钮与弹窗的语言跟随站点设置。
-- **TXT** 导出 UTF-8 纯文本，插图显示为文字占位。
-- **EPUB** 生成带目录和书籍信息的电子书，并嵌入成功下载的封面和插图。
-
-## 使用方法
-
-1. 安装 ESJ Helper，并在浏览器中登录 ESJ Zone。
-2. 打开 `www.esjzone.one` 或 `www.esjzone.cc` 上的小说详情页。
-3. 点击书籍操作栏里的 **下载／下載**。
-4. 确认书名、作者、章节范围和简繁设置，再选择 **导出 TXT** 或 **导出 EPUB**。
+| 功能 | 说明 |
+| --- | --- |
+| 章节范围 | 按目录顺序填写起止位置，两个数字相同即可导出单章。 |
+| 书名与作者 | 自动填入详情页的信息，导出前可编辑。书名也用于命名文件。 |
+| 简繁转换 | 可指定书名、章节标题和正文的简繁体。「不转换」会抽读所选章节，显示原文的简繁检测结果。界面语言跟随站点设置。 |
+| EPUB | 保留篇章和小章节层级，写入书籍信息，并嵌入成功下载的封面和插图。 |
+| TXT | 导出 UTF-8 纯文本，插图显示为文字占位。 |
 
 ## 兼容性
 
-已在 Android Via 和 iPadOS Safari Userscripts 上使用，并通过桌面 Chrome 的页面和下载测试。桌面端可使用 Tampermonkey。Edge 尚未完成端到端验证。
+已在 Android Via 和 iPadOS Safari Userscripts 上使用，并通过桌面 Chrome 的页面和下载测试。
 
 ## 网络与使用范围
 

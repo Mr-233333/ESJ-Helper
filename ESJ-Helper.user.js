@@ -2,7 +2,9 @@
 // @name         ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.2.7
+// @version      2.3.0
+// @homepageURL  https://github.com/Mr-233333/ESJ-Helper
+// @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
 // @description:zh-TW    從 ESJ Zone 小說詳細頁面匯出 TXT 或含封面與插圖的 EPUB。可編輯書名及作者、選擇章節範圍，並指定繁體或簡體中文。
 // @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
@@ -61,6 +63,7 @@
   const REQUEST_DELAY = 250;  // 请求间隔(毫秒)
   const RETRY = 3;            // 单章最多尝试次数
   const CHAPTER_TIMEOUT = 20000;
+  const SAMPLE_TIMEOUT = 6000;
   const IMAGE_TIMEOUT = 15000;
   const MAX_CHAPTER_IMAGE_PIXELS = 5_600_000;
   const COVER_TIMEOUT = 8000; // 单次封面请求的超时时间(毫秒)
@@ -105,8 +108,22 @@
   function collectChapters() {
     const chapters = [];
     const extras = [];
+    const chapterList = document.getElementById('chapterList');
+    if (!chapterList) return { chapters, extras };
+    const sectionPaths = new Map();
+
+    function getSectionPath(details) {
+      if (!details || !chapterList.contains(details)) return [];
+      if (!sectionPaths.has(details)) {
+        const ancestors = getSectionPath(details.parentElement.closest('details'));
+        const title = details.querySelector(':scope > summary')?.textContent.trim();
+        sectionPaths.set(details, title ? [...ancestors, { title }] : ancestors);
+      }
+      return sectionPaths.get(details);
+    }
+
     const extraTitle = /^[【\[]?(?:人物插[图圖]|插[图圖]|封面|人物[设設]定|角色[设設]定|角色映像|公告)(?:[】\]\s：:（(]|$)/;
-    document.querySelectorAll('#chapterList a[href*="/forum/"]').forEach(a => {
+    chapterList.querySelectorAll('a[href*="/forum/"]').forEach((a, position) => {
       const title = (a.textContent.trim() || a.getAttribute('data-title') || '').trim();
       if (!title) return;
       let url;
@@ -116,7 +133,8 @@
       const chapterUrl = SITE_HOSTS.has(url.hostname) && ['https:', 'http:'].includes(url.protocol)
         ? location.origin + url.pathname + url.search
         : url.href;
-      const entry = { title, url: chapterUrl };
+      const sections = getSectionPath(a.closest('details'));
+      const entry = { title, url: chapterUrl, sections, position };
       const group = extraTitle.test(title) ? extras : chapters;
       group.push(entry);
     });
@@ -147,18 +165,22 @@
     };
   }
 
+  function getConversionTables() {
+    conversionTables ||= loadConversionTables().catch(error => {
+      conversionTables = undefined;
+      throw error;
+    });
+    return conversionTables;
+  }
+
   async function getConverter(mode, unavailableMessage) {
     if (mode === 'original') return null;
     const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const convert = mode === 'simplified' ? site.Simplized : site.Traditionalized;
     if (typeof convert === 'function') return text => convert.call(site, text);
 
-    conversionTables ||= loadConversionTables().catch(error => {
-      conversionTables = undefined;
-      throw error;
-    });
     try {
-      const map = (await conversionTables)[mode];
+      const map = (await getConversionTables())[mode];
       return text => Array.from(text, char => map.get(char) ?? char).join('');
     } catch {
       throw new Error(unavailableMessage);
@@ -174,6 +196,54 @@
         if (i === RETRY - 1) throw e;
         await sleep(1500 * (i + 1));
       }
+    }
+  }
+
+  function classifyChapterScript(html, tables) {
+    const content = new DOMParser().parseFromString(html, 'text/html').querySelector('.forum-content');
+    if (!content) return 'originalUnknown';
+    content.querySelectorAll('script, style, noscript').forEach(node => node.remove());
+    const sample = content.textContent.slice(0, 6000);
+    const kana = sample.match(/[\u3041-\u3096\u30a1-\u30fa]/g)?.length || 0;
+    if (kana >= 5 && kana * 4 >= (sample.match(/\p{Script=Han}/gu)?.length || 0)) return 'originalUnknown';
+
+    let simplified = 0;
+    let traditional = 0;
+    for (const char of new Set(sample)) {
+      const toSimplified = tables.simplified.get(char) || char;
+      const toTraditional = tables.traditional.get(char) || char;
+      if (toSimplified === char && toTraditional !== char) simplified++;
+      if (toTraditional === char && toSimplified !== char) traditional++;
+    }
+    const majority = Math.max(simplified, traditional);
+    const minority = Math.min(simplified, traditional);
+    if (minority >= 3 && minority * 4 >= majority) return 'originalMixed';
+    if (majority < 3 || majority < minority * 3) return 'originalUnknown';
+    return simplified > traditional ? 'originalSimplified' : 'originalTraditional';
+  }
+
+  const chapterScriptSamples = new Map();
+
+  async function detectOriginalScript(chapters) {
+    try {
+      const tables = await getConversionTables();
+      const results = await Promise.all(chapters.map(({ url }) => {
+        if (new URL(url).origin !== location.origin) return 'originalUnknown';
+        if (!chapterScriptSamples.has(url)) {
+          const sample = readResponse(url, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, response => response.text())
+            .then(html => classifyChapterScript(html, tables))
+            .catch(() => {
+              chapterScriptSamples.delete(url);
+              return 'originalUnknown';
+            });
+          chapterScriptSamples.set(url, sample);
+        }
+        return chapterScriptSamples.get(url);
+      }));
+      const detected = new Set(results.filter(result => result !== 'originalUnknown'));
+      return detected.size > 1 ? 'originalMixed' : detected.values().next().value || 'originalUnknown';
+    } catch {
+      return 'originalUnknown';
     }
   }
 
@@ -662,12 +732,13 @@
         html = chapterHtml(chapter);
       }
       zip.add('OEBPS/' + fname, _enc.encode(chapterXhtml(ep.title, html)));
-      chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title });
+      chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
     });
 
     const documents = cover.data ? [COVER_PAGE, ...chapterItems] : chapterItems;
     const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
-    zip.add('OEBPS/toc.ncx', _enc.encode(ncxXml(uid, book.title, documents)));
+    const navigation = buildEpubNavigation(documents, convert);
+    zip.add('OEBPS/toc.ncx', _enc.encode(ncxXml(uid, book.title, navigation)));
     zip.add('OEBPS/package.opf', _enc.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
 
     const blob = zip.generate();
@@ -731,25 +802,55 @@ ${bodyHtml}
 </package>`;
   }
 
-  function ncxXml(uid, bookTitle, chapterItems) {
-    const navPoints = chapterItems.map((c, i) =>
-      `<navPoint id="nc${i + 1}" playOrder="${i + 1}">
-        <navLabel><text>${escapeXml(c.title)}</text></navLabel>
-        <content src="${c.href}"/>
-      </navPoint>`
-    ).join('\n    ');
+  function buildEpubNavigation(documents, convert) {
+    const navigation = [];
+    for (const document of documents) {
+      let siblings = navigation;
+      for (const section of document.sections || []) {
+        let parent = siblings[siblings.length - 1];
+        if (parent?.section !== section) {
+          const title = convert ? convert(section.title) : section.title;
+          // 篇章入口指向导出范围内的首章，不在正文额外插入分页。
+          parent = { section, title, href: document.href, children: [] };
+          siblings.push(parent);
+        }
+        siblings = parent.children;
+      }
+      siblings.push(document);
+    }
+    return navigation;
+  }
+
+  function ncxXml(uid, bookTitle, navigation) {
+    const playOrders = new Map();
+    let id = 0;
+    let depth = 1;
+
+    function navPoint(item, level) {
+      depth = Math.max(depth, level);
+      // 指向同一位置的篇章和首章共用 playOrder，但目录节点的 ID 各自独立。
+      if (!playOrders.has(item.href)) playOrders.set(item.href, playOrders.size + 1);
+      const nodeId = 'nc' + ++id;
+      const indent = '  '.repeat(level + 1);
+      const children = item.children?.map(child => navPoint(child, level + 1)).join('') || '';
+      return `${indent}<navPoint id="${nodeId}" playOrder="${playOrders.get(item.href)}">
+${indent}  <navLabel><text>${escapeXml(item.title)}</text></navLabel>
+${indent}  <content src="${escapeXml(item.href)}"/>
+${children}${indent}</navPoint>\n`;
+    }
+
+    const navPoints = navigation.map(item => navPoint(item, 1)).join('');
     return `<?xml version="1.0" encoding="UTF-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
   <head>
     <meta name="dtb:uid" content="${escapeXml(uid)}"/>
-    <meta name="dtb:depth" content="1"/>
+    <meta name="dtb:depth" content="${depth}"/>
     <meta name="dtb:totalPageCount" content="0"/>
     <meta name="dtb:maxPageNumber" content="0"/>
   </head>
   <docTitle><text>${escapeXml(bookTitle)}</text></docTitle>
   <navMap>
-    ${navPoints}
-  </navMap>
+${navPoints}  </navMap>
 </ncx>`;
   }
 
@@ -900,6 +1001,7 @@ ${bodyHtml}
   const from = form.elements.namedItem('start');
   const to = form.elements.namedItem('end');
   const scriptOption = form.elements.namedItem('script');
+  const originalOption = scriptOption.querySelector('[value="original"]');
   const languageCodes = { original: 'zh', simplified: 'zh-Hans', traditional: 'zh-Hant' };
 
   const translations = {
@@ -915,6 +1017,11 @@ ${bodyHtml}
     end: ['結束章節', '结束章节'],
     script: ['簡繁轉換', '简繁转换'],
     original: ['不轉換', '不转换'],
+    originalPending: ['不轉換（偵測中…）', '不转换（检测中…）'],
+    originalSimplified: ['不轉換（簡體）', '不转换（简体）'],
+    originalTraditional: ['不轉換（繁體）', '不转换（繁体）'],
+    originalMixed: ['不轉換（簡繁混排）', '不转换（简繁混排）'],
+    originalUnknown: ['不轉換（未能判斷）', '不转换（未能判断）'],
     simplified: ['簡體中文', '简体中文'],
     traditional: ['繁體中文', '繁体中文'],
     txt: ['匯出 TXT', '导出 TXT'],
@@ -942,6 +1049,8 @@ ${bodyHtml}
   let titleDraft;
   let lastPreviewedTitle;
   let previewRequest = 0;
+  let detectionRequest = 0;
+  let detectionTimer;
   let busy = false;
   let locale;
   let statusMessage = () => '';
@@ -1012,6 +1121,31 @@ ${bodyHtml}
     rangePreview.textContent = range.start === range.end ? `「${first}」` : `「${first}」至「${last}」`;
   }
 
+  function setOriginalLabel(key) {
+    originalOption.dataset.text = key;
+    originalOption.textContent = text(key);
+  }
+
+  function detectSelectedRange() {
+    clearTimeout(detectionTimer);
+    const request = ++detectionRequest;
+    const range = readRange();
+    if (!range) {
+      setOriginalLabel('original');
+      return;
+    }
+
+    // 只抽取選區的首章、中間一章和末章，讓長篇的預覽請求保持固定上限。
+    const { start, end } = range;
+    const indices = new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
+    const samples = Array.from(indices, index => catalog.chapters[index]);
+    setOriginalLabel('originalPending');
+    detectionTimer = setTimeout(async () => {
+      const result = await detectOriginalScript(samples);
+      if (dialog.open && request === detectionRequest) setOriginalLabel(result);
+    }, 250);
+  }
+
   trigger.addEventListener('click', () => {
     previewRequest++;
     syncInterface();
@@ -1028,13 +1162,20 @@ ${bodyHtml}
     updateRangeHint();
     setStatus(total ? undefined : () => text('noChapters'), !total);
     dialog.showModal();
+    detectSelectedRange();
   });
 
   close.addEventListener('click', () => dialog.close());
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    clearTimeout(detectionTimer);
+    detectionRequest++;
+  });
   for (const input of [from, to]) {
     input.addEventListener('input', () => {
       updateRangeHint();
+      detectSelectedRange();
       setStatus();
     });
   }
@@ -1084,6 +1225,10 @@ ${bodyHtml}
       const selection = [...extras, ...chapters];
       const setProgress = (done, total, stage = 'chapterProgress') => setStatus(() => text(stage, done, total));
       const txt = event.submitter?.value === 'txt';
+      if (!txt && extras.length && selection.some(chapter => chapter.sections.length)) {
+        // 有篇章的 EPUB 按网页顺序放回附录，避免在目录里拆开同一个篇章。
+        selection.sort((a, b) => a.position - b.position);
+      }
       const info = txt
         ? await exportTxt(selection, exportBook, chapters.length, extras.length, convert, setProgress)
         : await exportEpub(selection, exportBook, convert, setProgress);
