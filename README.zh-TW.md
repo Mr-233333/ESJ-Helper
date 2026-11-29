@@ -23,8 +23,6 @@
 2. 開啟 `www.esjzone.one` 或 `www.esjzone.cc` 的小說詳細頁面，點選書籍操作列中的 **下載**。
 3. 確認書名、作者、章節範圍及繁簡設定，再選擇 **匯出 TXT** 或 **匯出 EPUB**。
 
-<sub>也可以<a href="https://update.sleazyfork.org/scripts/606727/ESJ-Helper.user.js">直接安裝 ESJ Helper</a>（.user.js）。</sub>
-
 ## 📦 匯出功能
 
 | 功能 | 說明 |
