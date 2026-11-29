@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ESJ Helper：一键导出小说全文，支持多种设置
 // @namespace    esjzone-txt
-// @version      2.2.5
+// @version      2.2.6
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
 // @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
 // @license      MIT
@@ -183,18 +183,35 @@
     return chunks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
-  // 把 HTML 序列化结果转成严格 XHTML：给空元素(<br> <img> <hr> 等)补上自闭合斜杠，
-  // 否则 XHTML 校验会报"格式不正确"，导致 Calibre/Sigil 保存时弹修补警告
-  const VOID_TAGS = 'area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr';
-  function makeXmlSafe(html) {
-    return html.replace(
-      new RegExp('<((' + VOID_TAGS + ')\\b)([^>]*?)(/?)>', 'gi'),
-      (m, tag, _, attrs) => '<' + tag + attrs.replace(/\/\s*$/, '') + ' />'
-    );
-  }
+  const XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
+  const XMLNS = 'http://www.w3.org/2000/xmlns/';
 
   function chapterHtml(element) {
-    return makeXmlSafe(element.innerHTML).replace(/&nbsp;/g, '&#160;');
+    // HTML 解析器会保留 width: 一类属性。先清理非法名称，再按 XML 规则序列化。
+    for (const node of element.querySelectorAll('*')) {
+      if (!XML_NAME.test(node.localName)) {
+        node.replaceWith(...node.childNodes);
+        continue;
+      }
+      for (const attr of Array.from(node.attributes)) {
+        if (!XML_NAME.test(attr.localName) || attr.name === 'xmlns' || attr.namespaceURI === XMLNS) {
+          node.removeAttributeNode(attr);
+        }
+      }
+    }
+    const doc = element.ownerDocument;
+    const comments = doc.createTreeWalker(element, NodeFilter.SHOW_COMMENT);
+    for (let comment = comments.nextNode(); comment;) {
+      const next = comments.nextNode();
+      comment.remove();
+      comment = next;
+    }
+    trimChapterEnd(element);
+    const chapter = doc.createElement('div');
+    chapter.className = 'chapter';
+    while (element.firstChild) chapter.appendChild(element.firstChild);
+    return new XMLSerializer().serializeToString(chapter)
+      .replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '');
   }
 
   // 从章末向前清理空行，遇到正文、图片或分隔线就停止。
@@ -251,7 +268,6 @@
       img.removeAttribute('data-src');
       img.removeAttribute('data-original');
     });
-    trimChapterEnd(el);
     return { html: chapterHtml(el), images };
   }
 
@@ -523,7 +539,7 @@
       } catch (e) {
         failedChapters++;
         return { title,
-                 html: '<p>[抓取失败: ' + escapeXml(e && e.message) + ' ' + escapeXml(ch.url) + ']</p>' };
+                 html: '<div class="chapter"><p>[抓取失败: ' + escapeXml(e && e.message) + ' ' + escapeXml(ch.url) + ']</p></div>' };
       }
     }, setProgress);
 
@@ -578,11 +594,12 @@
       let html = ep.html;
       if (ep.images?.some(image => failedImageNames.has(image.name))) {
         const doc = new DOMParser().parseFromString(html, 'text/html');
-        doc.body.querySelectorAll('img').forEach(img => {
+        const chapter = doc.body.firstElementChild;
+        chapter.querySelectorAll('img').forEach(img => {
           const src = img.getAttribute('src') || '';
           if (src.startsWith('images/') && failedImageNames.has(src.slice('images/'.length))) img.replaceWith('[图片下载失败]');
         });
-        html = chapterHtml(doc.body);
+        html = chapterHtml(chapter);
       }
       zip.add('OEBPS/' + fname, _enc.encode(chapterXhtml(ep.title, html)));
       chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title });
@@ -611,7 +628,7 @@
 <head><title>${escapeXml(title)}</title></head>
 <body>
 <h1>${escapeXml(title)}</h1>
-<div class="chapter">${bodyHtml}</div>
+${bodyHtml}
 </body>
 </html>`;
   }
