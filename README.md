@@ -2,7 +2,7 @@
   <h1>📚 ESJ Helper</h1>
   <p class="hero-tagline">一键导出小说全文 · TXT / EPUB</p>
   <p class="hero-screenshot">
-    <img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/esj-helper-download.webp" width="780" alt="ESJ Helper 下载窗口，显示章节范围、原文简繁检测与 TXT、EPUB 导出按钮">
+    <img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/esj-helper-download.webp?v=2.3.1" width="780" alt="ESJ Helper 下载窗口，显示章节范围、OpenCC 转换引擎、惯用语开关与 TXT、EPUB 导出按钮">
   </p>
   <p class="hero-actions">
     <a href="https://greasyfork.org/zh-CN/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/greasy-fork.png" width="44%" alt="在 Greasy Fork 安装"></a>
