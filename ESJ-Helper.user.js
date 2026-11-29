@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ESJ Helper：一键导出小说全文，支持多种设置
 // @namespace    esjzone-txt
-// @version      2.2.4
+// @version      2.2.5
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
 // @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
 // @license      MIT
@@ -50,7 +50,9 @@
   // ---------- 配置 ----------
   const CONCURRENCY = 3;      // 并发抓取章节数
   const REQUEST_DELAY = 250;  // 请求间隔(毫秒)
-  const RETRY = 3;            // 单章失败重试次数
+  const RETRY = 3;            // 单章最多尝试次数
+  const CHAPTER_TIMEOUT = 20000;
+  const IMAGE_TIMEOUT = 15000;
   const COVER_TIMEOUT = 8000; // 单次封面请求的超时时间(毫秒)
   const SITE_HOSTS = new Set(['www.esjzone.one', 'www.esjzone.cc']);
   const COVER_IMAGE = { id: 'cover-image', href: 'images/cover.jpg', type: 'image/jpeg' };
@@ -58,6 +60,22 @@
 
   // ---------- 工具函数 ----------
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+  async function readResponse(url, options, timeout, readBody) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      // 保持计时直到正文读完，响应头抵达后正文也可能停住。
+      return await readBody(response);
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('请求超时');
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   function getBookInfo() {
     const heading = document.querySelector('.book-detail h2')?.textContent.trim();
@@ -106,11 +124,9 @@
   }
 
   async function loadConversionTables() {
-    const response = await fetch(new URL('/assets/js/chinese_convert.js', location.origin), {
+    const script = await readResponse(new URL('/assets/js/chinese_convert.js', location.origin), {
       credentials: 'same-origin'
-    });
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    const script = await response.text();
+    }, CHAPTER_TIMEOUT, response => response.text());
     // 只读取网页转换脚本里的字符表，兼容无法访问网页变量的脚本管理器。
     const simplified = /\bfunction\s+JTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
     const traditional = /\bfunction\s+FTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
@@ -143,9 +159,7 @@
   async function fetchRaw(ch) {
     for (let i = 0; i < RETRY; i++) {
       try {
-        const res = await fetch(ch.url, { credentials: 'include' });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return await res.text();
+        return await readResponse(ch.url, { credentials: 'include' }, CHAPTER_TIMEOUT, response => response.text());
       } catch (e) {
         if (i === RETRY - 1) throw e;
         await sleep(1500 * (i + 1));
@@ -177,6 +191,10 @@
       new RegExp('<((' + VOID_TAGS + ')\\b)([^>]*?)(/?)>', 'gi'),
       (m, tag, _, attrs) => '<' + tag + attrs.replace(/\/\s*$/, '') + ' />'
     );
+  }
+
+  function chapterHtml(element) {
+    return makeXmlSafe(element.innerHTML).replace(/&nbsp;/g, '&#160;');
   }
 
   // 从章末向前清理空行，遇到正文、图片或分隔线就停止。
@@ -234,14 +252,14 @@
       img.removeAttribute('data-original');
     });
     trimChapterEnd(el);
-    const htmlOut = makeXmlSafe(el.innerHTML).replace(/&nbsp;/g, '&#160;');
-    return { html: htmlOut, images };
+    return { html: chapterHtml(el), images };
   }
 
   // 并发池：按顺序返回结果
   async function runPool(chapters, worker, onProgress) {
     const results = new Array(chapters.length);
     let idx = 0, done = 0;
+    onProgress(0, chapters.length);
     async function wt() {
       while (true) {
         const cur = idx++;
@@ -262,6 +280,7 @@
       ...(book.author ? ['作者：' + book.author] : []),
       '共 ' + realCount + ' 章' + (pinnedCount ? '，附录 ' + pinnedCount + ' 个（图片/公告）' : ''),
       '来源：' + location.href, ''.padEnd(40, '=')].join('\n');
+    let failedChapters = 0;
     const parts = await runPool(chapters, async (ch) => {
       const title = convert ? convert(ch.title) : ch.title;
       try {
@@ -270,11 +289,13 @@
         if (text === null) throw new Error('未找到正文');
         return title + '\n\n' + (convert ? convert(text) : text);
       } catch (e) {
+        failedChapters++;
         return title + '\n\n[抓取失败: ' + (e && e.message) + ' ' + ch.url + ']';
       }
     }, setProgress);
     const body = parts.filter(Boolean).join('\n\n\n');
     downloadFile(book.title + '.txt', new Blob(['\ufeff' + head + '\n\n' + body], { type: 'text/plain;charset=utf-8' }));
+    return { failedChapters };
   }
 
   // ---------- 输出：EPUB ----------
@@ -356,9 +377,7 @@
 
   async function downloadImage(absUrl) {
     // 图片在跨域图床，需不带凭据下载（带凭据会被 CORS 拦下）
-    const res = await fetch(absUrl, { credentials: 'omit' });
-    if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + absUrl);
-    const buf = await res.arrayBuffer();
+    const buf = await readResponse(absUrl, { credentials: 'omit' }, IMAGE_TIMEOUT, response => response.arrayBuffer());
     return new Uint8Array(buf);
   }
 
@@ -442,21 +461,14 @@
 
   async function fetchCover(url) {
     const sameOrigin = new URL(url).origin === location.origin;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), COVER_TIMEOUT);
     try {
-      const response = await fetch(url, {
+      return await readResponse(url, {
         credentials: sameOrigin ? 'same-origin' : 'omit',
-        referrerPolicy: 'no-referrer',
-        signal: controller.signal
-      });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      return await response.blob();
+        referrerPolicy: 'no-referrer'
+      }, COVER_TIMEOUT, response => response.blob());
     } catch (error) {
       if (sameOrigin) throw error;
       return requestExternalCover(url);
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -497,6 +509,7 @@
     const imgCounter = { n: 0 };
     const imgMap = {};   // url -> name
     const allImages = []; // {url, name}
+    let failedChapters = 0;
 
     // 1) 抓取所有章节正文 HTML（单章失败不中断，标记占位）
     const episodes = await runPool(chapters, async (ch) => {
@@ -506,8 +519,9 @@
         const parsed = parseHtml(html, imgCounter, imgMap, convert);
         if (parsed === null) throw new Error('未找到正文');
         parsed.images.forEach(im => allImages.push(im));
-        return { title, html: parsed.html };
+        return { title, ...parsed };
       } catch (e) {
+        failedChapters++;
         return { title,
                  html: '<p>[抓取失败: ' + escapeXml(e && e.message) + ' ' + escapeXml(ch.url) + ']</p>' };
       }
@@ -518,12 +532,14 @@
     const seen = new Set();
     allImages.forEach(im => { if (!seen.has(im.url)) { seen.add(im.url); uniqueImages.push(im); } });
     const imgData = {};   // name -> Uint8Array
+    const failedImageNames = new Set();
     let imgDone = 0;
+    if (uniqueImages.length) setProgress(0, uniqueImages.length, 'images');
     for (const im of uniqueImages) {
       try {
         imgData[im.name] = await downloadImage(im.url);
       } catch (e) {
-        imgData[im.name] = null;
+        failedImageNames.add(im.name);
       }
       imgDone++;
       setProgress(imgDone, uniqueImages.length, 'images');
@@ -531,6 +547,8 @@
 
     setProgress(0, 0, 'cover');
     const cover = await coverPromise;
+    setProgress(0, 0, 'packing');
+    await sleep(0);
 
     // 3) 组装 zip
     const zip = new ZipWriter();
@@ -557,7 +575,16 @@
     const chapterItems = [];
     episodes.forEach((ep, i) => {
       const fname = 'chapter' + (i + 1) + '.xhtml';
-      zip.add('OEBPS/' + fname, _enc.encode(chapterXhtml(ep.title, ep.html)));
+      let html = ep.html;
+      if (ep.images?.some(image => failedImageNames.has(image.name))) {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        doc.body.querySelectorAll('img').forEach(img => {
+          const src = img.getAttribute('src') || '';
+          if (src.startsWith('images/') && failedImageNames.has(src.slice('images/'.length))) img.replaceWith('[图片下载失败]');
+        });
+        html = chapterHtml(doc.body);
+      }
+      zip.add('OEBPS/' + fname, _enc.encode(chapterXhtml(ep.title, html)));
       chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title });
     });
 
@@ -568,7 +595,7 @@
 
     const blob = zip.generate();
     downloadFile(book.title + '.epub', blob);
-    return { chapters: chapterItems.length, images: imgItems.length, coverStatus: cover.status };
+    return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: failedImageNames.size };
   }
 
   function containerXml() {
@@ -819,11 +846,14 @@
     noChapters: ['找不到章節，請先登入後重試。', '找不到章节，请先登录后重试。'],
     noConverter: ['暫時無法使用站內簡繁轉換，請重新整理頁面後再試。', '暂时无法使用站内简繁转换，请刷新页面后再试。'],
     preparing: ['準備下載…', '准备下载…'],
-    chapterProgress: ['正在下載章節 {0} / {1}', '正在下载章节 {0} / {1}'],
-    images: ['正在下載圖片 {0} / {1}', '正在下载图片 {0} / {1}'],
+    chapterProgress: ['正在下載章節（已處理 {0} / {1}）', '正在下载章节（已处理 {0} / {1}）'],
+    images: ['正在下載插圖（已處理 {0} / {1}）', '正在下载插图（已处理 {0} / {1}）'],
     cover: ['正在處理封面…', '正在处理封面…'],
+    packing: ['正在打包 EPUB…', '正在打包 EPUB…'],
     doneTxt: ['TXT 已匯出。', 'TXT 已导出。'],
     doneEpub: ['EPUB 已匯出，含 {0} 張正文圖片。', 'EPUB 已导出，含 {0} 张正文图片。'],
+    failedChapters: ['有 {0} 章下載失敗，已在檔案內標註。', '有 {0} 章下载失败，已在文件内标注。'],
+    failedImages: ['有 {0} 張插圖未能下載，已在正文標註。', '有 {0} 张插图未能下载，已在正文标注。'],
     coverIncluded: ['已嵌入封面。', '已嵌入封面。'],
     coverFailed: ['封面下載失敗。', '封面下载失败。'],
     coverMissing: ['詳情頁未找到封面。', '详情页未找到封面。'],
@@ -974,13 +1004,16 @@
       const extras = wholeBook ? catalog.extras : [];
       const selection = [...extras, ...chapters];
       const setProgress = (done, total, stage = 'chapterProgress') => setStatus(() => text(stage, done, total));
-      if (event.submitter?.value === 'txt') {
-        await exportTxt(selection, exportBook, chapters.length, extras.length, convert, setProgress);
-        setStatus(() => text('doneTxt'));
-      } else {
-        const info = await exportEpub(selection, exportBook, convert, setProgress);
-        setStatus(() => text('doneEpub', info.images) + ' ' + text(info.coverStatus));
-      }
+      const txt = event.submitter?.value === 'txt';
+      const info = txt
+        ? await exportTxt(selection, exportBook, chapters.length, extras.length, convert, setProgress)
+        : await exportEpub(selection, exportBook, convert, setProgress);
+      setStatus(() => [
+        txt ? text('doneTxt') : text('doneEpub', info.images),
+        !txt && text(info.coverStatus),
+        info.failedChapters && text('failedChapters', info.failedChapters),
+        info.failedImages && text('failedImages', info.failedImages)
+      ].filter(Boolean).join(' '));
     } catch (error) {
       setStatus(() => text('exportError', error.message), true);
     } finally {
