@@ -1,10 +1,12 @@
 // ==UserScript==
 // @name         ESJ Helper：一键导出小说全文，支持多种设置
+// @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.2.6
+// @version      2.2.7
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
+// @description:zh-TW    從 ESJ Zone 小說詳細頁面匯出 TXT 或含封面與插圖的 EPUB。可編輯書名及作者、選擇章節範圍，並指定繁體或簡體中文。
 // @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
-// @license      MIT
+// @license      CC-BY-NC-ND-4.0
 // @match        https://www.esjzone.one/detail/*.html
 // @match        http://www.esjzone.one/detail/*.html
 // @match        http://www.esjzone.cc/detail/*.html
@@ -20,6 +22,13 @@
  * ESJ Helper is a modified version of ESJ Zone Novel Exporter (TXT/EPUB) v2.0.1.
  * Original script by kaimenzzz: https://greasyfork.org/scripts/592759
  * Generative AI assisted the fork's development, testing, and documentation.
+ *
+ * Copyright (c) 2026 Mr_233333 (ESJ Helper contributions)
+ * As of version 2.2.7, the maintainer's copyrightable contributions are
+ * licensed under CC BY-NC-ND 4.0 International, to the extent the maintainer
+ * holds the relevant rights. https://creativecommons.org/licenses/by-nc-nd/4.0/
+ * Upstream material and versions previously released under MIT retain their
+ * existing MIT license. See the upstream notice below.
  *
  * The MIT License (MIT)
  *
@@ -53,6 +62,7 @@
   const RETRY = 3;            // 单章最多尝试次数
   const CHAPTER_TIMEOUT = 20000;
   const IMAGE_TIMEOUT = 15000;
+  const MAX_CHAPTER_IMAGE_PIXELS = 5_600_000;
   const COVER_TIMEOUT = 8000; // 单次封面请求的超时时间(毫秒)
   const SITE_HOSTS = new Set(['www.esjzone.one', 'www.esjzone.cc']);
   const COVER_IMAGE = { id: 'cover-image', href: 'images/cover.jpg', type: 'image/jpeg' };
@@ -235,7 +245,7 @@
     }
   }
 
-  // 提取正文 HTML 并重写图片（EPUB 用），返回 { html, images:[{url,name}] }
+  // 提取正文 HTML 并为插图分配包内资源编号。
   function parseHtml(html, imgCounter, imgMap, convert) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const el = doc.querySelector('.forum-content');
@@ -249,24 +259,18 @@
     }
     const images = [];
     el.querySelectorAll('img').forEach(img => {
-      const src = img.getAttribute('src') || img.getAttribute('data-src') || '';
-      if (!src) { img.remove(); return; }
+      const source = img.closest('picture') || img;
+      const src = img.getAttribute('src') || img.getAttribute('data-src') || img.getAttribute('data-original');
+      if (!src) { source.remove(); return; }
       let abs;
-      try { abs = new URL(src, location.href).href; } catch (e) { img.remove(); return; }
-      let name = imgMap[abs];
-      if (!name) {
-        imgCounter.n++;
-        const ext = (abs.match(/\.(jpg|jpeg|png|gif|webp|bmp|svg|avif)/i) || [])[1] || 'jpg';
-        name = 'img' + imgCounter.n + '.' + ext;
-        imgMap[abs] = name;
-        images.push({ url: abs, name });
-      } else {
-        images.push({ url: abs, name });
-      }
-      // 章节文件在 OEBPS/ 下，图片在 OEBPS/images/ 下，相对路径应为 images/name
-      img.setAttribute('src', 'images/' + name);
-      img.removeAttribute('data-src');
-      img.removeAttribute('data-original');
+      try { abs = new URL(src, location.href).href; } catch (e) { source.remove(); return; }
+      const id = imgMap[abs] ||= 'img' + ++imgCounter.n;
+      images.push({ url: abs, id });
+      // 只留下本地 src，避免 srcset、picture 或延迟加载属性覆盖它。
+      const illustration = doc.createElement('img');
+      illustration.setAttribute('src', 'images/' + id);
+      illustration.setAttribute('alt', img.getAttribute('alt') ?? '');
+      source.replaceWith(illustration);
     });
     return { html: chapterHtml(el), images };
   }
@@ -387,14 +391,27 @@
   }
 
   const MIME = {
-    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif',
-    webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml', avif: 'image/avif'
+    jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', svg: 'image/svg+xml'
+  };
+
+  const IMAGE_SIGNATURES = {
+    jpg: [0xff, 0xd8, 0xff],
+    png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+    gif: [0x47, 0x49, 0x46, 0x38]
   };
 
   async function downloadImage(absUrl) {
-    // 图片在跨域图床，需不带凭据下载（带凭据会被 CORS 拦下）
-    const buf = await readResponse(absUrl, { credentials: 'omit' }, IMAGE_TIMEOUT, response => response.arrayBuffer());
-    return new Uint8Array(buf);
+    try {
+      return await readResponse(absUrl, { credentials: 'omit' }, IMAGE_TIMEOUT, response => response.blob());
+    } catch (error) {
+      // 外链图可能允许页面显示，但不允许 fetch 读取图片数据。
+      if (error.name !== 'TypeError') throw error;
+      const url = new URL(absUrl);
+      if (!['http:', 'https:'].includes(url.protocol) || url.origin === location.origin || url.username || url.password) {
+        throw error;
+      }
+      return requestExternalImage(url.href, IMAGE_TIMEOUT);
+    }
   }
 
   function coverCandidates() {
@@ -430,43 +447,49 @@
     return urls;
   }
 
-  function requestExternalCover(url) {
+  function requestExternalImage(url, timeout) {
     const sendRequest = typeof GM_xmlhttpRequest === 'function'
       ? GM_xmlhttpRequest
       : typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function'
         ? GM.xmlHttpRequest.bind(GM)
         : null;
-    if (!sendRequest) return Promise.reject(new Error('無法使用跨域下載封面'));
+    if (!sendRequest) return Promise.reject(new Error('脚本管理器不支持跨域图片请求'));
 
     return new Promise((resolve, reject) => {
       let request;
       const timer = setTimeout(() => {
-        reject(new Error('封面请求超时'));
+        reject(new Error('图片请求超时'));
         request?.abort?.();
-      }, COVER_TIMEOUT);
+      }, timeout);
       function fail(error) {
         clearTimeout(timer);
         reject(error);
       }
       function loaded(response) {
-        if (response.status < 200 || response.status >= 300 || !response.response?.size) {
-          fail(new Error('封面请求失败：HTTP ' + response.status));
+        if (response.status < 200 || response.status >= 300) {
+          fail(new Error('图片请求失败：HTTP ' + response.status));
+          return;
+        }
+        const image = response.response;
+        const mediaType = image?.type?.split(';')[0].trim();
+        if (!image?.size || (mediaType && !mediaType.startsWith('image/') && mediaType !== 'application/octet-stream')) {
+          fail(new Error('图床未返回图片数据'));
           return;
         }
         clearTimeout(timer);
-        resolve(response.response);
+        resolve(image);
       }
       try {
         request = sendRequest({
           method: 'GET',
           url,
           anonymous: true,
-          timeout: COVER_TIMEOUT,
+          timeout,
           responseType: 'blob',
           onload: loaded,
-          onerror: () => fail(new Error('封面请求失败')),
-          ontimeout: () => fail(new Error('封面请求超时')),
-          onabort: () => fail(new Error('封面请求已取消'))
+          onerror: () => fail(new Error('图片请求失败')),
+          ontimeout: () => fail(new Error('图片请求超时')),
+          onabort: () => fail(new Error('图片请求已取消'))
         });
         if (typeof request?.then === 'function') request.then(loaded, fail);
       } catch (error) {
@@ -484,7 +507,54 @@
       }, COVER_TIMEOUT, response => response.blob());
     } catch (error) {
       if (sameOrigin) throw error;
-      return requestExternalCover(url);
+      return requestExternalImage(url, COVER_TIMEOUT);
+    }
+  }
+
+  async function encodeImage(image, type, width, height) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, width);
+    canvas.height = Math.max(1, height);
+    try {
+      const jpeg = type === MIME.jpg;
+      const context = canvas.getContext('2d', { alpha: !jpeg });
+      if (jpeg) {
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, type, 0.92));
+      if (!blob || blob.type !== type) throw new Error('无法生成 EPUB 图片');
+      return blob;
+    } finally {
+      canvas.width = canvas.height = 1;
+    }
+  }
+
+  async function prepareChapterImage(blob, url) {
+    const header = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+    const extension = Object.keys(IMAGE_SIGNATURES).find(ext =>
+      IMAGE_SIGNATURES[ext].every((byte, i) => header[i] === byte));
+
+    if (!extension && (blob.type === MIME.svg || /\.svg$/i.test(new URL(url).pathname))) {
+      const vector = new DOMParser().parseFromString(await blob.text(), 'image/svg+xml').documentElement;
+      if (vector.localName === 'svg' && vector.namespaceURI === 'http://www.w3.org/2000/svg' && !vector.querySelector('parsererror')) {
+        return { blob, extension: 'svg' };
+      }
+    }
+
+    // Apple Books 对正文插图的像素面积有限制。小图保留原文件，避免重复压缩。
+    const input = extension ? blob.slice(0, blob.size, MIME[extension]) : blob;
+    const image = await createImageBitmap(input);
+    try {
+      const scale = Math.min(1, Math.sqrt(MAX_CHAPTER_IMAGE_PIXELS / (image.width * image.height)));
+      if (extension && scale === 1) return { blob, extension };
+      const output = extension === 'jpg' ? 'jpg' : 'png';
+      const width = Math.floor(image.width * scale);
+      const height = Math.floor(image.height * scale);
+      return { blob: await encodeImage(image, MIME[output], width, height), extension: output };
+    } finally {
+      image.close();
     }
   }
 
@@ -492,15 +562,7 @@
     const image = await createImageBitmap(blob);
     try {
       const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      const context = canvas.getContext('2d', { alpha: false });
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const jpeg = await new Promise(resolve => canvas.toBlob(resolve, COVER_IMAGE.type, 0.92));
-      if (!jpeg || jpeg.type !== COVER_IMAGE.type) throw new Error('无法生成 JPEG 封面');
+      const jpeg = await encodeImage(image, COVER_IMAGE.type, Math.round(image.width * scale), Math.round(image.height * scale));
       return new Uint8Array(await jpeg.arrayBuffer());
     } finally {
       image.close();
@@ -523,8 +585,8 @@
   async function exportEpub(chapters, book, convert, setProgress) {
     const coverPromise = loadBookCover();
     const imgCounter = { n: 0 };
-    const imgMap = {};   // url -> name
-    const allImages = []; // {url, name}
+    const imgMap = {};   // url -> id
+    const allImages = []; // {url, id}
     let failedChapters = 0;
 
     // 1) 抓取所有章节正文 HTML（单章失败不中断，标记占位）
@@ -547,15 +609,16 @@
     const uniqueImages = [];
     const seen = new Set();
     allImages.forEach(im => { if (!seen.has(im.url)) { seen.add(im.url); uniqueImages.push(im); } });
-    const imgData = {};   // name -> Uint8Array
-    const failedImageNames = new Set();
+    const imageAssets = new Map();
     let imgDone = 0;
     if (uniqueImages.length) setProgress(0, uniqueImages.length, 'images');
     for (const im of uniqueImages) {
       try {
-        imgData[im.name] = await downloadImage(im.url);
+        const { blob, extension } = await prepareChapterImage(await downloadImage(im.url), im.url);
+        const href = `images/${im.id}.${extension}`;
+        imageAssets.set(im.id, { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) });
       } catch (e) {
-        failedImageNames.add(im.name);
+        // 保留正文，打包时用失败提示替换这张插图。
       }
       imgDone++;
       setProgress(imgDone, uniqueImages.length, 'images');
@@ -578,26 +641,23 @@
     }
 
     // 图片
-    const imgItems = [];
-    uniqueImages.forEach(im => {
-      if (imgData[im.name]) {
-        const ext = (im.name.split('.').pop() || 'jpg').toLowerCase();
-        zip.add('OEBPS/images/' + im.name, imgData[im.name]);
-        imgItems.push({ id: 'img' + im.name, href: 'images/' + im.name, type: MIME[ext] || 'image/jpeg' });
-      }
-    });
+    const imgItems = Array.from(imageAssets.values());
+    imgItems.forEach(im => zip.add('OEBPS/' + im.href, im.data));
 
     // 章节
     const chapterItems = [];
     episodes.forEach((ep, i) => {
       const fname = 'chapter' + (i + 1) + '.xhtml';
       let html = ep.html;
-      if (ep.images?.some(image => failedImageNames.has(image.name))) {
+      if (ep.images?.length) {
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const chapter = doc.body.firstElementChild;
         chapter.querySelectorAll('img').forEach(img => {
           const src = img.getAttribute('src') || '';
-          if (src.startsWith('images/') && failedImageNames.has(src.slice('images/'.length))) img.replaceWith('[图片下载失败]');
+          if (!src.startsWith('images/')) return;
+          const im = imageAssets.get(src.slice('images/'.length));
+          if (im) img.setAttribute('src', im.href);
+          else img.replaceWith('[图片下载失败]');
         });
         html = chapterHtml(chapter);
       }
@@ -612,7 +672,7 @@
 
     const blob = zip.generate();
     downloadFile(book.title + '.epub', blob);
-    return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: failedImageNames.size };
+    return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };
   }
 
   function containerXml() {
@@ -625,7 +685,9 @@
   function chapterXhtml(title, bodyHtml) {
     return `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
-<head><title>${escapeXml(title)}</title></head>
+<head><title>${escapeXml(title)}</title>
+<style type="text/css">.chapter img { max-width: 100%; max-height: 90vh; width: auto; height: auto; }</style>
+</head>
 <body>
 <h1>${escapeXml(title)}</h1>
 ${bodyHtml}
