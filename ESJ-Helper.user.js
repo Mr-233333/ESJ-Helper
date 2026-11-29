@@ -2,7 +2,7 @@
 // @name         ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.3.0
+// @version      2.3.1
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -16,6 +16,7 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
 // @grant        unsafeWindow
+// @require      https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js
 // @connect      *
 // @run-at       document-idle
 // ==/UserScript==
@@ -24,6 +25,8 @@
  * ESJ Helper is a modified version of ESJ Zone Novel Exporter (TXT/EPUB) v2.0.1.
  * Original script by kaimenzzz: https://greasyfork.org/scripts/592759
  * Generative AI assisted the fork's development, testing, and documentation.
+ * OpenCC conversion uses opencc-js by the nk2028 Project (MIT), including
+ * OpenCC dictionary data (Apache-2.0). https://github.com/nk2028/opencc-js
  *
  * Copyright (c) 2026 Mr_233333 (ESJ Helper contributions)
  * As of version 2.2.7, the maintainer's copyrightable contributions are
@@ -90,25 +93,25 @@
     }
   }
 
-  function getBookInfo() {
-    const heading = document.querySelector('.book-detail h2')?.textContent.trim();
-    const title = heading || (document.title || '')
+  function getBookInfo(page = document) {
+    const heading = page.querySelector('.book-detail h2')?.textContent.trim();
+    const title = heading || (page.title || '')
       .replace(/\s*-\s*(?:[輕轻]小[說说]\s*-\s*)?ESJ\s*Zone\s*$/i, '')
       .replace(/\s+-\s+.*\|\|\s*https?:\/\/[^/\s]+\/forum\/\S+\s*$/i, '')
       .trim() || 'esjzone_novel';
 
     const authorLabel = /^作者\s*[:：]\s*/;
-    const authorRow = Array.from(document.querySelectorAll('ul.book-detail > li'))
+    const authorRow = Array.from(page.querySelectorAll('ul.book-detail > li'))
       .map(row => row.textContent.replace(/\s+/g, ' ').trim())
       .find(text => authorLabel.test(text));
     const author = authorRow?.replace(authorLabel, '') || '';
     return { title, author };
   }
 
-  function collectChapters() {
+  function collectChapters(page = document, originals = new Map()) {
     const chapters = [];
     const extras = [];
-    const chapterList = document.getElementById('chapterList');
+    const chapterList = page.getElementById('chapterList');
     if (!chapterList) return { chapters, extras };
     const sectionPaths = new Map();
 
@@ -124,21 +127,41 @@
 
     const extraTitle = /^[【\[]?(?:人物插[图圖]|插[图圖]|封面|人物[设設]定|角色[设設]定|角色映像|公告)(?:[】\]\s：:（(]|$)/;
     chapterList.querySelectorAll('a[href*="/forum/"]').forEach((a, position) => {
-      const title = (a.textContent.trim() || a.getAttribute('data-title') || '').trim();
-      if (!title) return;
       let url;
-      try { url = new URL(a.href); } catch { return; }
+      try { url = new URL(a.getAttribute('href'), location.href); } catch { return; }
       url.hash = '';
       // 目录里的另一站链接改用当前站点，沿用当前页面的登录状态。
       const chapterUrl = SITE_HOSTS.has(url.hostname) && ['https:', 'http:'].includes(url.protocol)
         ? location.origin + url.pathname + url.search
         : url.href;
-      const sections = getSectionPath(a.closest('details'));
+      const original = originals.get(chapterUrl);
+      const title = original?.title || (a.textContent.trim() || a.getAttribute('data-title') || '').trim();
+      if (!title) return;
+      const sections = original?.sections ?? getSectionPath(a.closest('details'));
       const entry = { title, url: chapterUrl, sections, position };
       const group = extraTitle.test(title) ? extras : chapters;
       group.push(entry);
     });
     return chapters.length ? { chapters, extras } : { chapters: extras, extras: [] };
+  }
+
+  let originalDetail;
+
+  function readOriginalDetail() {
+    originalDetail ||= readResponse(location.href, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, response => response.text())
+      .then(html => {
+        const page = new DOMParser().parseFromString(html, 'text/html');
+        const { chapters, extras } = collectChapters(page);
+        if (!(chapters.length || extras.length) || !page.querySelector('.book-detail h2')) {
+          throw new Error('Original book details unavailable');
+        }
+        return { book: getBookInfo(page), chapters: new Map([...chapters, ...extras].map(chapter => [chapter.url, chapter])) };
+      })
+      .catch(() => {
+        originalDetail = undefined;
+        return null;
+      });
+    return originalDetail;
   }
 
   let conversionTables;
@@ -173,13 +196,27 @@
     return conversionTables;
   }
 
-  async function getConverter(mode, unavailableMessage) {
-    if (mode === 'original') return null;
-    const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
-    const convert = mode === 'simplified' ? site.Simplized : site.Traditionalized;
-    if (typeof convert === 'function') return text => convert.call(site, text);
+  const openCCConverters = new Map();
 
+  function getOpenCCConverter(mode, idioms) {
+    const library = typeof OpenCC !== 'undefined' ? OpenCC : globalThis.OpenCC;
+    if (typeof library?.Converter !== 'function') throw new Error('OpenCC unavailable');
+    const key = mode + ':' + idioms;
+    if (!openCCConverters.has(key)) {
+      const taiwan = idioms ? 'twp' : 'tw';
+      const options = mode === 'simplified' ? { from: taiwan, to: 'cn' } : { from: 'cn', to: taiwan };
+      openCCConverters.set(key, library.Converter(options));
+    }
+    return openCCConverters.get(key);
+  }
+
+  async function getConverter(mode, engine, idioms, unavailableMessage) {
+    if (mode === 'original') return null;
     try {
+      if (engine === 'opencc') return getOpenCCConverter(mode, idioms);
+      const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+      const convert = mode === 'simplified' ? site.Simplized : site.Traditionalized;
+      if (typeof convert === 'function') return text => convert.call(site, text);
       const map = (await getConversionTables())[mode];
       return text => Array.from(text, char => map.get(char) ?? char).join('');
     } catch {
@@ -315,18 +352,104 @@
     }
   }
 
+  function alignConvertedText(before, after) {
+    const anchors = [[0, 0]];
+    let start = 0;
+    let endBefore = before.length, endAfter = after.length;
+    while (start < endBefore && start < endAfter && before[start] === after[start]) start++;
+    if (start) anchors.push([start, start]);
+    while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
+      endBefore--;
+      endAfter--;
+    }
+
+    // 只在词组扩缩且改动范围较小时寻找内部对齐点，避免长段落出现平方级开销。
+    const width = endAfter - start + 1, height = endBefore - start + 1;
+    if (width > 1 && height > 1 && width * height <= 32768) {
+      const common = new Uint16Array(width * height);
+      for (let row = height - 2; row >= 0; row--) {
+        for (let column = width - 2; column >= 0; column--) {
+          const cell = row * width + column;
+          common[cell] = before[start + row] === after[start + column]
+            ? common[cell + width + 1] + 1
+            : Math.max(common[cell + 1], common[cell + width]);
+        }
+      }
+      for (let row = 0, column = 0; row < height - 1 && column < width - 1;) {
+        const cell = row * width + column;
+        if (before[start + row] === after[start + column]) {
+          anchors.push([start + ++row, start + ++column]);
+        } else if (common[cell + 1] > common[cell + width]) {
+          column++;
+        } else {
+          row++;
+        }
+      }
+    }
+    anchors.push([endBefore, endAfter], [before.length, after.length]);
+    return anchors;
+  }
+
+  function convertInlineText(nodes, convert) {
+    if (!nodes.length) return;
+    if (nodes.length === 1) {
+      nodes[0].data = convert(nodes[0].data);
+      return;
+    }
+    const parts = nodes.map(node => Array.from(convert(node.data)));
+    const before = parts.flat();
+    const after = Array.from(convert(nodes.map(node => node.data).join('')));
+    const anchors = before.length === after.length ? [[0, 0], [before.length, after.length]] : alignConvertedText(before, after);
+    let inputOffset = 0, outputOffset = 0, anchor = 0;
+    for (const [index, node] of nodes.entries()) {
+      inputOffset += parts[index].length;
+      while (anchor + 1 < anchors.length - 1 && inputOffset >= anchors[anchor + 1][0]) anchor++;
+      const [left, leftOut] = anchors[anchor];
+      const [right, rightOut] = anchors[anchor + 1];
+      const boundary = index === nodes.length - 1 || right === left
+        ? rightOut
+        : leftOut + Math.round((inputOffset - left) * (rightOut - leftOut) / (right - left));
+      node.data = after.slice(outputOffset, boundary).join('');
+      outputOffset = boundary;
+    }
+  }
+
+  function convertChapterText(element, convert) {
+    const inline = 'a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr';
+    const excluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
+    const nodes = [];
+    function flush() {
+      convertInlineText(nodes, convert);
+      nodes.length = 0;
+    }
+    function visit(container) {
+      for (const node of container.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          nodes.push(node);
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          if (node.matches(excluded)) {
+            flush();
+          } else if (node.matches(inline)) {
+            visit(node);
+          } else {
+            flush();
+            visit(node);
+            flush();
+          }
+        }
+      }
+    }
+    if (!element.matches(excluded)) visit(element);
+    flush();
+  }
+
   // 提取正文 HTML 并为插图分配包内资源编号。
   function parseHtml(html, imgCounter, imgMap, convert) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const el = doc.querySelector('.forum-content');
     if (!el) return null;
     el.querySelectorAll('script,style').forEach(n => n.remove());
-    if (convert) {
-      const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        node.data = convert(node.data);
-      }
-    }
+    if (convert) convertChapterText(el, convert);
     const images = [];
     el.querySelectorAll('img').forEach(img => {
       const source = img.closest('picture') || img;
@@ -910,11 +1033,25 @@ ${navPoints}  </navMap>
       :focus-visible { outline: 2px solid #4f755d; outline-offset: 2px; }
       header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
       h2 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 650; }
+      #esj-dialog-title:focus { outline: none; }
       button, input, select { font: inherit; }
       .esj-close {
-        flex: 0 0 36px; height: 36px; padding: 0; border: 0; border-radius: 8px;
-        background: transparent; color: #555; font-size: 23px; line-height: 1; cursor: pointer;
+        position: relative; display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 36px;
+        padding: 0; border: 1px solid #d6d6d6; border-radius: 9px;
+        background: #fff; color: #46564c; cursor: pointer;
       }
+      .esj-close::before { content: ""; position: absolute; inset: -5px -4px; }
+      .esj-close-icon { position: relative; width: 16px; height: 16px; }
+      .esj-close-icon::before, .esj-close-icon::after {
+        content: ""; position: absolute; inset: 7px 1px auto; height: 2px;
+        border-top: 2px solid currentColor; border-radius: 2px;
+      }
+      .esj-close-icon::before { transform: rotate(45deg); }
+      .esj-close-icon::after { transform: rotate(-45deg); }
+      @media (hover: hover) {
+        .esj-close:hover:not(:disabled) { background: #f4f4f4; }
+      }
+      .esj-close:active:not(:disabled) { background: #e8eee9; }
       .esj-meta { display: grid; gap: 8px; margin: 0 0 16px; padding: 12px 0; border-block: 1px solid #e8e8e8; }
       .esj-meta-row { display: grid; grid-template-columns: 3em minmax(0, 1fr); gap: 12px; align-items: center; }
       .esj-meta-row label { color: #5b5b5b; font-size: 14px; }
@@ -927,6 +1064,21 @@ ${navPoints}  </navMap>
         width: 100%; min-width: 0; height: 42px; margin: 0; padding: 0 10px;
         border: 1px solid #d6d6d6; border-radius: 9px; background: #fff; color: #242424; font-size: 16px;
       }
+      [hidden] { display: none !important; }
+      .esj-engine { margin-top: 10px; padding: 6px 12px; border: 1px solid #e8e8e8; border-radius: 9px; }
+      .esj-choice, .esj-idioms { display: flex; align-items: center; gap: 9px; min-height: 34px; font-size: 14px; }
+      .esj-choice input { width: 16px; height: 16px; accent-color: #4f755d; }
+      .esj-choice input:disabled + span { color: #767676; }
+      .esj-idioms { justify-content: space-between; border-top: 1px solid #e8e8e8; margin-top: 5px; padding: 7px 0 1px; }
+      .esj-switch { position: relative; flex: 0 0 36px; height: 22px; }
+      .esj-switch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+      .esj-switch-track { display: block; height: 100%; padding: 2px; border-radius: 11px; background: #767676; }
+      .esj-switch-track::before {
+        display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff; content: "";
+      }
+      .esj-switch input:focus-visible + .esj-switch-track { outline: 2px solid #4f755d; outline-offset: 2px; }
+      .esj-switch input:checked + .esj-switch-track { background: #4f755d; }
+      .esj-switch input:checked + .esj-switch-track::before { transform: translateX(14px); }
       .esj-hint, .esj-preview, .esj-status {
         margin: 6px 0 0; color: #5b5b5b; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
       }
@@ -940,14 +1092,14 @@ ${navPoints}  </navMap>
         background: #fff; color: #333; font-size: 14px; font-weight: 650; cursor: pointer;
       }
       .esj-formats .esj-epub { background: #46614f; border-color: #46614f; color: #fff; }
-      .esj-close:hover:not(:disabled), .esj-formats button:hover:not(:disabled) { background: #f4f4f4; }
+      .esj-formats button:hover:not(:disabled) { background: #f4f4f4; }
       .esj-formats .esj-epub:hover:not(:disabled) { background: #384f40; border-color: #384f40; }
       button:disabled { opacity: .55; cursor: default; }
     </style>
     <dialog id="esj-download-dialog" aria-labelledby="esj-dialog-title">
       <header>
-        <h2 id="esj-dialog-title" data-text="panelTitle"></h2>
-        <button class="esj-close" type="button" data-aria="close" autofocus>×</button>
+        <h2 id="esj-dialog-title" data-text="download" tabindex="-1" autofocus></h2>
+        <button class="esj-close" type="button" data-aria="close"><span class="esj-close-icon" aria-hidden="true"></span></button>
       </header>
       <form novalidate>
         <fieldset>
@@ -978,6 +1130,27 @@ ${navPoints}  </navMap>
               <option value="simplified" data-text="simplified"></option>
               <option value="traditional" data-text="traditional"></option>
             </select>
+            <div class="esj-engine" role="group" data-aria="engines" hidden>
+              <label class="esj-choice">
+                <input type="radio" name="engine" value="site" checked>
+                <span data-text="siteEngine"></span>
+              </label>
+              <label class="esj-choice">
+                <input type="radio" name="engine" value="opencc">
+                <span>OpenCC</span>
+              </label>
+              <label class="esj-choice">
+                <input type="radio" name="engine" value="fanhuaji" disabled>
+                <span data-text="fanhuajiEngine"></span>
+              </label>
+              <label class="esj-idioms" hidden>
+                <span data-text="convertIdioms"></span>
+                <span class="esj-switch">
+                  <input type="checkbox" name="idioms" role="switch">
+                  <span class="esj-switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+            </div>
           </div>
           <div class="esj-formats">
             <button type="submit" value="txt" data-text="txt"></button>
@@ -990,6 +1163,7 @@ ${navPoints}  </navMap>
   document.body.appendChild(panel);
 
   const dialog = root.querySelector('dialog');
+  const dialogTitle = root.querySelector('#esj-dialog-title');
   const form = dialog.querySelector('form');
   const fields = dialog.querySelector('fieldset');
   const close = dialog.querySelector('.esj-close');
@@ -1001,12 +1175,14 @@ ${navPoints}  </navMap>
   const from = form.elements.namedItem('start');
   const to = form.elements.namedItem('end');
   const scriptOption = form.elements.namedItem('script');
+  const engineOptions = form.elements.namedItem('engine');
+  const enginePanel = form.querySelector('.esj-engine');
+  const idiomsOption = form.elements.namedItem('idioms');
   const originalOption = scriptOption.querySelector('[value="original"]');
   const languageCodes = { original: 'zh', simplified: 'zh-Hans', traditional: 'zh-Hant' };
 
   const translations = {
     download: ['下載', '下载'],
-    panelTitle: ['下載小說', '下载小说'],
     close: ['關閉', '关闭'],
     title: ['書名', '书名'],
     author: ['作者', '作者'],
@@ -1024,13 +1200,20 @@ ${navPoints}  </navMap>
     originalUnknown: ['不轉換（未能判斷）', '不转换（未能判断）'],
     simplified: ['簡體中文', '简体中文'],
     traditional: ['繁體中文', '繁体中文'],
+    engines: ['轉換引擎', '转换引擎'],
+    siteEngine: ['預設轉換引擎', '默认转换引擎'],
+    fanhuajiEngine: ['繁化姬（實驗性選項，未實作）', '繁化姬（实验性选项，未实现）'],
+    convertIdioms: ['轉換慣用語', '转换惯用语'],
     txt: ['匯出 TXT', '导出 TXT'],
     epub: ['匯出 EPUB', '导出 EPUB'],
     range: ['共 {0} 章，按目前目錄順序編號。', '共 {0} 章，按当前目录顺序编号。'],
     extras: ['另含 {0} 項附錄。', '另含 {0} 项附录。'],
     invalidRange: ['請輸入 1 至 {0} 的整數，起始章節不能大於結束章節。', '请输入 1 至 {0} 的整数，起始章节不能大于结束章节。'],
     noChapters: ['找不到章節，請先登入後重試。', '找不到章节，请先登录后重试。'],
+    loadingOriginal: ['正在讀取原始書名與目錄…', '正在读取原始书名和目录…'],
+    originalUnavailable: ['部分原始標題無法取得，將使用目前網頁標題。', '部分原始标题无法获取，将使用当前网页标题。'],
     noConverter: ['暫時無法使用站內簡繁轉換，請重新整理頁面後再試。', '暂时无法使用站内简繁转换，请刷新页面后再试。'],
+    noOpenCC: ['無法載入 OpenCC，請重新整理或改用預設轉換引擎。', '无法加载 OpenCC，请刷新或改用默认转换引擎。'],
     preparing: ['準備下載…', '准备下载…'],
     chapterProgress: ['正在下載章節（已處理 {0} / {1}）', '正在下载章节（已处理 {0} / {1}）'],
     images: ['正在下載插圖（已處理 {0} / {1}）', '正在下载插图（已处理 {0} / {1}）'],
@@ -1059,9 +1242,13 @@ ${navPoints}  </navMap>
     return translations[key][locale === 'zh-Hans' ? 1 : 0].replace(/\{(\d+)\}/g, (_, index) => values[index]);
   }
 
+  function activeSiteEncoding() {
+    return siteLanguageControls?.querySelector('.trans.active[data-encode]')?.dataset.encode;
+  }
+
   function readInterfaceLanguage() {
-    const active = document.querySelector('.customizer-text-switch .trans.active[data-encode]');
-    if (active) return active.dataset.encode === '1' ? 'zh-Hans' : 'zh-Hant';
+    const active = activeSiteEncoding();
+    if (active !== undefined) return active === '1' ? 'zh-Hans' : 'zh-Hant';
     const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const encoding = Number(site.targetEncoding);
     if (encoding === 1 || encoding === 2) return encoding === 2 ? 'zh-Hans' : 'zh-Hant';
@@ -1146,12 +1333,7 @@ ${navPoints}  </navMap>
     }, 250);
   }
 
-  trigger.addEventListener('click', () => {
-    previewRequest++;
-    syncInterface();
-    catalog = collectChapters();
-    const book = getBookInfo();
-    form.reset();
+  function showBookDetails(book) {
     const total = catalog.chapters.length;
     from.max = to.max = String(total || 1);
     from.value = total ? '1' : '';
@@ -1160,8 +1342,44 @@ ${navPoints}  </navMap>
     titleInput.value = titleDraft = lastPreviewedTitle = book.title;
     authorInput.value = book.author;
     updateRangeHint();
+  }
+
+  function updateEngineControls() {
+    enginePanel.hidden = scriptOption.value === 'original';
+    idiomsOption.closest('label').hidden = engineOptions.value !== 'opencc';
+  }
+
+  function readSelectedConverter() {
+    const engine = engineOptions.value;
+    return getConverter(scriptOption.value, engine, idiomsOption.checked,
+      text(engine === 'opencc' ? 'noOpenCC' : 'noConverter'));
+  }
+
+  trigger.addEventListener('click', async () => {
+    const request = ++previewRequest;
+    syncInterface();
+    catalog = collectChapters();
+    form.reset();
+    updateEngineControls();
+    showBookDetails(getBookInfo());
+    const total = catalog.chapters.length;
     setStatus(total ? undefined : () => text('noChapters'), !total);
     dialog.showModal();
+    if (root.activeElement !== dialogTitle) dialogTitle.focus({ preventScroll: true });
+    if (total && activeSiteEncoding() !== '0') {
+      fields.disabled = true;
+      setStatus(() => text('loadingOriginal'));
+      const original = await readOriginalDetail();
+      if (!dialog.open || previewRequest !== request) return;
+      const missing = !original || [...catalog.chapters, ...catalog.extras].some(chapter => !original.chapters.has(chapter.url));
+      if (original) {
+        // 保留当前目录顺序和章节范围，通过链接取回原始的章名及篇章标题。
+        catalog = collectChapters(document, original.chapters);
+        showBookDetails(original.book);
+      }
+      fields.disabled = !catalog.chapters.length;
+      setStatus(missing ? () => text('originalUnavailable') : undefined);
+    }
     detectSelectedRange();
   });
 
@@ -1182,10 +1400,11 @@ ${navPoints}  </navMap>
   for (const input of [titleInput, authorInput]) {
     input.addEventListener('input', () => setStatus());
   }
-  scriptOption.addEventListener('change', async () => {
+  async function previewTitle() {
+    updateEngineControls();
     const request = ++previewRequest;
     try {
-      const convert = await getConverter(scriptOption.value, text('noConverter'));
+      const convert = await readSelectedConverter();
       if (!dialog.open || busy || request !== previewRequest) return;
       if (titleInput.value !== lastPreviewedTitle) titleDraft = titleInput.value;
       titleInput.value = lastPreviewedTitle = convert ? convert(titleDraft) : titleDraft;
@@ -1193,11 +1412,15 @@ ${navPoints}  </navMap>
     } catch (error) {
       if (dialog.open && !busy && request === previewRequest) setStatus(() => error.message, true);
     }
+  }
+
+  form.addEventListener('change', event => {
+    if (['script', 'engine', 'idioms'].includes(event.target.name)) previewTitle();
   });
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (busy || !catalog.chapters.length) return;
+    if (busy || fields.disabled || !catalog.chapters.length) return;
     const title = (titleInput.value === lastPreviewedTitle ? titleDraft : titleInput.value).trim();
     if (!title) {
       setStatus(() => text('missingTitle'), true);
@@ -1217,7 +1440,7 @@ ${navPoints}  </navMap>
     setStatus(() => text('preparing'));
     try {
       const script = scriptOption.value;
-      const convert = await getConverter(script, text('noConverter'));
+      const convert = await readSelectedConverter();
       const exportBook = { title: convert ? convert(title) : title, author: authorInput.value.trim(), language: languageCodes[script] };
       const chapters = catalog.chapters.slice(range.start - 1, range.end);
       const wholeBook = range.start === 1 && range.end === catalog.chapters.length;
