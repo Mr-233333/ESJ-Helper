@@ -1,0 +1,43 @@
+import { build } from 'esbuild';
+import { readFile, writeFile } from 'node:fs/promises';
+import { Script } from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const args = process.argv.slice(2);
+const beta = args.length === 1 && args[0] === '--beta';
+if (args.length && !beta) throw new Error('Usage: node scripts/build.mjs [--beta]');
+
+let header = (await readFile(new URL('../src/userscript-header.txt', import.meta.url), 'utf8')).trimEnd();
+const versionLine = /^(\/\/ @version[ \t]+)(\S+)$/m;
+const stableVersion = header.match(versionLine)?.[2];
+if (!stableVersion || !header.startsWith('// ==UserScript==\n')) throw new Error('Invalid userscript header');
+
+const version = beta ? '2.3.3-beta.1' : stableVersion;
+if (beta) header = header.replace(versionLine, (_, prefix) => prefix + version);
+const outfile = beta ? 'ESJ-Helper.beta.user.js' : 'ESJ-Helper.user.js';
+
+const result = await build({
+  absWorkingDir: root,
+  entryPoints: ['src/main.js'],
+  outfile,
+  bundle: true,
+  platform: 'browser',
+  format: 'iife',
+  target: 'es2020',
+  charset: 'utf8',
+  minify: false,
+  banner: { js: header + "\n\n'use strict';" },
+  define: { __ESJ_VERSION__: JSON.stringify(version) },
+  metafile: true,
+  write: false,
+});
+
+if (result.outputFiles.length !== 1 || result.metafile.outputs[outfile].imports.length) {
+  throw new Error('Expected a single, standalone userscript');
+}
+const script = result.outputFiles[0];
+if (!script.text.startsWith(header + '\n')) throw new Error('Userscript header changed during bundling');
+new Script(script.text, { filename: outfile });
+await writeFile(script.path, script.contents);
+console.log(`Built ${outfile} (${version})`);

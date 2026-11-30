@@ -1,0 +1,101 @@
+import { fetchRaw, runPool } from '../../site/chapters.js';
+import { downloadFile } from '../../platform/download.js';
+import { sleep } from '../../platform/request.js';
+import { chapterHtml, parseHtml } from './chapter.js';
+import { downloadImage, prepareChapterImage, loadBookCover, MIME } from './images.js';
+import { COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml } from './documents.js';
+import { ZipWriter, utf8 } from './zip.js';
+
+export async function exportEpub(chapters, book, convert, setProgress) {
+  const coverPromise = loadBookCover();
+  const imgCounter = { n: 0 };
+  const imgMap = {};   // url -> id
+  const allImages = []; // {url, id}
+  let failedChapters = 0;
+
+  // 1) 抓取所有章节正文 HTML（单章失败不中断，标记占位）
+  const episodes = await runPool(chapters, async (ch) => {
+    const title = convert ? convert(ch.title) : ch.title;
+    try {
+      const html = await fetchRaw(ch);
+      const parsed = parseHtml(html, imgCounter, imgMap, convert);
+      if (parsed === null) throw new Error('未找到正文');
+      parsed.images.forEach(im => allImages.push(im));
+      return { title, ...parsed };
+    } catch (e) {
+      failedChapters++;
+      return { title,
+               html: '<div class="chapter"><p>[抓取失败: ' + escapeXml(e && e.message) + ' ' + escapeXml(ch.url) + ']</p></div>' };
+    }
+  }, setProgress);
+
+  // 2) 下载所有插图（去重）
+  const uniqueImages = [];
+  const seen = new Set();
+  allImages.forEach(im => { if (!seen.has(im.url)) { seen.add(im.url); uniqueImages.push(im); } });
+  const imageAssets = new Map();
+  let imgDone = 0;
+  if (uniqueImages.length) setProgress(0, uniqueImages.length, 'images');
+  for (const im of uniqueImages) {
+    try {
+      const { blob, extension } = await prepareChapterImage(await downloadImage(im.url), im.url);
+      const href = `images/${im.id}.${extension}`;
+      imageAssets.set(im.id, { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) });
+    } catch (e) {
+      // 保留正文，打包时用失败提示替换这张插图。
+    }
+    imgDone++;
+    setProgress(imgDone, uniqueImages.length, 'images');
+  }
+
+  setProgress(0, 0, 'cover');
+  const cover = await coverPromise;
+  setProgress(0, 0, 'packing');
+  await sleep(0);
+
+  // 3) 组装 zip
+  const zip = new ZipWriter();
+  zip.add('mimetype', utf8.encode('application/epub+zip'));
+  zip.add('META-INF/container.xml', utf8.encode(containerXml()));
+  const uid = 'esj-' + Date.now();
+
+  if (cover.data) {
+    zip.add('OEBPS/' + COVER_IMAGE.href, cover.data);
+    zip.add('OEBPS/' + COVER_PAGE.href, utf8.encode(coverXhtml(book.title)));
+  }
+
+  // 图片
+  const imgItems = Array.from(imageAssets.values());
+  imgItems.forEach(im => zip.add('OEBPS/' + im.href, im.data));
+
+  // 章节
+  const chapterItems = [];
+  episodes.forEach((ep, i) => {
+    const fname = 'chapter' + (i + 1) + '.xhtml';
+    let html = ep.html;
+    if (ep.images?.length) {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const chapter = doc.body.firstElementChild;
+      chapter.querySelectorAll('img').forEach(img => {
+        const src = img.getAttribute('src') || '';
+        if (!src.startsWith('images/')) return;
+        const im = imageAssets.get(src.slice('images/'.length));
+        if (im) img.setAttribute('src', im.href);
+        else img.replaceWith('[图片下载失败]');
+      });
+      html = chapterHtml(chapter);
+    }
+    zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.title, html)));
+    chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
+  });
+
+  const documents = cover.data ? [COVER_PAGE, ...chapterItems] : chapterItems;
+  const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
+  const navigation = buildEpubNavigation(documents, convert);
+  zip.add('OEBPS/toc.ncx', utf8.encode(ncxXml(uid, book.title, navigation)));
+  zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
+
+  const blob = zip.generate();
+  downloadFile(book.title + '.epub', blob);
+  return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };
+}
