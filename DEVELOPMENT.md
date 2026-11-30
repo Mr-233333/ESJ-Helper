@@ -8,7 +8,7 @@ npm run build
 npm run build:beta
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。beta 构建生成 `ESJ-Helper.beta.user.js`，本轮兼容性修复版本为 `2.4.1-beta.1`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建两份产物。两种构建都只写本地文件。构建时同时校验独立脚本语法和 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。beta 构建生成 `ESJ-Helper.beta.user.js`，2.4.1 发布前的兼容性验收版本为 `2.4.1-beta.1`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建两份产物。两种构建都只写本地文件。构建时同时校验独立脚本语法和 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
