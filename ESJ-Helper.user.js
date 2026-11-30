@@ -1,22 +1,20 @@
 // ==UserScript==
 // @name         ESJ Helper：一键导出小说全文，支持多种设置
+// @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.3.1
+// @version      2.3.2
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
 // @description:zh-TW    從 ESJ Zone 小說詳細頁面匯出 TXT 或含封面與插圖的 EPUB。可編輯書名及作者、選擇章節範圍，並指定繁體或簡體中文。
 // @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
 // @license      CC-BY-NC-ND-4.0
-// @match        https://www.esjzone.one/detail/*.html
-// @match        http://www.esjzone.one/detail/*.html
-// @match        http://www.esjzone.cc/detail/*.html
-// @match        https://www.esjzone.cc/detail/*.html
+// @match        *://www.esjzone.one/*
+// @match        *://www.esjzone.cc/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
 // @grant        unsafeWindow
-// @require      https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js
 // @connect      *
 // @run-at       document-idle
 // ==/UserScript==
@@ -70,6 +68,14 @@
   const IMAGE_TIMEOUT = 15000;
   const MAX_CHAPTER_IMAGE_PIXELS = 5_600_000;
   const COVER_TIMEOUT = 8000; // 单次封面请求的超时时间(毫秒)
+  const OPENCC_URL = 'https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js';
+  const OPENCC_INTEGRITY = 'sha384-cKTJQkVHLwFA1XQATuNYZWw3nqczFzkXaVXvA0RLP8DmLDj33hR0ec2v4BNkJeFN';
+  const OPENCC_TIMEOUT = 12000;
+  const SCRIPT_VERSION = '2.3.2'; // 与脚本头部的 @version 一致。
+  const RELEASE_META_URL = 'https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js';
+  const UPDATE_CACHE_KEY = 'esj-helper-release-check';
+  const UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1000;
+  const UPDATE_RETRY_INTERVAL = 15 * 60 * 1000;
   const SITE_HOSTS = new Set(['www.esjzone.one', 'www.esjzone.cc']);
   const COVER_IMAGE = { id: 'cover-image', href: 'images/cover.jpg', type: 'image/jpeg' };
   const COVER_PAGE = { id: 'cover-page', href: 'cover.xhtml', title: '封面' };
@@ -197,10 +203,91 @@
   }
 
   const openCCConverters = new Map();
+  let openCCLibrary;
+  let openCCLoad;
 
-  function getOpenCCConverter(mode, idioms) {
-    const library = typeof OpenCC !== 'undefined' ? OpenCC : globalThis.OpenCC;
-    if (typeof library?.Converter !== 'function') throw new Error('OpenCC unavailable');
+  function openCCPageBridge() {
+    const library = window.OpenCC;
+    if (typeof library?.Converter !== 'function') return;
+    const bridge = document.currentScript;
+    const converters = new Map();
+
+    bridge.addEventListener('esj-opencc-convert', () => {
+      const { from, to, input } = bridge.dataset;
+      const key = from + ':' + to;
+      if (!converters.has(key)) converters.set(key, library.Converter({ from, to }));
+      bridge.dataset.output = converters.get(key)(input);
+    });
+    bridge.dataset.ready = '';
+  }
+
+  function getBridgedOpenCC() {
+    // Safari Userscripts 的隔离环境可能无法直接读取页面全局变量。
+    // 桥接节点初始化后立即移出页面，转换数据只在这个节点上同步传递。
+    const bridge = document.createElement('script');
+    bridge.textContent = `(${openCCPageBridge.toString()})();`;
+    document.head.appendChild(bridge);
+    bridge.remove();
+    if (!bridge.hasAttribute('data-ready')) throw new Error('OpenCC unavailable');
+    return {
+      Converter: ({ from, to }) => input => {
+        Object.assign(bridge.dataset, { from, to, input });
+        try {
+          bridge.dispatchEvent(new Event('esj-opencc-convert'));
+          if (!bridge.hasAttribute('data-output')) throw new Error('OpenCC conversion failed');
+          return bridge.dataset.output;
+        } finally {
+          delete bridge.dataset.input;
+          delete bridge.dataset.output;
+        }
+      }
+    };
+  }
+
+  function loadOpenCC() {
+    openCCLoad ||= new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      const finish = (error, library) => {
+        clearTimeout(timer);
+        script.onload = script.onerror = null;
+        script.remove();
+        if (error) reject(error);
+        else resolve(library);
+      };
+      const timer = setTimeout(() => finish(new Error('OpenCC load timed out')), OPENCC_TIMEOUT);
+
+      script.onload = () => {
+        try {
+          const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+          const library = page.OpenCC;
+          finish(null, typeof library?.Converter === 'function' ? library : getBridgedOpenCC());
+        } catch (error) {
+          finish(error);
+        }
+      };
+      script.onerror = () => finish(new Error('OpenCC load failed'));
+      script.async = true;
+      script.crossOrigin = 'anonymous';
+      script.referrerPolicy = 'no-referrer';
+      script.integrity = OPENCC_INTEGRITY;
+      try {
+        script.src = OPENCC_URL;
+        document.head.appendChild(script);
+      } catch (error) {
+        finish(error);
+      }
+    }).then(library => {
+      openCCLibrary = library;
+      return library;
+    }).catch(error => {
+      openCCLoad = undefined;
+      throw error;
+    });
+    return openCCLoad;
+  }
+
+  async function getOpenCCConverter(mode, idioms) {
+    const library = await loadOpenCC();
     const key = mode + ':' + idioms;
     if (!openCCConverters.has(key)) {
       const taiwan = idioms ? 'twp' : 'tw';
@@ -213,7 +300,7 @@
   async function getConverter(mode, engine, idioms, unavailableMessage) {
     if (mode === 'original') return null;
     try {
-      if (engine === 'opencc') return getOpenCCConverter(mode, idioms);
+      if (engine === 'opencc') return await getOpenCCConverter(mode, idioms);
       const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
       const convert = mode === 'simplified' ? site.Simplized : site.Traditionalized;
       if (typeof convert === 'function') return text => convert.call(site, text);
@@ -981,6 +1068,251 @@ ${navPoints}  </navMap>
     return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
   }
 
+  // ---------- 網站齒輪 ----------
+  const siteLanguageControls = document.querySelector('.customizer-text-switch');
+
+  function activeSiteEncoding() {
+    return siteLanguageControls?.querySelector('.trans.active[data-encode]')?.dataset.encode;
+  }
+
+  function readInterfaceLanguage() {
+    const active = activeSiteEncoding();
+    if (active !== undefined) return active === '1' ? 'zh-Hans' : 'zh-Hant';
+    const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+    const encoding = Number(site.targetEncoding);
+    if (encoding === 1 || encoding === 2) return encoding === 2 ? 'zh-Hans' : 'zh-Hant';
+    return /^zh-(?:Hans|CN|SG)(?:-|$)/i.test(document.documentElement.lang) ? 'zh-Hans' : 'zh-Hant';
+  }
+
+  function observeInterfaceLanguage(refresh) {
+    if (siteLanguageControls) {
+      new MutationObserver(refresh).observe(siteLanguageControls, {
+        subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'data-encode']
+      });
+    }
+    window.addEventListener('pageshow', refresh);
+    refresh();
+  }
+
+  function compareVersions(a, b) {
+    const parse = value => {
+      const match = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(value);
+      if (!match) throw new Error('Invalid script version');
+      return [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4] ?? Infinity)];
+    };
+    const current = parse(a);
+    const latest = parse(b);
+    const index = current.findIndex((component, i) => component !== latest[i]);
+    return index === -1 ? 0 : Math.sign(current[index] - latest[index]);
+  }
+
+  function readUpdateCache() {
+    try {
+      const cached = JSON.parse(localStorage.getItem(UPDATE_CACHE_KEY));
+      if (cached && Number.isFinite(cached.nextCheck)) {
+        if (cached.version !== null) compareVersions(SCRIPT_VERSION, cached.version);
+        return cached;
+      }
+    } catch { /* Cache storage or data is unavailable. */ }
+    return { version: null, nextCheck: 0 };
+  }
+
+  function mountSettingsFooter() {
+    const panel = document.querySelector('.customizer .customizer-body');
+    const toggle = panel?.parentElement.querySelector('.customizer-toggle');
+    if (!toggle || document.getElementById('esj-helper-settings')) return;
+    const updateDot = document.createElement('span');
+    updateDot.className = 'esj-helper-update-dot';
+    updateDot.hidden = true;
+    updateDot.setAttribute('role', 'img');
+    updateDot.setAttribute('aria-label', '有新版本');
+    toggle.appendChild(updateDot);
+
+    const panelStyle = document.createElement('style');
+    panelStyle.textContent = `
+      .customizer .customizer-body.esj-helper-customizer {
+        box-sizing: border-box;
+        max-height: calc(100vh - 85px);
+        max-height: calc(100dvh - 85px);
+        overflow-y: auto;
+      }
+      .customizer-toggle > .esj-helper-update-dot:not([hidden]) {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        width: 7px;
+        height: 7px;
+        box-sizing: border-box;
+        border: 1px solid #374250;
+        border-radius: 50%;
+        background: #ff5151;
+        pointer-events: none;
+      }
+    `;
+    document.head.appendChild(panelStyle);
+    panel.classList.add('esj-helper-customizer');
+
+    const footer = document.createElement('div');
+    footer.id = 'esj-helper-settings';
+    const root = footer.attachShadow({ mode: 'open' });
+    root.innerHTML = `
+      <style>
+        :host { display: block; border-top: 1px solid rgba(255,255,255,.16); padding-top: 12px; color: #e0e6ec; font: inherit; }
+        p { margin: 0; font-size: 13px; line-height: 1.5; }
+        .version { font-weight: 600; }
+        .actions {
+          display: flex; align-items: center; gap: 6px; margin: 2px 0;
+          -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+        }
+        .actions button {
+          flex: none; padding: 5px 0; min-height: 32px; border: 0; background: none;
+          color: inherit; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
+        }
+        .separator { flex: 0 0 1px; height: 13px; background: #c2cdd8; }
+        #check-update { display: inline-flex; align-items: center; gap: 4px; text-align: left; }
+        .update-action-dot { flex: 0 0 7px; height: 7px; border-radius: 50%; background: #ff5151; }
+        button:hover, a:hover { text-decoration: underline; }
+        button:focus-visible, a:focus-visible { outline: 2px solid #cfdeed; outline-offset: 3px; }
+        button:disabled { opacity: .6; cursor: wait; }
+        .result { color: #c2cdd8; }
+        .result:not([hidden]) { margin-top: 3px; }
+        .result span { white-space: pre-line; }
+        [hidden] { display: none; }
+        a:not([hidden]) { display: inline-block; margin-inline-start: 6px; color: #e5effb; }
+      </style>
+      <p class="version">ESJ Helper V${SCRIPT_VERSION}</p>
+      <div class="actions">
+        <button type="button" id="diagnostics"></button>
+        <span class="separator" aria-hidden="true"></span>
+        <button type="button" id="check-update"><span class="update-label"></span><span class="update-action-dot" aria-hidden="true" hidden></span></button>
+      </div>
+      <p class="result" role="status" hidden>
+        <span></span>
+        <a target="_blank" rel="noopener noreferrer" hidden>查看新版</a>
+      </p>`;
+    panel.appendChild(footer);
+
+    const diagnostics = root.getElementById('diagnostics');
+    const checkUpdate = root.getElementById('check-update');
+    const updateLabel = checkUpdate.querySelector('.update-label');
+    const updateActionDot = checkUpdate.querySelector('.update-action-dot');
+    const result = root.querySelector('.result');
+    const resultText = result.querySelector('span');
+    const updateLink = result.querySelector('a');
+    const controls = [diagnostics, checkUpdate];
+    let renderResult;
+    let showUpdateLink = false;
+    let updateState = readUpdateCache();
+    let updateRequest;
+
+    function refreshUpdateIndicators() {
+      const { version } = updateState;
+      const hasUpdate = !!version && compareVersions(SCRIPT_VERSION, version) < 0;
+      const simplified = footer.lang === 'zh-Hans';
+      const label = simplified ? '检查更新' : '檢查更新';
+      const notice = simplified ? '[发现新版本]' : '[發現新版本]';
+      updateLabel.textContent = hasUpdate ? label + notice : label;
+      updateDot.hidden = updateActionDot.hidden = !hasUpdate;
+    }
+
+    function saveUpdateCheck(version, interval) {
+      updateState = { version, nextCheck: Date.now() + interval };
+      refreshUpdateIndicators();
+      try {
+        localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(updateState));
+      } catch { /* The in-memory result still applies to this page. */ }
+    }
+
+    async function fetchPublishedVersion() {
+      const source = await readResponse(RELEASE_META_URL, {
+        cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer'
+      }, SAMPLE_TIMEOUT, response => response.text());
+      const version = /^\/\/ @version\s+([^\s]+)\s*$/m.exec(source)?.[1];
+      const comparison = compareVersions(SCRIPT_VERSION, version);
+      return { version, comparison };
+    }
+
+    function checkPublishedVersion() {
+      updateRequest ||= fetchPublishedVersion().then(release => {
+        saveUpdateCheck(release.version, UPDATE_CHECK_INTERVAL);
+        return release;
+      }, error => {
+        saveUpdateCheck(updateState.version, UPDATE_RETRY_INTERVAL);
+        throw error;
+      }).finally(() => { updateRequest = undefined; });
+      return updateRequest;
+    }
+
+    function autoCheckUpdate() {
+      const cached = readUpdateCache();
+      if (cached.nextCheck > updateState.nextCheck) updateState = cached;
+      refreshUpdateIndicators();
+      if (!document.hidden && Date.now() >= updateState.nextCheck) checkPublishedVersion().catch(() => {});
+    }
+
+    function refresh() {
+      const lang = readInterfaceLanguage();
+      const simplified = lang === 'zh-Hans';
+      footer.lang = lang;
+      diagnostics.textContent = simplified ? '诊断' : '診斷';
+      refreshUpdateIndicators();
+      if (renderResult) resultText.textContent = renderResult(simplified);
+      updateLink.href = `https://sleazyfork.org/${simplified ? 'zh-CN' : 'zh-TW'}/scripts/606727`;
+      updateLink.hidden = !showUpdateLink;
+    }
+
+    async function runCheck(pending, work) {
+      showUpdateLink = false;
+      renderResult = pending;
+      controls.forEach(control => { control.disabled = true; });
+      result.hidden = false;
+      refresh();
+      try {
+        renderResult = await work();
+      } finally {
+        refresh();
+        controls.forEach(control => { control.disabled = false; });
+      }
+    }
+
+    diagnostics.addEventListener('click', () => runCheck(
+      simple => simple ? '正在诊断…' : '正在診斷…',
+      async () => {
+        const available = await loadOpenCC().then(() => true, () => false);
+        return simple => simple
+          ? `网页注入已加载\nOpenCC依赖库${available ? '已加载' : '加载失败'}`
+          : `網頁注入已載入\nOpenCC依賴庫${available ? '已載入' : '載入失敗'}`;
+      }
+    ));
+
+    checkUpdate.addEventListener('click', () => runCheck(
+      simple => simple ? '正在检查更新…' : '正在檢查更新…',
+      async () => {
+        try {
+          const { version, comparison } = await checkPublishedVersion();
+          if (comparison < 0) {
+            showUpdateLink = true;
+            return simple => simple ? `发现新版本 V${version}。` : `發現新版本 V${version}。`;
+          }
+          if (comparison > 0) {
+            return simple => simple ? `最新发布版为 V${version}，当前版本较新。` : `最新發佈版為 V${version}，目前版本較新。`;
+          }
+          return simple => simple ? '当前已是最新版本。' : '目前已是最新版本。';
+        } catch {
+          return simple => simple ? '无法检查更新，请稍后重试。' : '無法檢查更新，請稍後重試。';
+        }
+      }
+    ));
+
+    observeInterfaceLanguage(refresh);
+    window.addEventListener('pageshow', autoCheckUpdate);
+    document.addEventListener('visibilitychange', autoCheckUpdate);
+    autoCheckUpdate();
+  }
+
+  mountSettingsFooter();
+  if (!location.pathname.startsWith('/detail/')) return;
+
   // ---------- 下载触发 ----------
   function downloadFile(filename, blob) {
     const a = document.createElement('a');
@@ -1213,7 +1545,8 @@ ${navPoints}  </navMap>
     loadingOriginal: ['正在讀取原始書名與目錄…', '正在读取原始书名和目录…'],
     originalUnavailable: ['部分原始標題無法取得，將使用目前網頁標題。', '部分原始标题无法获取，将使用当前网页标题。'],
     noConverter: ['暫時無法使用站內簡繁轉換，請重新整理頁面後再試。', '暂时无法使用站内简繁转换，请刷新页面后再试。'],
-    noOpenCC: ['無法載入 OpenCC，請重新整理或改用預設轉換引擎。', '无法加载 OpenCC，请刷新或改用默认转换引擎。'],
+    loadingOpenCC: ['正在載入 OpenCC…', '正在加载 OpenCC…'],
+    noOpenCC: ['無法載入 OpenCC，請重試匯出或改用預設轉換引擎。', '无法加载 OpenCC，请重试导出或改用默认转换引擎。'],
     preparing: ['準備下載…', '准备下载…'],
     chapterProgress: ['正在下載章節（已處理 {0} / {1}）', '正在下载章节（已处理 {0} / {1}）'],
     images: ['正在下載插圖（已處理 {0} / {1}）', '正在下载插图（已处理 {0} / {1}）'],
@@ -1242,19 +1575,6 @@ ${navPoints}  </navMap>
     return translations[key][locale === 'zh-Hans' ? 1 : 0].replace(/\{(\d+)\}/g, (_, index) => values[index]);
   }
 
-  function activeSiteEncoding() {
-    return siteLanguageControls?.querySelector('.trans.active[data-encode]')?.dataset.encode;
-  }
-
-  function readInterfaceLanguage() {
-    const active = activeSiteEncoding();
-    if (active !== undefined) return active === '1' ? 'zh-Hans' : 'zh-Hant';
-    const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
-    const encoding = Number(site.targetEncoding);
-    if (encoding === 1 || encoding === 2) return encoding === 2 ? 'zh-Hans' : 'zh-Hant';
-    return /^zh-(?:Hans|CN|SG)(?:-|$)/i.test(document.documentElement.lang) ? 'zh-Hans' : 'zh-Hant';
-  }
-
   function syncInterface() {
     locale = readInterfaceLanguage();
     if (triggerLabel.textContent !== text('download')) triggerLabel.textContent = text('download');
@@ -1271,14 +1591,7 @@ ${navPoints}  </navMap>
     }
   }
 
-  const siteLanguageControls = document.querySelector('.customizer-text-switch');
-  if (siteLanguageControls) {
-    new MutationObserver(syncInterface).observe(siteLanguageControls, {
-      subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'data-encode']
-    });
-  }
-  window.addEventListener('pageshow', syncInterface);
-  syncInterface();
+  observeInterfaceLanguage(syncInterface);
 
   function setStatus(render = () => '', error = false) {
     statusMessage = render;
@@ -1403,6 +1716,8 @@ ${navPoints}  </navMap>
   async function previewTitle() {
     updateEngineControls();
     const request = ++previewRequest;
+    const needsOpenCC = scriptOption.value !== 'original' && engineOptions.value === 'opencc' && !openCCLibrary;
+    setStatus(needsOpenCC ? () => text('loadingOpenCC') : undefined);
     try {
       const convert = await readSelectedConverter();
       if (!dialog.open || busy || request !== previewRequest) return;
@@ -1469,4 +1784,7 @@ ${navPoints}  </navMap>
       busy = false;
     }
   });
+
+  // 详情页自动预加载，失败时保持界面可用，只有选择 OpenCC 才显示错误。
+  loadOpenCC().catch(() => {});
 })();
