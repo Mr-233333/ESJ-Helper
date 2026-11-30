@@ -1,0 +1,12 @@
+{
+  "name": "esj-helper",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:beta": "node scripts/build.mjs --beta"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

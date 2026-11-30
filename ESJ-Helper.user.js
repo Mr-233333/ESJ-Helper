@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.3.2
+// @version      2.4.0
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -11,7 +11,9 @@
 // @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
 // @license      CC-BY-NC-ND-4.0
 // @match        *://www.esjzone.one/*
+// @match        *://esjzone.one/*
 // @match        *://www.esjzone.cc/*
+// @match        *://esjzone.cc/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
 // @grant        unsafeWindow
@@ -57,688 +59,61 @@
  */
 
 (function () {
-  'use strict';
+'use strict';
+(() => {
+  // src/site/language.js
+  var siteLanguageControls = document.querySelector(".customizer-text-switch");
+  function activeSiteEncoding() {
+    return siteLanguageControls?.querySelector(".trans.active[data-encode]")?.dataset.encode;
+  }
+  function readInterfaceLanguage() {
+    const active = activeSiteEncoding();
+    if (active !== void 0) return active === "1" ? "zh-Hans" : "zh-Hant";
+    const site = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
+    const encoding = Number(site.targetEncoding);
+    if (encoding === 1 || encoding === 2) return encoding === 2 ? "zh-Hans" : "zh-Hant";
+    return /^zh-(?:Hans|CN|SG)(?:-|$)/i.test(document.documentElement.lang) ? "zh-Hans" : "zh-Hant";
+  }
+  function observeInterfaceLanguage(refresh) {
+    if (siteLanguageControls) {
+      new MutationObserver(refresh).observe(siteLanguageControls, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["class", "data-encode"]
+      });
+    }
+    window.addEventListener("pageshow", refresh);
+    refresh();
+  }
 
-  // ---------- 配置 ----------
-  const CONCURRENCY = 3;      // 并发抓取章节数
-  const REQUEST_DELAY = 250;  // 请求间隔(毫秒)
-  const RETRY = 3;            // 单章最多尝试次数
-  const CHAPTER_TIMEOUT = 20000;
-  const SAMPLE_TIMEOUT = 6000;
-  const IMAGE_TIMEOUT = 15000;
-  const MAX_CHAPTER_IMAGE_PIXELS = 5_600_000;
-  const COVER_TIMEOUT = 8000; // 单次封面请求的超时时间(毫秒)
-  const OPENCC_URL = 'https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js';
-  const OPENCC_INTEGRITY = 'sha384-cKTJQkVHLwFA1XQATuNYZWw3nqczFzkXaVXvA0RLP8DmLDj33hR0ec2v4BNkJeFN';
-  const OPENCC_TIMEOUT = 12000;
-  const SCRIPT_VERSION = '2.3.2'; // 与脚本头部的 @version 一致。
-  const RELEASE_META_URL = 'https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js';
-  const UPDATE_CACHE_KEY = 'esj-helper-release-check';
-  const UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1000;
-  const UPDATE_RETRY_INTERVAL = 15 * 60 * 1000;
-  const SITE_HOSTS = new Set(['www.esjzone.one', 'www.esjzone.cc']);
-  const COVER_IMAGE = { id: 'cover-image', href: 'images/cover.jpg', type: 'image/jpeg' };
-  const COVER_PAGE = { id: 'cover-page', href: 'cover.xhtml', title: '封面' };
-
-  // ---------- 工具函数 ----------
-  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-
+  // src/platform/request.js
+  var CHAPTER_TIMEOUT = 2e4;
+  var SAMPLE_TIMEOUT = 6e3;
+  function sleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
   async function readResponse(url, options, timeout, readBody) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(url, { ...options, signal: controller.signal });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      // 保持计时直到正文读完，响应头抵达后正文也可能停住。
+      if (!response.ok) throw new Error("HTTP " + response.status);
       return await readBody(response);
     } catch (error) {
-      if (controller.signal.aborted) throw new Error('请求超时');
+      if (controller.signal.aborted) throw new Error("请求超时");
       throw error;
     } finally {
       clearTimeout(timer);
     }
   }
-
-  function getBookInfo(page = document) {
-    const heading = page.querySelector('.book-detail h2')?.textContent.trim();
-    const title = heading || (page.title || '')
-      .replace(/\s*-\s*(?:[輕轻]小[說说]\s*-\s*)?ESJ\s*Zone\s*$/i, '')
-      .replace(/\s+-\s+.*\|\|\s*https?:\/\/[^/\s]+\/forum\/\S+\s*$/i, '')
-      .trim() || 'esjzone_novel';
-
-    const authorLabel = /^作者\s*[:：]\s*/;
-    const authorRow = Array.from(page.querySelectorAll('ul.book-detail > li'))
-      .map(row => row.textContent.replace(/\s+/g, ' ').trim())
-      .find(text => authorLabel.test(text));
-    const author = authorRow?.replace(authorLabel, '') || '';
-    return { title, author };
-  }
-
-  function collectChapters(page = document, originals = new Map()) {
-    const chapters = [];
-    const extras = [];
-    const chapterList = page.getElementById('chapterList');
-    if (!chapterList) return { chapters, extras };
-    const sectionPaths = new Map();
-
-    function getSectionPath(details) {
-      if (!details || !chapterList.contains(details)) return [];
-      if (!sectionPaths.has(details)) {
-        const ancestors = getSectionPath(details.parentElement.closest('details'));
-        const title = details.querySelector(':scope > summary')?.textContent.trim();
-        sectionPaths.set(details, title ? [...ancestors, { title }] : ancestors);
-      }
-      return sectionPaths.get(details);
-    }
-
-    const extraTitle = /^[【\[]?(?:人物插[图圖]|插[图圖]|封面|人物[设設]定|角色[设設]定|角色映像|公告)(?:[】\]\s：:（(]|$)/;
-    chapterList.querySelectorAll('a[href*="/forum/"]').forEach((a, position) => {
-      let url;
-      try { url = new URL(a.getAttribute('href'), location.href); } catch { return; }
-      url.hash = '';
-      // 目录里的另一站链接改用当前站点，沿用当前页面的登录状态。
-      const chapterUrl = SITE_HOSTS.has(url.hostname) && ['https:', 'http:'].includes(url.protocol)
-        ? location.origin + url.pathname + url.search
-        : url.href;
-      const original = originals.get(chapterUrl);
-      const title = original?.title || (a.textContent.trim() || a.getAttribute('data-title') || '').trim();
-      if (!title) return;
-      const sections = original?.sections ?? getSectionPath(a.closest('details'));
-      const entry = { title, url: chapterUrl, sections, position };
-      const group = extraTitle.test(title) ? extras : chapters;
-      group.push(entry);
-    });
-    return chapters.length ? { chapters, extras } : { chapters: extras, extras: [] };
-  }
-
-  let originalDetail;
-
-  function readOriginalDetail() {
-    originalDetail ||= readResponse(location.href, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, response => response.text())
-      .then(html => {
-        const page = new DOMParser().parseFromString(html, 'text/html');
-        const { chapters, extras } = collectChapters(page);
-        if (!(chapters.length || extras.length) || !page.querySelector('.book-detail h2')) {
-          throw new Error('Original book details unavailable');
-        }
-        return { book: getBookInfo(page), chapters: new Map([...chapters, ...extras].map(chapter => [chapter.url, chapter])) };
-      })
-      .catch(() => {
-        originalDetail = undefined;
-        return null;
-      });
-    return originalDetail;
-  }
-
-  let conversionTables;
-
-  function makeConversionMap(source, target) {
-    const map = new Map();
-    for (let i = 0; i < source.length; i++) {
-      if (source.charCodeAt(i) > 10000 && !map.has(source[i])) map.set(source[i], target[i]);
-    }
-    return map;
-  }
-
-  async function loadConversionTables() {
-    const script = await readResponse(new URL('/assets/js/chinese_convert.js', location.origin), {
-      credentials: 'same-origin'
-    }, CHAPTER_TIMEOUT, response => response.text());
-    // 只读取网页转换脚本里的字符表，兼容无法访问网页变量的脚本管理器。
-    const simplified = /\bfunction\s+JTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
-    const traditional = /\bfunction\s+FTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
-    if (!simplified || simplified.length !== traditional?.length) throw new Error('無法讀取站內簡繁字表');
-    return {
-      simplified: makeConversionMap(traditional, simplified),
-      traditional: makeConversionMap(simplified, traditional)
-    };
-  }
-
-  function getConversionTables() {
-    conversionTables ||= loadConversionTables().catch(error => {
-      conversionTables = undefined;
-      throw error;
-    });
-    return conversionTables;
-  }
-
-  const openCCConverters = new Map();
-  let openCCLibrary;
-  let openCCLoad;
-
-  function openCCPageBridge() {
-    const library = window.OpenCC;
-    if (typeof library?.Converter !== 'function') return;
-    const bridge = document.currentScript;
-    const converters = new Map();
-
-    bridge.addEventListener('esj-opencc-convert', () => {
-      const { from, to, input } = bridge.dataset;
-      const key = from + ':' + to;
-      if (!converters.has(key)) converters.set(key, library.Converter({ from, to }));
-      bridge.dataset.output = converters.get(key)(input);
-    });
-    bridge.dataset.ready = '';
-  }
-
-  function getBridgedOpenCC() {
-    // Safari Userscripts 的隔离环境可能无法直接读取页面全局变量。
-    // 桥接节点初始化后立即移出页面，转换数据只在这个节点上同步传递。
-    const bridge = document.createElement('script');
-    bridge.textContent = `(${openCCPageBridge.toString()})();`;
-    document.head.appendChild(bridge);
-    bridge.remove();
-    if (!bridge.hasAttribute('data-ready')) throw new Error('OpenCC unavailable');
-    return {
-      Converter: ({ from, to }) => input => {
-        Object.assign(bridge.dataset, { from, to, input });
-        try {
-          bridge.dispatchEvent(new Event('esj-opencc-convert'));
-          if (!bridge.hasAttribute('data-output')) throw new Error('OpenCC conversion failed');
-          return bridge.dataset.output;
-        } finally {
-          delete bridge.dataset.input;
-          delete bridge.dataset.output;
-        }
-      }
-    };
-  }
-
-  function loadOpenCC() {
-    openCCLoad ||= new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      const finish = (error, library) => {
-        clearTimeout(timer);
-        script.onload = script.onerror = null;
-        script.remove();
-        if (error) reject(error);
-        else resolve(library);
-      };
-      const timer = setTimeout(() => finish(new Error('OpenCC load timed out')), OPENCC_TIMEOUT);
-
-      script.onload = () => {
-        try {
-          const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
-          const library = page.OpenCC;
-          finish(null, typeof library?.Converter === 'function' ? library : getBridgedOpenCC());
-        } catch (error) {
-          finish(error);
-        }
-      };
-      script.onerror = () => finish(new Error('OpenCC load failed'));
-      script.async = true;
-      script.crossOrigin = 'anonymous';
-      script.referrerPolicy = 'no-referrer';
-      script.integrity = OPENCC_INTEGRITY;
-      try {
-        script.src = OPENCC_URL;
-        document.head.appendChild(script);
-      } catch (error) {
-        finish(error);
-      }
-    }).then(library => {
-      openCCLibrary = library;
-      return library;
-    }).catch(error => {
-      openCCLoad = undefined;
-      throw error;
-    });
-    return openCCLoad;
-  }
-
-  async function getOpenCCConverter(mode, idioms) {
-    const library = await loadOpenCC();
-    const key = mode + ':' + idioms;
-    if (!openCCConverters.has(key)) {
-      const taiwan = idioms ? 'twp' : 'tw';
-      const options = mode === 'simplified' ? { from: taiwan, to: 'cn' } : { from: 'cn', to: taiwan };
-      openCCConverters.set(key, library.Converter(options));
-    }
-    return openCCConverters.get(key);
-  }
-
-  async function getConverter(mode, engine, idioms, unavailableMessage) {
-    if (mode === 'original') return null;
-    try {
-      if (engine === 'opencc') return await getOpenCCConverter(mode, idioms);
-      const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
-      const convert = mode === 'simplified' ? site.Simplized : site.Traditionalized;
-      if (typeof convert === 'function') return text => convert.call(site, text);
-      const map = (await getConversionTables())[mode];
-      return text => Array.from(text, char => map.get(char) ?? char).join('');
-    } catch {
-      throw new Error(unavailableMessage);
-    }
-  }
-
-  // ---------- 抓取 ----------
-  async function fetchRaw(ch) {
-    for (let i = 0; i < RETRY; i++) {
-      try {
-        return await readResponse(ch.url, { credentials: 'include' }, CHAPTER_TIMEOUT, response => response.text());
-      } catch (e) {
-        if (i === RETRY - 1) throw e;
-        await sleep(1500 * (i + 1));
-      }
-    }
-  }
-
-  function classifyChapterScript(html, tables) {
-    const content = new DOMParser().parseFromString(html, 'text/html').querySelector('.forum-content');
-    if (!content) return 'originalUnknown';
-    content.querySelectorAll('script, style, noscript').forEach(node => node.remove());
-    const sample = content.textContent.slice(0, 6000);
-    const kana = sample.match(/[\u3041-\u3096\u30a1-\u30fa]/g)?.length || 0;
-    if (kana >= 5 && kana * 4 >= (sample.match(/\p{Script=Han}/gu)?.length || 0)) return 'originalUnknown';
-
-    let simplified = 0;
-    let traditional = 0;
-    for (const char of new Set(sample)) {
-      const toSimplified = tables.simplified.get(char) || char;
-      const toTraditional = tables.traditional.get(char) || char;
-      if (toSimplified === char && toTraditional !== char) simplified++;
-      if (toTraditional === char && toSimplified !== char) traditional++;
-    }
-    const majority = Math.max(simplified, traditional);
-    const minority = Math.min(simplified, traditional);
-    if (minority >= 3 && minority * 4 >= majority) return 'originalMixed';
-    if (majority < 3 || majority < minority * 3) return 'originalUnknown';
-    return simplified > traditional ? 'originalSimplified' : 'originalTraditional';
-  }
-
-  const chapterScriptSamples = new Map();
-
-  async function detectOriginalScript(chapters) {
-    try {
-      const tables = await getConversionTables();
-      const results = await Promise.all(chapters.map(({ url }) => {
-        if (new URL(url).origin !== location.origin) return 'originalUnknown';
-        if (!chapterScriptSamples.has(url)) {
-          const sample = readResponse(url, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, response => response.text())
-            .then(html => classifyChapterScript(html, tables))
-            .catch(() => {
-              chapterScriptSamples.delete(url);
-              return 'originalUnknown';
-            });
-          chapterScriptSamples.set(url, sample);
-        }
-        return chapterScriptSamples.get(url);
-      }));
-      const detected = new Set(results.filter(result => result !== 'originalUnknown'));
-      return detected.size > 1 ? 'originalMixed' : detected.values().next().value || 'originalUnknown';
-    } catch {
-      return 'originalUnknown';
-    }
-  }
-
-  // 提取纯文本（TXT 用）
-  function parseText(html) {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const el = doc.querySelector('.forum-content');
-    if (!el) return null;
-    const chunks = [];
-    el.querySelectorAll('p').forEach(p => {
-      const clone = p.cloneNode(true);
-      clone.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
-      clone.querySelectorAll('img').forEach(img => img.replaceWith('[图]'));
-      const t = clone.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
-      chunks.push(t);
-    });
-    return chunks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
-  }
-
-  const XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
-  const XMLNS = 'http://www.w3.org/2000/xmlns/';
-
-  function chapterHtml(element) {
-    // HTML 解析器会保留 width: 一类属性。先清理非法名称，再按 XML 规则序列化。
-    for (const node of element.querySelectorAll('*')) {
-      if (!XML_NAME.test(node.localName)) {
-        node.replaceWith(...node.childNodes);
-        continue;
-      }
-      for (const attr of Array.from(node.attributes)) {
-        if (!XML_NAME.test(attr.localName) || attr.name === 'xmlns' || attr.namespaceURI === XMLNS) {
-          node.removeAttributeNode(attr);
-        }
-      }
-    }
-    const doc = element.ownerDocument;
-    const comments = doc.createTreeWalker(element, NodeFilter.SHOW_COMMENT);
-    for (let comment = comments.nextNode(); comment;) {
-      const next = comments.nextNode();
-      comment.remove();
-      comment = next;
-    }
-    trimChapterEnd(element);
-    const chapter = doc.createElement('div');
-    chapter.className = 'chapter';
-    while (element.firstChild) chapter.appendChild(element.firstChild);
-    return new XMLSerializer().serializeToString(chapter)
-      .replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '');
-  }
-
-  // 从章末向前清理空行，遇到正文、图片或分隔线就停止。
-  function trimChapterEnd(container) {
-    while (container.lastChild) {
-      const node = container.lastChild;
-      if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.data.replace(/[\s\u200b]+$/, '');
-        if (text) {
-          node.data = text;
-          return;
-        }
-      } else if (node.nodeType === Node.ELEMENT_NODE) {
-        if (!node.matches('br,p,div,span,b,strong,i,em,u,s,sub,sup,font,center,blockquote,section,article')) return;
-        trimChapterEnd(node);
-        if (node.hasChildNodes()) return;
-      } else if (node.nodeType !== Node.COMMENT_NODE) {
-        return;
-      }
-      node.remove();
-    }
-  }
-
-  function alignConvertedText(before, after) {
-    const anchors = [[0, 0]];
-    let start = 0;
-    let endBefore = before.length, endAfter = after.length;
-    while (start < endBefore && start < endAfter && before[start] === after[start]) start++;
-    if (start) anchors.push([start, start]);
-    while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
-      endBefore--;
-      endAfter--;
-    }
-
-    // 只在词组扩缩且改动范围较小时寻找内部对齐点，避免长段落出现平方级开销。
-    const width = endAfter - start + 1, height = endBefore - start + 1;
-    if (width > 1 && height > 1 && width * height <= 32768) {
-      const common = new Uint16Array(width * height);
-      for (let row = height - 2; row >= 0; row--) {
-        for (let column = width - 2; column >= 0; column--) {
-          const cell = row * width + column;
-          common[cell] = before[start + row] === after[start + column]
-            ? common[cell + width + 1] + 1
-            : Math.max(common[cell + 1], common[cell + width]);
-        }
-      }
-      for (let row = 0, column = 0; row < height - 1 && column < width - 1;) {
-        const cell = row * width + column;
-        if (before[start + row] === after[start + column]) {
-          anchors.push([start + ++row, start + ++column]);
-        } else if (common[cell + 1] > common[cell + width]) {
-          column++;
-        } else {
-          row++;
-        }
-      }
-    }
-    anchors.push([endBefore, endAfter], [before.length, after.length]);
-    return anchors;
-  }
-
-  function convertInlineText(nodes, convert) {
-    if (!nodes.length) return;
-    if (nodes.length === 1) {
-      nodes[0].data = convert(nodes[0].data);
-      return;
-    }
-    const parts = nodes.map(node => Array.from(convert(node.data)));
-    const before = parts.flat();
-    const after = Array.from(convert(nodes.map(node => node.data).join('')));
-    const anchors = before.length === after.length ? [[0, 0], [before.length, after.length]] : alignConvertedText(before, after);
-    let inputOffset = 0, outputOffset = 0, anchor = 0;
-    for (const [index, node] of nodes.entries()) {
-      inputOffset += parts[index].length;
-      while (anchor + 1 < anchors.length - 1 && inputOffset >= anchors[anchor + 1][0]) anchor++;
-      const [left, leftOut] = anchors[anchor];
-      const [right, rightOut] = anchors[anchor + 1];
-      const boundary = index === nodes.length - 1 || right === left
-        ? rightOut
-        : leftOut + Math.round((inputOffset - left) * (rightOut - leftOut) / (right - left));
-      node.data = after.slice(outputOffset, boundary).join('');
-      outputOffset = boundary;
-    }
-  }
-
-  function convertChapterText(element, convert) {
-    const inline = 'a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr';
-    const excluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
-    const nodes = [];
-    function flush() {
-      convertInlineText(nodes, convert);
-      nodes.length = 0;
-    }
-    function visit(container) {
-      for (const node of container.childNodes) {
-        if (node.nodeType === Node.TEXT_NODE) {
-          nodes.push(node);
-        } else if (node.nodeType === Node.ELEMENT_NODE) {
-          if (node.matches(excluded)) {
-            flush();
-          } else if (node.matches(inline)) {
-            visit(node);
-          } else {
-            flush();
-            visit(node);
-            flush();
-          }
-        }
-      }
-    }
-    if (!element.matches(excluded)) visit(element);
-    flush();
-  }
-
-  // 提取正文 HTML 并为插图分配包内资源编号。
-  function parseHtml(html, imgCounter, imgMap, convert) {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const el = doc.querySelector('.forum-content');
-    if (!el) return null;
-    el.querySelectorAll('script,style').forEach(n => n.remove());
-    if (convert) convertChapterText(el, convert);
-    const images = [];
-    el.querySelectorAll('img').forEach(img => {
-      const source = img.closest('picture') || img;
-      const src = img.getAttribute('src') || img.getAttribute('data-src') || img.getAttribute('data-original');
-      if (!src) { source.remove(); return; }
-      let abs;
-      try { abs = new URL(src, location.href).href; } catch (e) { source.remove(); return; }
-      const id = imgMap[abs] ||= 'img' + ++imgCounter.n;
-      images.push({ url: abs, id });
-      // 只留下本地 src，避免 srcset、picture 或延迟加载属性覆盖它。
-      const illustration = doc.createElement('img');
-      illustration.setAttribute('src', 'images/' + id);
-      illustration.setAttribute('alt', img.getAttribute('alt') ?? '');
-      source.replaceWith(illustration);
-    });
-    return { html: chapterHtml(el), images };
-  }
-
-  // 并发池：按顺序返回结果
-  async function runPool(chapters, worker, onProgress) {
-    const results = new Array(chapters.length);
-    let idx = 0, done = 0;
-    onProgress(0, chapters.length);
-    async function wt() {
-      while (true) {
-        const cur = idx++;
-        if (cur >= chapters.length) return;
-        results[cur] = await worker(chapters[cur]);
-        done++;
-        onProgress(done, chapters.length);
-      }
-    }
-    const n = Math.min(CONCURRENCY, chapters.length);
-    await Promise.all(Array.from({ length: n }, () => wt()));
-    return results;
-  }
-
-  // ---------- 输出：TXT ----------
-  async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress) {
-    const head = [book.title,
-      ...(book.author ? ['作者：' + book.author] : []),
-      '共 ' + realCount + ' 章' + (pinnedCount ? '，附录 ' + pinnedCount + ' 个（图片/公告）' : ''),
-      '来源：' + location.href, ''.padEnd(40, '=')].join('\n');
-    let failedChapters = 0;
-    const parts = await runPool(chapters, async (ch) => {
-      const title = convert ? convert(ch.title) : ch.title;
-      try {
-        const html = await fetchRaw(ch);
-        const text = parseText(html);
-        if (text === null) throw new Error('未找到正文');
-        return title + '\n\n' + (convert ? convert(text) : text);
-      } catch (e) {
-        failedChapters++;
-        return title + '\n\n[抓取失败: ' + (e && e.message) + ' ' + ch.url + ']';
-      }
-    }, setProgress);
-    const body = parts.filter(Boolean).join('\n\n\n');
-    downloadFile(book.title + '.txt', new Blob(['\ufeff' + head + '\n\n' + body], { type: 'text/plain;charset=utf-8' }));
-    return { failedChapters };
-  }
-
-  // ---------- 输出：EPUB ----------
-  // 纯 JS 手写 ZIP 写入器（store 无压缩），不依赖任何外部库/CDN
-  const CRC_TABLE = (function () {
-    const t = new Uint32Array(256);
-    for (let i = 0; i < 256; i++) {
-      let c = i;
-      for (let k = 0; k < 8; k++) c = (c & 1) ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      t[i] = c >>> 0;
-    }
-    return t;
-  })();
-  function crc32(u8) {
-    let c = 0xffffffff;
-    for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
-    return (c ^ 0xffffffff) >>> 0;
-  }
-  function dosDateTime() {
-    const d = new Date();
-    const t = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xffff;
-    const dt = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xffff;
-    return [t, dt];
-  }
-  const _enc = new TextEncoder();
-  function pushU16(arr, v) { arr.push(v & 255, (v >>> 8) & 255); }
-  function pushU32(arr, v) { arr.push(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255); }
-
-  class ZipWriter {
-    constructor() { this.entries = []; }
-    add(name, data) { this.entries.push({ name, data }); } // data: Uint8Array
-    generate() {
-      const chunks = [];
-      const central = [];
-      let offset = 0;
-      const [dosT, dosD] = dosDateTime();
-      for (const e of this.entries) {
-        const nameBytes = _enc.encode(e.name);
-        const crc = crc32(e.data);
-        const size = e.data.length;
-        // local file header
-        const lh = [];
-        pushU32(lh, 0x04034b50);
-        pushU16(lh, 20); pushU16(lh, 0x0800); pushU16(lh, 0); // ver, utf8, method=store
-        pushU16(lh, dosT); pushU16(lh, dosD);
-        pushU32(lh, crc); pushU32(lh, size); pushU32(lh, size);
-        pushU16(lh, nameBytes.length); pushU16(lh, 0);
-        chunks.push(new Uint8Array(lh), nameBytes, e.data);
-        // central directory entry
-        pushU32(central, 0x02014b50);
-        pushU16(central, 20); pushU16(central, 20); pushU16(central, 0x0800); pushU16(central, 0);
-        pushU16(central, dosT); pushU16(central, dosD);
-        pushU32(central, crc); pushU32(central, size); pushU32(central, size);
-        pushU16(central, nameBytes.length); pushU16(central, 0); pushU16(central, 0);
-        pushU16(central, 0); pushU16(central, 0); pushU32(central, 0);
-        pushU32(central, offset);
-        for (let i = 0; i < nameBytes.length; i++) central.push(nameBytes[i]);
-        offset += 30 + nameBytes.length + size;
-      }
-      const cdSize = central.length;
-      const cdOffset = offset;
-      chunks.push(new Uint8Array(central));
-      // end of central directory
-      const end = [];
-      pushU32(end, 0x06054b50);
-      pushU16(end, 0); pushU16(end, 0);
-      pushU16(end, this.entries.length); pushU16(end, this.entries.length);
-      pushU32(end, cdSize); pushU32(end, cdOffset);
-      pushU16(end, 0);
-      chunks.push(new Uint8Array(end));
-      return new Blob(chunks, { type: 'application/epub+zip' });
-    }
-  }
-
-  const MIME = {
-    jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', svg: 'image/svg+xml'
-  };
-
-  const IMAGE_SIGNATURES = {
-    jpg: [0xff, 0xd8, 0xff],
-    png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-    gif: [0x47, 0x49, 0x46, 0x38]
-  };
-
-  async function downloadImage(absUrl) {
-    try {
-      return await readResponse(absUrl, { credentials: 'omit' }, IMAGE_TIMEOUT, response => response.blob());
-    } catch (error) {
-      // 外链图可能允许页面显示，但不允许 fetch 读取图片数据。
-      if (error.name !== 'TypeError') throw error;
-      const url = new URL(absUrl);
-      if (!['http:', 'https:'].includes(url.protocol) || url.origin === location.origin || url.username || url.password) {
-        throw error;
-      }
-      return requestExternalImage(url.href, IMAGE_TIMEOUT);
-    }
-  }
-
-  function coverCandidates() {
-    const urls = new Set();
-    function add(value) {
-      if (!value?.trim()) return;
-      let url;
-      try { url = new URL(value.trim(), document.baseURI); } catch (e) { return; }
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
-      const filename = url.pathname.split('/').pop();
-      if (/^(?:empty|nophoto|no[-_]?(?:cover|image)|placeholder|(?:fb|site)[-_]?logo|logo)(?:\.[^.]+)?$/i.test(filename)) return;
-      url.hash = '';
-      urls.add(url.href);
-    }
-
-    function addImage(img) {
-      add(img.getAttribute('data-original'));
-      add(img.getAttribute('data-src'));
-      add(img.currentSrc);
-      add(img.getAttribute('src'));
-    }
-
-    document.querySelectorAll('.product-gallery img, .book-cover img, img.book-cover, img[itemprop="image"]')
-      .forEach(addImage);
-    for (const selector of ['meta[property="og:image:secure_url"]', 'meta[property="og:image"]',
-      'meta[name="twitter:image"], meta[property="twitter:image"]', 'meta[itemprop="image"]']) {
-      document.querySelectorAll(selector).forEach(meta => add(meta.getAttribute('content')));
-    }
-    document.querySelectorAll('#details .description img').forEach(img => {
-      const label = [img.getAttribute('alt'), img.getAttribute('title')].filter(Boolean).join(' ');
-      if (/封面|表紙|\bcover\b/i.test(label)) addImage(img);
-    });
-    return urls;
-  }
-
   function requestExternalImage(url, timeout) {
-    const sendRequest = typeof GM_xmlhttpRequest === 'function'
-      ? GM_xmlhttpRequest
-      : typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function'
-        ? GM.xmlHttpRequest.bind(GM)
-        : null;
-    if (!sendRequest) return Promise.reject(new Error('脚本管理器不支持跨域图片请求'));
-
+    const sendRequest = typeof GM_xmlhttpRequest === "function" ? GM_xmlhttpRequest : typeof GM !== "undefined" && typeof GM.xmlHttpRequest === "function" ? GM.xmlHttpRequest.bind(GM) : null;
+    if (!sendRequest) return Promise.reject(new Error("脚本管理器不支持跨域图片请求"));
     return new Promise((resolve, reject) => {
       let request;
       const timer = setTimeout(() => {
-        reject(new Error('图片请求超时'));
+        reject(new Error("图片请求超时"));
         request?.abort?.();
       }, timeout);
       function fail(error) {
@@ -747,13 +122,13 @@
       }
       function loaded(response) {
         if (response.status < 200 || response.status >= 300) {
-          fail(new Error('图片请求失败：HTTP ' + response.status));
+          fail(new Error("图片请求失败：HTTP " + response.status));
           return;
         }
         const image = response.response;
-        const mediaType = image?.type?.split(';')[0].trim();
-        if (!image?.size || (mediaType && !mediaType.startsWith('image/') && mediaType !== 'application/octet-stream')) {
-          fail(new Error('图床未返回图片数据'));
+        const mediaType = image?.type?.split(";")[0].trim();
+        if (!image?.size || mediaType && !mediaType.startsWith("image/") && mediaType !== "application/octet-stream") {
+          fail(new Error("图床未返回图片数据"));
           return;
         }
         clearTimeout(timer);
@@ -761,343 +136,33 @@
       }
       try {
         request = sendRequest({
-          method: 'GET',
+          method: "GET",
           url,
           anonymous: true,
           timeout,
-          responseType: 'blob',
+          responseType: "blob",
           onload: loaded,
-          onerror: () => fail(new Error('图片请求失败')),
-          ontimeout: () => fail(new Error('图片请求超时')),
-          onabort: () => fail(new Error('图片请求已取消'))
+          onerror: () => fail(new Error("图片请求失败")),
+          ontimeout: () => fail(new Error("图片请求超时")),
+          onabort: () => fail(new Error("图片请求已取消"))
         });
-        if (typeof request?.then === 'function') request.then(loaded, fail);
+        if (typeof request?.then === "function") request.then(loaded, fail);
       } catch (error) {
         fail(error);
       }
     });
   }
 
-  async function fetchCover(url) {
-    const sameOrigin = new URL(url).origin === location.origin;
-    try {
-      return await readResponse(url, {
-        credentials: sameOrigin ? 'same-origin' : 'omit',
-        referrerPolicy: 'no-referrer'
-      }, COVER_TIMEOUT, response => response.blob());
-    } catch (error) {
-      if (sameOrigin) throw error;
-      return requestExternalImage(url, COVER_TIMEOUT);
-    }
-  }
-
-  async function encodeImage(image, type, width, height) {
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, width);
-    canvas.height = Math.max(1, height);
-    try {
-      const jpeg = type === MIME.jpg;
-      const context = canvas.getContext('2d', { alpha: !jpeg });
-      if (jpeg) {
-        context.fillStyle = '#fff';
-        context.fillRect(0, 0, canvas.width, canvas.height);
-      }
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise(resolve => canvas.toBlob(resolve, type, 0.92));
-      if (!blob || blob.type !== type) throw new Error('无法生成 EPUB 图片');
-      return blob;
-    } finally {
-      canvas.width = canvas.height = 1;
-    }
-  }
-
-  async function prepareChapterImage(blob, url) {
-    const header = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
-    const extension = Object.keys(IMAGE_SIGNATURES).find(ext =>
-      IMAGE_SIGNATURES[ext].every((byte, i) => header[i] === byte));
-
-    if (!extension && (blob.type === MIME.svg || /\.svg$/i.test(new URL(url).pathname))) {
-      const vector = new DOMParser().parseFromString(await blob.text(), 'image/svg+xml').documentElement;
-      if (vector.localName === 'svg' && vector.namespaceURI === 'http://www.w3.org/2000/svg' && !vector.querySelector('parsererror')) {
-        return { blob, extension: 'svg' };
-      }
-    }
-
-    // Apple Books 对正文插图的像素面积有限制。小图保留原文件，避免重复压缩。
-    const input = extension ? blob.slice(0, blob.size, MIME[extension]) : blob;
-    const image = await createImageBitmap(input);
-    try {
-      const scale = Math.min(1, Math.sqrt(MAX_CHAPTER_IMAGE_PIXELS / (image.width * image.height)));
-      if (extension && scale === 1) return { blob, extension };
-      const output = extension === 'jpg' ? 'jpg' : 'png';
-      const width = Math.floor(image.width * scale);
-      const height = Math.floor(image.height * scale);
-      return { blob: await encodeImage(image, MIME[output], width, height), extension: output };
-    } finally {
-      image.close();
-    }
-  }
-
-  async function coverAsJpeg(blob) {
-    const image = await createImageBitmap(blob);
-    try {
-      const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
-      const jpeg = await encodeImage(image, COVER_IMAGE.type, Math.round(image.width * scale), Math.round(image.height * scale));
-      return new Uint8Array(await jpeg.arrayBuffer());
-    } finally {
-      image.close();
-    }
-  }
-
-  async function loadBookCover() {
-    const urls = coverCandidates();
-    for (const url of urls) {
-      try {
-        const data = await coverAsJpeg(await fetchCover(url));
-        return { data, status: 'coverIncluded' };
-      } catch (e) {
-        console.warn('[ESJ Zone EPUB] 封面下载或转换失败', url, e);
-      }
-    }
-    return { data: null, status: urls.size ? 'coverFailed' : 'coverMissing' };
-  }
-
-  async function exportEpub(chapters, book, convert, setProgress) {
-    const coverPromise = loadBookCover();
-    const imgCounter = { n: 0 };
-    const imgMap = {};   // url -> id
-    const allImages = []; // {url, id}
-    let failedChapters = 0;
-
-    // 1) 抓取所有章节正文 HTML（单章失败不中断，标记占位）
-    const episodes = await runPool(chapters, async (ch) => {
-      const title = convert ? convert(ch.title) : ch.title;
-      try {
-        const html = await fetchRaw(ch);
-        const parsed = parseHtml(html, imgCounter, imgMap, convert);
-        if (parsed === null) throw new Error('未找到正文');
-        parsed.images.forEach(im => allImages.push(im));
-        return { title, ...parsed };
-      } catch (e) {
-        failedChapters++;
-        return { title,
-                 html: '<div class="chapter"><p>[抓取失败: ' + escapeXml(e && e.message) + ' ' + escapeXml(ch.url) + ']</p></div>' };
-      }
-    }, setProgress);
-
-    // 2) 下载所有插图（去重）
-    const uniqueImages = [];
-    const seen = new Set();
-    allImages.forEach(im => { if (!seen.has(im.url)) { seen.add(im.url); uniqueImages.push(im); } });
-    const imageAssets = new Map();
-    let imgDone = 0;
-    if (uniqueImages.length) setProgress(0, uniqueImages.length, 'images');
-    for (const im of uniqueImages) {
-      try {
-        const { blob, extension } = await prepareChapterImage(await downloadImage(im.url), im.url);
-        const href = `images/${im.id}.${extension}`;
-        imageAssets.set(im.id, { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) });
-      } catch (e) {
-        // 保留正文，打包时用失败提示替换这张插图。
-      }
-      imgDone++;
-      setProgress(imgDone, uniqueImages.length, 'images');
-    }
-
-    setProgress(0, 0, 'cover');
-    const cover = await coverPromise;
-    setProgress(0, 0, 'packing');
-    await sleep(0);
-
-    // 3) 组装 zip
-    const zip = new ZipWriter();
-    zip.add('mimetype', _enc.encode('application/epub+zip'));
-    zip.add('META-INF/container.xml', _enc.encode(containerXml()));
-    const uid = 'esj-' + Date.now();
-
-    if (cover.data) {
-      zip.add('OEBPS/' + COVER_IMAGE.href, cover.data);
-      zip.add('OEBPS/' + COVER_PAGE.href, _enc.encode(coverXhtml(book.title)));
-    }
-
-    // 图片
-    const imgItems = Array.from(imageAssets.values());
-    imgItems.forEach(im => zip.add('OEBPS/' + im.href, im.data));
-
-    // 章节
-    const chapterItems = [];
-    episodes.forEach((ep, i) => {
-      const fname = 'chapter' + (i + 1) + '.xhtml';
-      let html = ep.html;
-      if (ep.images?.length) {
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const chapter = doc.body.firstElementChild;
-        chapter.querySelectorAll('img').forEach(img => {
-          const src = img.getAttribute('src') || '';
-          if (!src.startsWith('images/')) return;
-          const im = imageAssets.get(src.slice('images/'.length));
-          if (im) img.setAttribute('src', im.href);
-          else img.replaceWith('[图片下载失败]');
-        });
-        html = chapterHtml(chapter);
-      }
-      zip.add('OEBPS/' + fname, _enc.encode(chapterXhtml(ep.title, html)));
-      chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
-    });
-
-    const documents = cover.data ? [COVER_PAGE, ...chapterItems] : chapterItems;
-    const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
-    const navigation = buildEpubNavigation(documents, convert);
-    zip.add('OEBPS/toc.ncx', _enc.encode(ncxXml(uid, book.title, navigation)));
-    zip.add('OEBPS/package.opf', _enc.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
-
-    const blob = zip.generate();
-    downloadFile(book.title + '.epub', blob);
-    return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };
-  }
-
-  function containerXml() {
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <rootfiles><rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>`;
-  }
-
-  function chapterXhtml(title, bodyHtml) {
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
-<head><title>${escapeXml(title)}</title>
-<style type="text/css">.chapter img { max-width: 100%; max-height: 90vh; width: auto; height: auto; }</style>
-</head>
-<body>
-<h1>${escapeXml(title)}</h1>
-${bodyHtml}
-</body>
-</html>`;
-  }
-
-  function coverXhtml(bookTitle) {
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml">
-<head><title>封面</title></head>
-<body style="margin:0; padding:0; text-align:center">
-<div><img src="${COVER_IMAGE.href}" alt="${escapeXml(bookTitle)} 封面" style="max-width:100%; max-height:100%" /></div>
-</body>
-</html>`;
-  }
-
-  function opfXml(uid, book, documents, images, hasCover) {
-    const manifest = [
-      '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
-      ...documents.map(c => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"/>`),
-      ...images.map(im => `<item id="${im.id}" href="${im.href}" media-type="${im.type}"/>`)
-    ].join('\n    ');
-    const spine = documents.map(c => `<itemref idref="${c.id}"/>`).join('\n    ');
-    const authorMeta = book.author ? `\n    <dc:creator opf:role="aut">${escapeXml(book.author)}</dc:creator>` : '';
-    const coverMeta = hasCover ? `\n    <meta name="cover" content="${COVER_IMAGE.id}"/>` : '';
-    const guide = hasCover ? `\n  <guide><reference type="cover" title="封面" href="${COVER_PAGE.href}"/></guide>` : '';
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
-    <dc:title>${escapeXml(book.title)}</dc:title>${authorMeta}
-    <dc:language>${book.language}</dc:language>
-    <dc:identifier id="uid">${escapeXml(uid)}</dc:identifier>${coverMeta}
-  </metadata>
-  <manifest>
-    ${manifest}
-  </manifest>
-  <spine toc="ncx">
-    ${spine}
-  </spine>${guide}
-</package>`;
-  }
-
-  function buildEpubNavigation(documents, convert) {
-    const navigation = [];
-    for (const document of documents) {
-      let siblings = navigation;
-      for (const section of document.sections || []) {
-        let parent = siblings[siblings.length - 1];
-        if (parent?.section !== section) {
-          const title = convert ? convert(section.title) : section.title;
-          // 篇章入口指向导出范围内的首章，不在正文额外插入分页。
-          parent = { section, title, href: document.href, children: [] };
-          siblings.push(parent);
-        }
-        siblings = parent.children;
-      }
-      siblings.push(document);
-    }
-    return navigation;
-  }
-
-  function ncxXml(uid, bookTitle, navigation) {
-    const playOrders = new Map();
-    let id = 0;
-    let depth = 1;
-
-    function navPoint(item, level) {
-      depth = Math.max(depth, level);
-      // 指向同一位置的篇章和首章共用 playOrder，但目录节点的 ID 各自独立。
-      if (!playOrders.has(item.href)) playOrders.set(item.href, playOrders.size + 1);
-      const nodeId = 'nc' + ++id;
-      const indent = '  '.repeat(level + 1);
-      const children = item.children?.map(child => navPoint(child, level + 1)).join('') || '';
-      return `${indent}<navPoint id="${nodeId}" playOrder="${playOrders.get(item.href)}">
-${indent}  <navLabel><text>${escapeXml(item.title)}</text></navLabel>
-${indent}  <content src="${escapeXml(item.href)}"/>
-${children}${indent}</navPoint>\n`;
-    }
-
-    const navPoints = navigation.map(item => navPoint(item, 1)).join('');
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
-  <head>
-    <meta name="dtb:uid" content="${escapeXml(uid)}"/>
-    <meta name="dtb:depth" content="${depth}"/>
-    <meta name="dtb:totalPageCount" content="0"/>
-    <meta name="dtb:maxPageNumber" content="0"/>
-  </head>
-  <docTitle><text>${escapeXml(bookTitle)}</text></docTitle>
-  <navMap>
-${navPoints}  </navMap>
-</ncx>`;
-  }
-
-  function escapeXml(s) {
-    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
-  }
-
-  // ---------- 網站齒輪 ----------
-  const siteLanguageControls = document.querySelector('.customizer-text-switch');
-
-  function activeSiteEncoding() {
-    return siteLanguageControls?.querySelector('.trans.active[data-encode]')?.dataset.encode;
-  }
-
-  function readInterfaceLanguage() {
-    const active = activeSiteEncoding();
-    if (active !== undefined) return active === '1' ? 'zh-Hans' : 'zh-Hant';
-    const site = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
-    const encoding = Number(site.targetEncoding);
-    if (encoding === 1 || encoding === 2) return encoding === 2 ? 'zh-Hans' : 'zh-Hant';
-    return /^zh-(?:Hans|CN|SG)(?:-|$)/i.test(document.documentElement.lang) ? 'zh-Hans' : 'zh-Hant';
-  }
-
-  function observeInterfaceLanguage(refresh) {
-    if (siteLanguageControls) {
-      new MutationObserver(refresh).observe(siteLanguageControls, {
-        subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'data-encode']
-      });
-    }
-    window.addEventListener('pageshow', refresh);
-    refresh();
-  }
-
+  // src/updates.js
+  var SCRIPT_VERSION = "2.4.0";
+  var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
+  var UPDATE_CACHE_KEY = "esj-helper-release-check";
+  var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
+  var UPDATE_RETRY_INTERVAL = 15 * 60 * 1e3;
   function compareVersions(a, b) {
-    const parse = value => {
+    const parse = (value) => {
       const match = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(value);
-      if (!match) throw new Error('Invalid script version');
+      if (!match) throw new Error("Invalid script version");
       return [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4] ?? Infinity)];
     };
     const current = parse(a);
@@ -1105,7 +170,6 @@ ${navPoints}  </navMap>
     const index = current.findIndex((component, i) => component !== latest[i]);
     return index === -1 ? 0 : Math.sign(current[index] - latest[index]);
   }
-
   function readUpdateCache() {
     try {
       const cached = JSON.parse(localStorage.getItem(UPDATE_CACHE_KEY));
@@ -1113,22 +177,162 @@ ${navPoints}  </navMap>
         if (cached.version !== null) compareVersions(SCRIPT_VERSION, cached.version);
         return cached;
       }
-    } catch { /* Cache storage or data is unavailable. */ }
+    } catch {
+    }
     return { version: null, nextCheck: 0 };
   }
+  function createUpdateChecker(onChange) {
+    let updateState = readUpdateCache();
+    let updateRequest;
+    function saveUpdateCheck(version, interval) {
+      updateState = { version, nextCheck: Date.now() + interval };
+      onChange();
+      try {
+        localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(updateState));
+      } catch {
+      }
+    }
+    async function fetchPublishedVersion() {
+      const source = await readResponse(RELEASE_META_URL, {
+        cache: "no-store",
+        credentials: "omit",
+        referrerPolicy: "no-referrer"
+      }, SAMPLE_TIMEOUT, (response) => response.text());
+      const version = /^\/\/ @version\s+([^\s]+)\s*$/m.exec(source)?.[1];
+      const comparison = compareVersions(SCRIPT_VERSION, version);
+      return { version, comparison };
+    }
+    function checkPublishedVersion() {
+      updateRequest || (updateRequest = fetchPublishedVersion().then((release) => {
+        saveUpdateCheck(release.version, UPDATE_CHECK_INTERVAL);
+        return release;
+      }, (error) => {
+        saveUpdateCheck(updateState.version, UPDATE_RETRY_INTERVAL);
+        throw error;
+      }).finally(() => {
+        updateRequest = void 0;
+      }));
+      return updateRequest;
+    }
+    function autoCheckUpdate() {
+      const cached = readUpdateCache();
+      if (cached.nextCheck > updateState.nextCheck) updateState = cached;
+      onChange();
+      if (!document.hidden && Date.now() >= updateState.nextCheck) checkPublishedVersion().catch(() => {
+      });
+    }
+    function hasUpdate() {
+      return !!updateState.version && compareVersions(SCRIPT_VERSION, updateState.version) < 0;
+    }
+    return { checkPublishedVersion, autoCheckUpdate, hasUpdate };
+  }
 
+  // src/conversion/opencc.js
+  var OPENCC_URL = "https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js";
+  var OPENCC_INTEGRITY = "sha384-cKTJQkVHLwFA1XQATuNYZWw3nqczFzkXaVXvA0RLP8DmLDj33hR0ec2v4BNkJeFN";
+  var OPENCC_TIMEOUT = 12e3;
+  var openCCConverters = /* @__PURE__ */ new Map();
+  var openCCLibrary;
+  var openCCLoad;
+  function openCCPageBridge() {
+    const library = window.OpenCC;
+    if (typeof library?.Converter !== "function") return;
+    const bridge = document.currentScript;
+    const converters = /* @__PURE__ */ new Map();
+    bridge.addEventListener("esj-opencc-convert", () => {
+      const { from, to, input } = bridge.dataset;
+      const key = from + ":" + to;
+      if (!converters.has(key)) converters.set(key, library.Converter({ from, to }));
+      bridge.dataset.output = converters.get(key)(input);
+    });
+    bridge.dataset.ready = "";
+  }
+  function getBridgedOpenCC() {
+    const bridge = document.createElement("script");
+    bridge.textContent = `(${openCCPageBridge.toString()})();`;
+    document.head.appendChild(bridge);
+    bridge.remove();
+    if (!bridge.hasAttribute("data-ready")) throw new Error("OpenCC unavailable");
+    return {
+      Converter: ({ from, to }) => (input) => {
+        Object.assign(bridge.dataset, { from, to, input });
+        try {
+          bridge.dispatchEvent(new Event("esj-opencc-convert"));
+          if (!bridge.hasAttribute("data-output")) throw new Error("OpenCC conversion failed");
+          return bridge.dataset.output;
+        } finally {
+          delete bridge.dataset.input;
+          delete bridge.dataset.output;
+        }
+      }
+    };
+  }
+  function loadOpenCC() {
+    openCCLoad || (openCCLoad = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      const finish = (error, library) => {
+        clearTimeout(timer);
+        script.onload = script.onerror = null;
+        script.remove();
+        if (error) reject(error);
+        else resolve(library);
+      };
+      const timer = setTimeout(() => finish(new Error("OpenCC load timed out")), OPENCC_TIMEOUT);
+      script.onload = () => {
+        try {
+          const page = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
+          const library = page.OpenCC;
+          finish(null, typeof library?.Converter === "function" ? library : getBridgedOpenCC());
+        } catch (error) {
+          finish(error);
+        }
+      };
+      script.onerror = () => finish(new Error("OpenCC load failed"));
+      script.async = true;
+      script.crossOrigin = "anonymous";
+      script.referrerPolicy = "no-referrer";
+      script.integrity = OPENCC_INTEGRITY;
+      try {
+        script.src = OPENCC_URL;
+        document.head.appendChild(script);
+      } catch (error) {
+        finish(error);
+      }
+    }).then((library) => {
+      openCCLibrary = library;
+      return library;
+    }).catch((error) => {
+      openCCLoad = void 0;
+      throw error;
+    }));
+    return openCCLoad;
+  }
+  async function getOpenCCConverter(mode, idioms) {
+    const library = await loadOpenCC();
+    const key = mode + ":" + idioms;
+    if (!openCCConverters.has(key)) {
+      const taiwan = idioms ? "twp" : "tw";
+      const options = mode === "simplified" ? { from: taiwan, to: "cn" } : { from: "cn", to: taiwan };
+      openCCConverters.set(key, library.Converter(options));
+    }
+    return openCCConverters.get(key);
+  }
+  function isOpenCCLoaded() {
+    return Boolean(openCCLibrary);
+  }
+
+  // src/ui/settings.js
   function mountSettingsFooter() {
-    const panel = document.querySelector('.customizer .customizer-body');
-    const toggle = panel?.parentElement.querySelector('.customizer-toggle');
-    if (!toggle || document.getElementById('esj-helper-settings')) return;
-    const updateDot = document.createElement('span');
-    updateDot.className = 'esj-helper-update-dot';
+    const panel = document.querySelector(".customizer .customizer-body");
+    const toggle = panel?.parentElement.querySelector(".customizer-toggle");
+    if (!toggle || document.getElementById("esj-helper-settings")) return;
+    const updateDot = document.createElement("span");
+    updateDot.className = "esj-helper-update-dot";
     updateDot.hidden = true;
-    updateDot.setAttribute('role', 'img');
-    updateDot.setAttribute('aria-label', '有新版本');
+    updateDot.setAttribute("role", "img");
+    updateDot.setAttribute("aria-label", "有新版本");
     toggle.appendChild(updateDot);
-
-    const panelStyle = document.createElement('style');
+    const panelStyle = document.createElement("style");
     panelStyle.textContent = `
       .customizer .customizer-body.esj-helper-customizer {
         box-sizing: border-box;
@@ -1150,11 +354,10 @@ ${navPoints}  </navMap>
       }
     `;
     document.head.appendChild(panelStyle);
-    panel.classList.add('esj-helper-customizer');
-
-    const footer = document.createElement('div');
-    footer.id = 'esj-helper-settings';
-    const root = footer.attachShadow({ mode: 'open' });
+    panel.classList.add("esj-helper-customizer");
+    const footer = document.createElement("div");
+    footer.id = "esj-helper-settings";
+    const root = footer.attachShadow({ mode: "open" });
     root.innerHTML = `
       <style>
         :host { display: block; border-top: 1px solid rgba(255,255,255,.16); padding-top: 12px; color: #e0e6ec; font: inherit; }
@@ -1191,144 +394,89 @@ ${navPoints}  </navMap>
         <a target="_blank" rel="noopener noreferrer" hidden>查看新版</a>
       </p>`;
     panel.appendChild(footer);
-
-    const diagnostics = root.getElementById('diagnostics');
-    const checkUpdate = root.getElementById('check-update');
-    const updateLabel = checkUpdate.querySelector('.update-label');
-    const updateActionDot = checkUpdate.querySelector('.update-action-dot');
-    const result = root.querySelector('.result');
-    const resultText = result.querySelector('span');
-    const updateLink = result.querySelector('a');
+    const diagnostics = root.getElementById("diagnostics");
+    const checkUpdate = root.getElementById("check-update");
+    const updateLabel = checkUpdate.querySelector(".update-label");
+    const updateActionDot = checkUpdate.querySelector(".update-action-dot");
+    const result = root.querySelector(".result");
+    const resultText = result.querySelector("span");
+    const updateLink = result.querySelector("a");
     const controls = [diagnostics, checkUpdate];
     let renderResult;
     let showUpdateLink = false;
-    let updateState = readUpdateCache();
-    let updateRequest;
-
+    const updates = createUpdateChecker(refreshUpdateIndicators);
     function refreshUpdateIndicators() {
-      const { version } = updateState;
-      const hasUpdate = !!version && compareVersions(SCRIPT_VERSION, version) < 0;
-      const simplified = footer.lang === 'zh-Hans';
-      const label = simplified ? '检查更新' : '檢查更新';
-      const notice = simplified ? '[发现新版本]' : '[發現新版本]';
+      const hasUpdate = updates.hasUpdate();
+      const simplified = footer.lang === "zh-Hans";
+      const label = simplified ? "检查更新" : "檢查更新";
+      const notice = simplified ? "[发现新版本]" : "[發現新版本]";
       updateLabel.textContent = hasUpdate ? label + notice : label;
       updateDot.hidden = updateActionDot.hidden = !hasUpdate;
     }
-
-    function saveUpdateCheck(version, interval) {
-      updateState = { version, nextCheck: Date.now() + interval };
-      refreshUpdateIndicators();
-      try {
-        localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(updateState));
-      } catch { /* The in-memory result still applies to this page. */ }
-    }
-
-    async function fetchPublishedVersion() {
-      const source = await readResponse(RELEASE_META_URL, {
-        cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer'
-      }, SAMPLE_TIMEOUT, response => response.text());
-      const version = /^\/\/ @version\s+([^\s]+)\s*$/m.exec(source)?.[1];
-      const comparison = compareVersions(SCRIPT_VERSION, version);
-      return { version, comparison };
-    }
-
-    function checkPublishedVersion() {
-      updateRequest ||= fetchPublishedVersion().then(release => {
-        saveUpdateCheck(release.version, UPDATE_CHECK_INTERVAL);
-        return release;
-      }, error => {
-        saveUpdateCheck(updateState.version, UPDATE_RETRY_INTERVAL);
-        throw error;
-      }).finally(() => { updateRequest = undefined; });
-      return updateRequest;
-    }
-
-    function autoCheckUpdate() {
-      const cached = readUpdateCache();
-      if (cached.nextCheck > updateState.nextCheck) updateState = cached;
-      refreshUpdateIndicators();
-      if (!document.hidden && Date.now() >= updateState.nextCheck) checkPublishedVersion().catch(() => {});
-    }
-
     function refresh() {
       const lang = readInterfaceLanguage();
-      const simplified = lang === 'zh-Hans';
+      const simplified = lang === "zh-Hans";
       footer.lang = lang;
-      diagnostics.textContent = simplified ? '诊断' : '診斷';
+      diagnostics.textContent = simplified ? "诊断" : "診斷";
       refreshUpdateIndicators();
       if (renderResult) resultText.textContent = renderResult(simplified);
-      updateLink.href = `https://sleazyfork.org/${simplified ? 'zh-CN' : 'zh-TW'}/scripts/606727`;
+      updateLink.href = `https://sleazyfork.org/${simplified ? "zh-CN" : "zh-TW"}/scripts/606727`;
       updateLink.hidden = !showUpdateLink;
     }
-
     async function runCheck(pending, work) {
       showUpdateLink = false;
       renderResult = pending;
-      controls.forEach(control => { control.disabled = true; });
+      controls.forEach((control) => {
+        control.disabled = true;
+      });
       result.hidden = false;
       refresh();
       try {
         renderResult = await work();
       } finally {
         refresh();
-        controls.forEach(control => { control.disabled = false; });
+        controls.forEach((control) => {
+          control.disabled = false;
+        });
       }
     }
-
-    diagnostics.addEventListener('click', () => runCheck(
-      simple => simple ? '正在诊断…' : '正在診斷…',
+    diagnostics.addEventListener("click", () => runCheck(
+      (simple) => simple ? "正在诊断…" : "正在診斷…",
       async () => {
         const available = await loadOpenCC().then(() => true, () => false);
-        return simple => simple
-          ? `网页注入已加载\nOpenCC依赖库${available ? '已加载' : '加载失败'}`
-          : `網頁注入已載入\nOpenCC依賴庫${available ? '已載入' : '載入失敗'}`;
+        return (simple) => simple ? `网页注入已加载
+OpenCC依赖库${available ? "已加载" : "加载失败"}` : `網頁注入已載入
+OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       }
     ));
-
-    checkUpdate.addEventListener('click', () => runCheck(
-      simple => simple ? '正在检查更新…' : '正在檢查更新…',
+    checkUpdate.addEventListener("click", () => runCheck(
+      (simple) => simple ? "正在检查更新…" : "正在檢查更新…",
       async () => {
         try {
-          const { version, comparison } = await checkPublishedVersion();
+          const { version, comparison } = await updates.checkPublishedVersion();
           if (comparison < 0) {
             showUpdateLink = true;
-            return simple => simple ? `发现新版本 V${version}。` : `發現新版本 V${version}。`;
+            return (simple) => simple ? `发现新版本 V${version}。` : `發現新版本 V${version}。`;
           }
           if (comparison > 0) {
-            return simple => simple ? `最新发布版为 V${version}，当前版本较新。` : `最新發佈版為 V${version}，目前版本較新。`;
+            return (simple) => simple ? `最新发布版为 V${version}，当前版本较新。` : `最新發佈版為 V${version}，目前版本較新。`;
           }
-          return simple => simple ? '当前已是最新版本。' : '目前已是最新版本。';
+          return (simple) => simple ? "当前已是最新版本。" : "目前已是最新版本。";
         } catch {
-          return simple => simple ? '无法检查更新，请稍后重试。' : '無法檢查更新，請稍後重試。';
+          return (simple) => simple ? "无法检查更新，请稍后重试。" : "無法檢查更新，請稍後重試。";
         }
       }
     ));
-
     observeInterfaceLanguage(refresh);
-    window.addEventListener('pageshow', autoCheckUpdate);
-    document.addEventListener('visibilitychange', autoCheckUpdate);
-    autoCheckUpdate();
+    window.addEventListener("pageshow", updates.autoCheckUpdate);
+    document.addEventListener("visibilitychange", updates.autoCheckUpdate);
+    updates.autoCheckUpdate();
   }
 
-  mountSettingsFooter();
-  if (!location.pathname.startsWith('/detail/')) return;
-
-  // ---------- 下载触发 ----------
-  function downloadFile(filename, blob) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename.replace(/[\x00-\x1f\\/:*?"<>|]/g, '_');
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-  }
-
-  // ---------- 下载界面 ----------
-  const actions = document.querySelector('.book-detail .sp-buttons');
-  if (!actions) return;
-
-  const triggerStyle = document.createElement('style');
-  triggerStyle.textContent = `
+  // src/ui/dialog-view.js
+  function createDialogView(actions) {
+    const triggerStyle = document.createElement("style");
+    triggerStyle.textContent = `
     #esj-download-trigger.btn { color: #fff; background-color: #4f755d; border-color: #4f755d; }
     #esj-download-trigger.btn:hover { background-color: #40614d; border-color: #40614d; }
     #esj-download-trigger.btn:focus-visible { outline: 2px solid #4f755d; outline-offset: 3px; }
@@ -1336,22 +484,19 @@ ${navPoints}  </navMap>
       #esj-download-trigger.btn { padding-inline: 12px; }
     }
   `;
-  (document.head || document.documentElement).appendChild(triggerStyle);
-
-  const trigger = document.createElement('button');
-  trigger.id = 'esj-download-trigger';
-  trigger.type = 'button';
-  trigger.className = 'btn btn-success m-b-10';
-  trigger.setAttribute('aria-haspopup', 'dialog');
-  trigger.innerHTML = '<i class="icon-download" aria-hidden="true"></i> <span></span>';
-  const triggerLabel = trigger.querySelector('span');
-  actions.appendChild(trigger);
-
-  // 隔离站点的全局排版和整页简繁转换，界面文字由当前站内设置统一更新。
-  const panel = document.createElement('div');
-  panel.id = 'esj-download-panel';
-  const root = panel.attachShadow({ mode: 'open' });
-  root.innerHTML = `
+    (document.head || document.documentElement).appendChild(triggerStyle);
+    const trigger = document.createElement("button");
+    trigger.id = "esj-download-trigger";
+    trigger.type = "button";
+    trigger.className = "btn btn-success m-b-10";
+    trigger.setAttribute("aria-haspopup", "dialog");
+    trigger.innerHTML = '<i class="icon-download" aria-hidden="true"></i> <span></span>';
+    const triggerLabel = trigger.querySelector("span");
+    actions.appendChild(trigger);
+    const panel = document.createElement("div");
+    panel.id = "esj-download-panel";
+    const root = panel.attachShadow({ mode: "open" });
+    root.innerHTML = `
     <style>
       dialog, *, *::before, *::after { box-sizing: border-box; }
       dialog {
@@ -1492,299 +637,1173 @@ ${navPoints}  </navMap>
         <p class="esj-status" role="status" aria-live="polite"></p>
       </form>
     </dialog>`;
-  document.body.appendChild(panel);
+    document.body.appendChild(panel);
+    const dialog = root.querySelector("dialog");
+    const dialogTitle = root.querySelector("#esj-dialog-title");
+    const form = dialog.querySelector("form");
+    const fields = dialog.querySelector("fieldset");
+    const close = dialog.querySelector(".esj-close");
+    const titleInput = form.elements.namedItem("title");
+    const authorInput = form.elements.namedItem("author");
+    const rangeHint = dialog.querySelector("#esj-range-hint");
+    const rangePreview = dialog.querySelector("#esj-range-preview");
+    const status = dialog.querySelector(".esj-status");
+    const from = form.elements.namedItem("start");
+    const to = form.elements.namedItem("end");
+    const scriptOption = form.elements.namedItem("script");
+    const engineOptions = form.elements.namedItem("engine");
+    const enginePanel = form.querySelector(".esj-engine");
+    const idiomsOption = form.elements.namedItem("idioms");
+    const originalOption = scriptOption.querySelector('[value="original"]');
+    return {
+      trigger,
+      triggerLabel,
+      root,
+      dialog,
+      dialogTitle,
+      form,
+      fields,
+      close,
+      titleInput,
+      authorInput,
+      rangeHint,
+      rangePreview,
+      status,
+      from,
+      to,
+      scriptOption,
+      engineOptions,
+      enginePanel,
+      idiomsOption,
+      originalOption
+    };
+  }
 
-  const dialog = root.querySelector('dialog');
-  const dialogTitle = root.querySelector('#esj-dialog-title');
-  const form = dialog.querySelector('form');
-  const fields = dialog.querySelector('fieldset');
-  const close = dialog.querySelector('.esj-close');
-  const titleInput = form.elements.namedItem('title');
-  const authorInput = form.elements.namedItem('author');
-  const rangeHint = dialog.querySelector('#esj-range-hint');
-  const rangePreview = dialog.querySelector('#esj-range-preview');
-  const status = dialog.querySelector('.esj-status');
-  const from = form.elements.namedItem('start');
-  const to = form.elements.namedItem('end');
-  const scriptOption = form.elements.namedItem('script');
-  const engineOptions = form.elements.namedItem('engine');
-  const enginePanel = form.querySelector('.esj-engine');
-  const idiomsOption = form.elements.namedItem('idioms');
-  const originalOption = scriptOption.querySelector('[value="original"]');
-  const languageCodes = { original: 'zh', simplified: 'zh-Hans', traditional: 'zh-Hant' };
-
-  const translations = {
-    download: ['下載', '下载'],
-    close: ['關閉', '关闭'],
-    title: ['書名', '书名'],
-    author: ['作者', '作者'],
-    unknownAuthor: ['未標示', '未标注'],
-    missingTitle: ['請輸入書名。', '请输入书名。'],
-    chapters: ['章節', '章节'],
-    start: ['起始章節', '起始章节'],
-    end: ['結束章節', '结束章节'],
-    script: ['簡繁轉換', '简繁转换'],
-    original: ['不轉換', '不转换'],
-    originalPending: ['不轉換（偵測中…）', '不转换（检测中…）'],
-    originalSimplified: ['不轉換（簡體）', '不转换（简体）'],
-    originalTraditional: ['不轉換（繁體）', '不转换（繁体）'],
-    originalMixed: ['不轉換（簡繁混排）', '不转换（简繁混排）'],
-    originalUnknown: ['不轉換（未能判斷）', '不转换（未能判断）'],
-    simplified: ['簡體中文', '简体中文'],
-    traditional: ['繁體中文', '繁体中文'],
-    engines: ['轉換引擎', '转换引擎'],
-    siteEngine: ['預設轉換引擎', '默认转换引擎'],
-    fanhuajiEngine: ['繁化姬（實驗性選項，未實作）', '繁化姬（实验性选项，未实现）'],
-    convertIdioms: ['轉換慣用語', '转换惯用语'],
-    txt: ['匯出 TXT', '导出 TXT'],
-    epub: ['匯出 EPUB', '导出 EPUB'],
-    range: ['共 {0} 章，按目前目錄順序編號。', '共 {0} 章，按当前目录顺序编号。'],
-    extras: ['另含 {0} 項附錄。', '另含 {0} 项附录。'],
-    invalidRange: ['請輸入 1 至 {0} 的整數，起始章節不能大於結束章節。', '请输入 1 至 {0} 的整数，起始章节不能大于结束章节。'],
-    noChapters: ['找不到章節，請先登入後重試。', '找不到章节，请先登录后重试。'],
-    loadingOriginal: ['正在讀取原始書名與目錄…', '正在读取原始书名和目录…'],
-    originalUnavailable: ['部分原始標題無法取得，將使用目前網頁標題。', '部分原始标题无法获取，将使用当前网页标题。'],
-    noConverter: ['暫時無法使用站內簡繁轉換，請重新整理頁面後再試。', '暂时无法使用站内简繁转换，请刷新页面后再试。'],
-    loadingOpenCC: ['正在載入 OpenCC…', '正在加载 OpenCC…'],
-    noOpenCC: ['無法載入 OpenCC，請重試匯出或改用預設轉換引擎。', '无法加载 OpenCC，请重试导出或改用默认转换引擎。'],
-    preparing: ['準備下載…', '准备下载…'],
-    chapterProgress: ['正在下載章節（已處理 {0} / {1}）', '正在下载章节（已处理 {0} / {1}）'],
-    images: ['正在下載插圖（已處理 {0} / {1}）', '正在下载插图（已处理 {0} / {1}）'],
-    cover: ['正在處理封面…', '正在处理封面…'],
-    packing: ['正在打包 EPUB…', '正在打包 EPUB…'],
-    doneTxt: ['TXT 已匯出。', 'TXT 已导出。'],
-    doneEpub: ['EPUB 已匯出，含 {0} 張正文圖片。', 'EPUB 已导出，含 {0} 张正文图片。'],
-    failedChapters: ['有 {0} 章下載失敗，已在檔案內標註。', '有 {0} 章下载失败，已在文件内标注。'],
-    failedImages: ['有 {0} 張插圖未能下載，已在正文標註。', '有 {0} 张插图未能下载，已在正文标注。'],
-    coverIncluded: ['已嵌入封面。', '已嵌入封面。'],
-    coverFailed: ['封面下載失敗。', '封面下载失败。'],
-    coverMissing: ['詳情頁未找到封面。', '详情页未找到封面。'],
-    exportError: ['匯出失敗：{0}', '导出失败：{0}']
+  // src/ui/messages.js
+  var translations = {
+    download: ["下載", "下载"],
+    close: ["關閉", "关闭"],
+    title: ["書名", "书名"],
+    author: ["作者", "作者"],
+    unknownAuthor: ["未標示", "未标注"],
+    missingTitle: ["請輸入書名。", "请输入书名。"],
+    chapters: ["章節", "章节"],
+    start: ["起始章節", "起始章节"],
+    end: ["結束章節", "结束章节"],
+    script: ["簡繁轉換", "简繁转换"],
+    original: ["不轉換", "不转换"],
+    originalPending: ["不轉換（偵測中…）", "不转换（检测中…）"],
+    originalSimplified: ["不轉換（簡體）", "不转换（简体）"],
+    originalTraditional: ["不轉換（繁體）", "不转换（繁体）"],
+    originalMixed: ["不轉換（簡繁混排）", "不转换（简繁混排）"],
+    originalUnknown: ["不轉換（未能判斷）", "不转换（未能判断）"],
+    simplified: ["簡體中文", "简体中文"],
+    traditional: ["繁體中文", "繁体中文"],
+    engines: ["轉換引擎", "转换引擎"],
+    siteEngine: ["預設轉換引擎", "默认转换引擎"],
+    fanhuajiEngine: ["繁化姬（實驗性選項，未實作）", "繁化姬（实验性选项，未实现）"],
+    convertIdioms: ["轉換慣用語", "转换惯用语"],
+    txt: ["匯出 TXT", "导出 TXT"],
+    epub: ["匯出 EPUB", "导出 EPUB"],
+    range: ["共 {0} 章，按目前目錄順序編號。", "共 {0} 章，按当前目录顺序编号。"],
+    extras: ["另含 {0} 項附錄。", "另含 {0} 项附录。"],
+    invalidRange: ["請輸入 1 至 {0} 的整數，起始章節不能大於結束章節。", "请输入 1 至 {0} 的整数，起始章节不能大于结束章节。"],
+    noChapters: ["找不到章節，請先登入後重試。", "找不到章节，请先登录后重试。"],
+    loadingOriginal: ["正在讀取原始書名與目錄…", "正在读取原始书名和目录…"],
+    originalUnavailable: ["部分原始標題無法取得，將使用目前網頁標題。", "部分原始标题无法获取，将使用当前网页标题。"],
+    noConverter: ["暫時無法使用站內簡繁轉換，請重新整理頁面後再試。", "暂时无法使用站内简繁转换，请刷新页面后再试。"],
+    loadingOpenCC: ["正在載入 OpenCC…", "正在加载 OpenCC…"],
+    noOpenCC: ["無法載入 OpenCC，請重試匯出或改用預設轉換引擎。", "无法加载 OpenCC，请重试导出或改用默认转换引擎。"],
+    preparing: ["準備下載…", "准备下载…"],
+    chapterProgress: ["正在下載章節（已處理 {0} / {1}）", "正在下载章节（已处理 {0} / {1}）"],
+    images: ["正在下載插圖（已處理 {0} / {1}）", "正在下载插图（已处理 {0} / {1}）"],
+    cover: ["正在處理封面…", "正在处理封面…"],
+    packing: ["正在打包 EPUB…", "正在打包 EPUB…"],
+    doneTxt: ["TXT 已匯出。", "TXT 已导出。"],
+    doneEpub: ["EPUB 已匯出，含 {0} 張正文圖片。", "EPUB 已导出，含 {0} 张正文图片。"],
+    failedChapters: ["有 {0} 章下載失敗，已在檔案內標註。", "有 {0} 章下载失败，已在文件内标注。"],
+    failedImages: ["有 {0} 張插圖未能下載，已在正文標註。", "有 {0} 张插图未能下载，已在正文标注。"],
+    coverIncluded: ["已嵌入封面。", "已嵌入封面。"],
+    coverFailed: ["封面下載失敗。", "封面下载失败。"],
+    coverMissing: ["詳情頁未找到封面。", "详情页未找到封面。"],
+    exportError: ["匯出失敗：{0}", "导出失败：{0}"]
   };
-  let catalog;
-  let titleDraft;
-  let lastPreviewedTitle;
-  let previewRequest = 0;
-  let detectionRequest = 0;
-  let detectionTimer;
-  let busy = false;
-  let locale;
-  let statusMessage = () => '';
 
-  function text(key, ...values) {
-    return translations[key][locale === 'zh-Hans' ? 1 : 0].replace(/\{(\d+)\}/g, (_, index) => values[index]);
+  // src/site/catalog.js
+  var SITE_HOSTS = /* @__PURE__ */ new Set(["www.esjzone.one", "esjzone.one", "www.esjzone.cc", "esjzone.cc"]);
+  function getBookInfo(page = document) {
+    const heading = page.querySelector(".book-detail h2")?.textContent.trim();
+    const title = heading || (page.title || "").replace(/\s*-\s*(?:[輕轻]小[說说]\s*-\s*)?ESJ\s*Zone\s*$/i, "").replace(/\s+-\s+.*\|\|\s*https?:\/\/[^/\s]+\/forum\/\S+\s*$/i, "").trim() || "esjzone_novel";
+    const authorLabel = /^作者\s*[:：]\s*/;
+    const authorRow = Array.from(page.querySelectorAll("ul.book-detail > li")).map((row) => row.textContent.replace(/\s+/g, " ").trim()).find((text) => authorLabel.test(text));
+    const author = authorRow?.replace(authorLabel, "") || "";
+    return { title, author };
   }
-
-  function syncInterface() {
-    locale = readInterfaceLanguage();
-    if (triggerLabel.textContent !== text('download')) triggerLabel.textContent = text('download');
-    trigger.lang = locale;
-    if (dialog.lang === locale) return;
-
-    dialog.lang = locale;
-    for (const label of dialog.querySelectorAll('[data-text]')) label.textContent = text(label.dataset.text);
-    for (const label of dialog.querySelectorAll('[data-aria]')) label.setAttribute('aria-label', text(label.dataset.aria));
-    authorInput.placeholder = text(authorInput.dataset.placeholder);
-    if (dialog.open) {
-      updateRangeHint();
-      status.textContent = statusMessage();
+  function collectChapters(page = document, originals = /* @__PURE__ */ new Map()) {
+    const chapters = [];
+    const extras = [];
+    const chapterList = page.getElementById("chapterList");
+    if (!chapterList) return { chapters, extras };
+    const sectionPaths = /* @__PURE__ */ new Map();
+    function getSectionPath(details) {
+      if (!details || !chapterList.contains(details)) return [];
+      if (!sectionPaths.has(details)) {
+        const ancestors = getSectionPath(details.parentElement.closest("details"));
+        const title = details.querySelector(":scope > summary")?.textContent.trim();
+        sectionPaths.set(details, title ? [...ancestors, { title }] : ancestors);
+      }
+      return sectionPaths.get(details);
     }
+    const extraTitle = /^[【\[]?(?:人物插[图圖]|插[图圖]|封面|人物[设設]定|角色[设設]定|角色映像|公告)(?:[】\]\s：:（(]|$)/;
+    chapterList.querySelectorAll('a[href*="/forum/"]').forEach((a, position) => {
+      let url;
+      try {
+        url = new URL(a.getAttribute("href"), location.href);
+      } catch {
+        return;
+      }
+      url.hash = "";
+      const chapterUrl = SITE_HOSTS.has(url.hostname) && ["https:", "http:"].includes(url.protocol) ? location.origin + url.pathname + url.search : url.href;
+      const original = originals.get(chapterUrl);
+      const title = original?.title || (a.textContent.trim() || a.getAttribute("data-title") || "").trim();
+      if (!title) return;
+      const sections = original?.sections ?? getSectionPath(a.closest("details"));
+      const entry = { title, url: chapterUrl, sections, position };
+      const group = extraTitle.test(title) ? extras : chapters;
+      group.push(entry);
+    });
+    return chapters.length ? { chapters, extras } : { chapters: extras, extras: [] };
   }
-
-  observeInterfaceLanguage(syncInterface);
-
-  function setStatus(render = () => '', error = false) {
-    statusMessage = render;
-    status.textContent = render();
-    status.toggleAttribute('data-error', error);
-  }
-
-  function readRange() {
-    const start = from.valueAsNumber;
-    const end = to.valueAsNumber;
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || start > end || end > catalog.chapters.length) {
+  var originalDetail;
+  function readOriginalDetail() {
+    originalDetail || (originalDetail = readResponse(location.href, { credentials: "same-origin" }, SAMPLE_TIMEOUT, (response) => response.text()).then((html) => {
+      const page = new DOMParser().parseFromString(html, "text/html");
+      const { chapters, extras } = collectChapters(page);
+      if (!(chapters.length || extras.length) || !page.querySelector(".book-detail h2")) {
+        throw new Error("Original book details unavailable");
+      }
+      return { book: getBookInfo(page), chapters: new Map([...chapters, ...extras].map((chapter) => [chapter.url, chapter])) };
+    }).catch(() => {
+      originalDetail = void 0;
       return null;
+    }));
+    return originalDetail;
+  }
+  function selectChapters(catalog, range, format) {
+    const chapters = catalog.chapters.slice(range.start - 1, range.end);
+    const wholeBook = range.start === 1 && range.end === catalog.chapters.length;
+    const extras = wholeBook ? catalog.extras : [];
+    const selection = [...extras, ...chapters];
+    if (format === "epub" && extras.length && selection.some((chapter) => chapter.sections.length)) {
+      selection.sort((a, b) => a.position - b.position);
     }
-    return { start, end };
+    return { selection, chapterCount: chapters.length, extraCount: extras.length };
   }
 
-  function updateRangeHint() {
-    const total = catalog.chapters.length;
-    const range = readRange();
-    const wholeBook = range?.start === 1 && range.end === total;
-    const extra = wholeBook && catalog.extras.length ? text('extras', catalog.extras.length) : '';
-    rangeHint.textContent = text('range', total) + extra;
-    rangePreview.textContent = '';
-    if (!range) return;
-    const first = catalog.chapters[range.start - 1].title;
-    const last = catalog.chapters[range.end - 1].title;
-    rangePreview.textContent = range.start === range.end ? `「${first}」` : `「${first}」至「${last}」`;
+  // src/conversion/site.js
+  var conversionTables;
+  function makeConversionMap(source, target) {
+    const map = /* @__PURE__ */ new Map();
+    for (let i = 0; i < source.length; i++) {
+      if (source.charCodeAt(i) > 1e4 && !map.has(source[i])) map.set(source[i], target[i]);
+    }
+    return map;
+  }
+  async function loadConversionTables() {
+    const script = await readResponse(new URL("/assets/js/chinese_convert.js", location.origin), {
+      credentials: "same-origin"
+    }, CHAPTER_TIMEOUT, (response) => response.text());
+    const simplified = /\bfunction\s+JTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
+    const traditional = /\bfunction\s+FTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
+    if (!simplified || simplified.length !== traditional?.length) throw new Error("無法讀取站內簡繁字表");
+    return {
+      simplified: makeConversionMap(traditional, simplified),
+      traditional: makeConversionMap(simplified, traditional)
+    };
+  }
+  function getConversionTables() {
+    conversionTables || (conversionTables = loadConversionTables().catch((error) => {
+      conversionTables = void 0;
+      throw error;
+    }));
+    return conversionTables;
+  }
+  async function getSiteConverter(mode) {
+    const site = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
+    const convert = mode === "simplified" ? site.Simplified : site.Traditionalized;
+    if (typeof convert === "function") return (text) => convert.call(site, text);
+    const map = (await getConversionTables())[mode];
+    return (text) => Array.from(text, (char) => map.get(char) ?? char).join("");
   }
 
-  function setOriginalLabel(key) {
-    originalOption.dataset.text = key;
-    originalOption.textContent = text(key);
+  // src/conversion/converter.js
+  async function getConverter(mode, engine, idioms, unavailableMessage) {
+    if (mode === "original") return null;
+    try {
+      if (engine === "opencc") return await getOpenCCConverter(mode, idioms);
+      return await getSiteConverter(mode);
+    } catch {
+      throw new Error(unavailableMessage);
+    }
   }
 
-  function detectSelectedRange() {
-    clearTimeout(detectionTimer);
-    const request = ++detectionRequest;
-    const range = readRange();
-    if (!range) {
-      setOriginalLabel('original');
+  // src/conversion/detect.js
+  function classifyChapterScript(html, tables) {
+    const content = new DOMParser().parseFromString(html, "text/html").querySelector(".forum-content");
+    if (!content) return "originalUnknown";
+    content.querySelectorAll("script, style, noscript").forEach((node) => node.remove());
+    const sample = content.textContent.slice(0, 6e3);
+    const kana = sample.match(/[\u3041-\u3096\u30a1-\u30fa]/g)?.length || 0;
+    if (kana >= 5 && kana * 4 >= (sample.match(/\p{Script=Han}/gu)?.length || 0)) return "originalUnknown";
+    let simplified = 0;
+    let traditional = 0;
+    for (const char of new Set(sample)) {
+      const toSimplified = tables.simplified.get(char) || char;
+      const toTraditional = tables.traditional.get(char) || char;
+      if (toSimplified === char && toTraditional !== char) simplified++;
+      if (toTraditional === char && toSimplified !== char) traditional++;
+    }
+    const majority = Math.max(simplified, traditional);
+    const minority = Math.min(simplified, traditional);
+    if (minority >= 3 && minority * 4 >= majority) return "originalMixed";
+    if (majority < 3 || majority < minority * 3) return "originalUnknown";
+    return simplified > traditional ? "originalSimplified" : "originalTraditional";
+  }
+  var chapterScriptSamples = /* @__PURE__ */ new Map();
+  async function detectOriginalScript(chapters) {
+    try {
+      const tables = await getConversionTables();
+      const results = await Promise.all(chapters.map(({ url }) => {
+        if (new URL(url).origin !== location.origin) return "originalUnknown";
+        if (!chapterScriptSamples.has(url)) {
+          const sample = readResponse(url, { credentials: "same-origin" }, SAMPLE_TIMEOUT, (response) => response.text()).then((html) => classifyChapterScript(html, tables)).catch(() => {
+            chapterScriptSamples.delete(url);
+            return "originalUnknown";
+          });
+          chapterScriptSamples.set(url, sample);
+        }
+        return chapterScriptSamples.get(url);
+      }));
+      const detected = new Set(results.filter((result) => result !== "originalUnknown"));
+      return detected.size > 1 ? "originalMixed" : detected.values().next().value || "originalUnknown";
+    } catch {
+      return "originalUnknown";
+    }
+  }
+
+  // src/site/chapters.js
+  var CONCURRENCY = 3;
+  var RETRY = 3;
+  async function fetchRaw(ch) {
+    for (let i = 0; i < RETRY; i++) {
+      try {
+        return await readResponse(ch.url, { credentials: "include" }, CHAPTER_TIMEOUT, (response) => response.text());
+      } catch (e) {
+        if (i === RETRY - 1) throw e;
+        await sleep(1500 * (i + 1));
+      }
+    }
+  }
+  async function runPool(chapters, worker, onProgress) {
+    const results = new Array(chapters.length);
+    let idx = 0, done = 0;
+    onProgress(0, chapters.length);
+    async function wt() {
+      while (true) {
+        const cur = idx++;
+        if (cur >= chapters.length) return;
+        results[cur] = await worker(chapters[cur]);
+        done++;
+        onProgress(done, chapters.length);
+      }
+    }
+    const n = Math.min(CONCURRENCY, chapters.length);
+    await Promise.all(Array.from({ length: n }, () => wt()));
+    return results;
+  }
+
+  // src/platform/download.js
+  function downloadFile(filename, blob) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename.replace(/[\x00-\x1f\\/:*?"<>|]/g, "_");
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 1e3);
+  }
+
+  // src/export/txt.js
+  function parseText(html) {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const el = doc.querySelector(".forum-content");
+    if (!el) return null;
+    const chunks = [];
+    el.querySelectorAll("p").forEach((p) => {
+      const clone = p.cloneNode(true);
+      clone.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+      clone.querySelectorAll("img").forEach((img) => img.replaceWith("[图]"));
+      const t = clone.textContent.replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").trim();
+      chunks.push(t);
+    });
+    return chunks.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress) {
+    const head = [
+      book.title,
+      ...book.author ? ["作者：" + book.author] : [],
+      "共 " + realCount + " 章" + (pinnedCount ? "，附录 " + pinnedCount + " 个（图片/公告）" : ""),
+      "来源：" + location.href,
+      "".padEnd(40, "=")
+    ].join("\n");
+    let failedChapters = 0;
+    const parts = await runPool(chapters, async (ch) => {
+      const title = convert ? convert(ch.title) : ch.title;
+      try {
+        const html = await fetchRaw(ch);
+        const text = parseText(html);
+        if (text === null) throw new Error("未找到正文");
+        return title + "\n\n" + (convert ? convert(text) : text);
+      } catch (e) {
+        failedChapters++;
+        return title + "\n\n[抓取失败: " + (e && e.message) + " " + ch.url + "]";
+      }
+    }, setProgress);
+    const body = parts.filter(Boolean).join("\n\n\n");
+    downloadFile(book.title + ".txt", new Blob(["\uFEFF" + head + "\n\n" + body], { type: "text/plain;charset=utf-8" }));
+    return { failedChapters };
+  }
+
+  // src/export/epub/chapter.js
+  var XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
+  var XMLNS = "http://www.w3.org/2000/xmlns/";
+  function chapterHtml(element) {
+    for (const node of element.querySelectorAll("*")) {
+      if (!XML_NAME.test(node.localName)) {
+        node.replaceWith(...node.childNodes);
+        continue;
+      }
+      for (const attr of Array.from(node.attributes)) {
+        if (!XML_NAME.test(attr.localName) || attr.name === "xmlns" || attr.namespaceURI === XMLNS) {
+          node.removeAttributeNode(attr);
+        }
+      }
+    }
+    const doc = element.ownerDocument;
+    const comments = doc.createTreeWalker(element, NodeFilter.SHOW_COMMENT);
+    for (let comment = comments.nextNode(); comment; ) {
+      const next = comments.nextNode();
+      comment.remove();
+      comment = next;
+    }
+    trimChapterEnd(element);
+    const chapter = doc.createElement("div");
+    chapter.className = "chapter";
+    while (element.firstChild) chapter.appendChild(element.firstChild);
+    return new XMLSerializer().serializeToString(chapter).replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "");
+  }
+  function trimChapterEnd(container) {
+    while (container.lastChild) {
+      const node = container.lastChild;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.data.replace(/[\s\u200b]+$/, "");
+        if (text) {
+          node.data = text;
+          return;
+        }
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (!node.matches("br,p,div,span,b,strong,i,em,u,s,sub,sup,font,center,blockquote,section,article")) return;
+        trimChapterEnd(node);
+        if (node.hasChildNodes()) return;
+      } else if (node.nodeType !== Node.COMMENT_NODE) {
+        return;
+      }
+      node.remove();
+    }
+  }
+  function alignConvertedText(before, after) {
+    const anchors = [[0, 0]];
+    let start = 0;
+    let endBefore = before.length, endAfter = after.length;
+    while (start < endBefore && start < endAfter && before[start] === after[start]) start++;
+    if (start) anchors.push([start, start]);
+    while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
+      endBefore--;
+      endAfter--;
+    }
+    const width = endAfter - start + 1, height = endBefore - start + 1;
+    if (width > 1 && height > 1 && width * height <= 32768) {
+      const common = new Uint16Array(width * height);
+      for (let row = height - 2; row >= 0; row--) {
+        for (let column = width - 2; column >= 0; column--) {
+          const cell = row * width + column;
+          common[cell] = before[start + row] === after[start + column] ? common[cell + width + 1] + 1 : Math.max(common[cell + 1], common[cell + width]);
+        }
+      }
+      for (let row = 0, column = 0; row < height - 1 && column < width - 1; ) {
+        const cell = row * width + column;
+        if (before[start + row] === after[start + column]) {
+          anchors.push([start + ++row, start + ++column]);
+        } else if (common[cell + 1] > common[cell + width]) {
+          column++;
+        } else {
+          row++;
+        }
+      }
+    }
+    anchors.push([endBefore, endAfter], [before.length, after.length]);
+    return anchors;
+  }
+  function convertInlineText(nodes, convert) {
+    if (!nodes.length) return;
+    if (nodes.length === 1) {
+      nodes[0].data = convert(nodes[0].data);
       return;
     }
-
-    // 只抽取選區的首章、中間一章和末章，讓長篇的預覽請求保持固定上限。
-    const { start, end } = range;
-    const indices = new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
-    const samples = Array.from(indices, index => catalog.chapters[index]);
-    setOriginalLabel('originalPending');
-    detectionTimer = setTimeout(async () => {
-      const result = await detectOriginalScript(samples);
-      if (dialog.open && request === detectionRequest) setOriginalLabel(result);
-    }, 250);
-  }
-
-  function showBookDetails(book) {
-    const total = catalog.chapters.length;
-    from.max = to.max = String(total || 1);
-    from.value = total ? '1' : '';
-    to.value = total ? String(total) : '';
-    fields.disabled = !total;
-    titleInput.value = titleDraft = lastPreviewedTitle = book.title;
-    authorInput.value = book.author;
-    updateRangeHint();
-  }
-
-  function updateEngineControls() {
-    enginePanel.hidden = scriptOption.value === 'original';
-    idiomsOption.closest('label').hidden = engineOptions.value !== 'opencc';
-  }
-
-  function readSelectedConverter() {
-    const engine = engineOptions.value;
-    return getConverter(scriptOption.value, engine, idiomsOption.checked,
-      text(engine === 'opencc' ? 'noOpenCC' : 'noConverter'));
-  }
-
-  trigger.addEventListener('click', async () => {
-    const request = ++previewRequest;
-    syncInterface();
-    catalog = collectChapters();
-    form.reset();
-    updateEngineControls();
-    showBookDetails(getBookInfo());
-    const total = catalog.chapters.length;
-    setStatus(total ? undefined : () => text('noChapters'), !total);
-    dialog.showModal();
-    if (root.activeElement !== dialogTitle) dialogTitle.focus({ preventScroll: true });
-    if (total && activeSiteEncoding() !== '0') {
-      fields.disabled = true;
-      setStatus(() => text('loadingOriginal'));
-      const original = await readOriginalDetail();
-      if (!dialog.open || previewRequest !== request) return;
-      const missing = !original || [...catalog.chapters, ...catalog.extras].some(chapter => !original.chapters.has(chapter.url));
-      if (original) {
-        // 保留当前目录顺序和章节范围，通过链接取回原始的章名及篇章标题。
-        catalog = collectChapters(document, original.chapters);
-        showBookDetails(original.book);
-      }
-      fields.disabled = !catalog.chapters.length;
-      setStatus(missing ? () => text('originalUnavailable') : undefined);
+    const parts = nodes.map((node) => Array.from(convert(node.data)));
+    const before = parts.flat();
+    const after = Array.from(convert(nodes.map((node) => node.data).join("")));
+    const anchors = before.length === after.length ? [[0, 0], [before.length, after.length]] : alignConvertedText(before, after);
+    let inputOffset = 0, outputOffset = 0, anchor = 0;
+    for (const [index, node] of nodes.entries()) {
+      inputOffset += parts[index].length;
+      while (anchor + 1 < anchors.length - 1 && inputOffset >= anchors[anchor + 1][0]) anchor++;
+      const [left, leftOut] = anchors[anchor];
+      const [right, rightOut] = anchors[anchor + 1];
+      const boundary = index === nodes.length - 1 || right === left ? rightOut : leftOut + Math.round((inputOffset - left) * (rightOut - leftOut) / (right - left));
+      node.data = after.slice(outputOffset, boundary).join("");
+      outputOffset = boundary;
     }
-    detectSelectedRange();
-  });
+  }
+  function convertChapterText(element, convert) {
+    const inline = "a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr";
+    const excluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
+    const nodes = [];
+    function flush() {
+      convertInlineText(nodes, convert);
+      nodes.length = 0;
+    }
+    function visit(container) {
+      for (const node of container.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          nodes.push(node);
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          if (node.matches(excluded)) {
+            flush();
+          } else if (node.matches(inline)) {
+            visit(node);
+          } else {
+            flush();
+            visit(node);
+            flush();
+          }
+        }
+      }
+    }
+    if (!element.matches(excluded)) visit(element);
+    flush();
+  }
+  function parseHtml(html, imgCounter, imgMap, convert) {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const el = doc.querySelector(".forum-content");
+    if (!el) return null;
+    el.querySelectorAll("script,style").forEach((n) => n.remove());
+    if (convert) convertChapterText(el, convert);
+    const images = [];
+    el.querySelectorAll("img").forEach((img) => {
+      const source = img.closest("picture") || img;
+      const src = img.getAttribute("src") || img.getAttribute("data-src") || img.getAttribute("data-original");
+      if (!src) {
+        source.remove();
+        return;
+      }
+      let abs;
+      try {
+        abs = new URL(src, location.href).href;
+      } catch (e) {
+        source.remove();
+        return;
+      }
+      const id = imgMap[abs] || (imgMap[abs] = "img" + ++imgCounter.n);
+      images.push({ url: abs, id });
+      const illustration = doc.createElement("img");
+      illustration.setAttribute("src", "images/" + id);
+      illustration.setAttribute("alt", img.getAttribute("alt") ?? "");
+      source.replaceWith(illustration);
+    });
+    return { html: chapterHtml(el), images };
+  }
 
-  close.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-  dialog.addEventListener('close', () => {
-    if (dialog.open) return;
-    clearTimeout(detectionTimer);
-    detectionRequest++;
-  });
-  for (const input of [from, to]) {
-    input.addEventListener('input', () => {
+  // src/export/epub/documents.js
+  var COVER_IMAGE = { id: "cover-image", href: "images/cover.jpg", type: "image/jpeg" };
+  var COVER_PAGE = { id: "cover-page", href: "cover.xhtml", title: "封面" };
+  function containerXml() {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`;
+  }
+  function chapterXhtml(title, bodyHtml) {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head><title>${escapeXml(title)}</title>
+<style type="text/css">.chapter img { max-width: 100%; max-height: 90vh; width: auto; height: auto; }</style>
+</head>
+<body>
+<h1>${escapeXml(title)}</h1>
+${bodyHtml}
+</body>
+</html>`;
+  }
+  function coverXhtml(bookTitle) {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>封面</title></head>
+<body style="margin:0; padding:0; text-align:center">
+<div><img src="${COVER_IMAGE.href}" alt="${escapeXml(bookTitle)} 封面" style="max-width:100%; max-height:100%" /></div>
+</body>
+</html>`;
+  }
+  function opfXml(uid, book, documents, images, hasCover) {
+    const manifest = [
+      '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
+      ...documents.map((c) => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"/>`),
+      ...images.map((im) => `<item id="${im.id}" href="${im.href}" media-type="${im.type}"/>`)
+    ].join("\n    ");
+    const spine = documents.map((c) => `<itemref idref="${c.id}"/>`).join("\n    ");
+    const authorMeta = book.author ? `
+    <dc:creator opf:role="aut">${escapeXml(book.author)}</dc:creator>` : "";
+    const coverMeta = hasCover ? `
+    <meta name="cover" content="${COVER_IMAGE.id}"/>` : "";
+    const guide = hasCover ? `
+  <guide><reference type="cover" title="封面" href="${COVER_PAGE.href}"/></guide>` : "";
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:title>${escapeXml(book.title)}</dc:title>${authorMeta}
+    <dc:language>${book.language}</dc:language>
+    <dc:identifier id="uid">${escapeXml(uid)}</dc:identifier>${coverMeta}
+  </metadata>
+  <manifest>
+    ${manifest}
+  </manifest>
+  <spine toc="ncx">
+    ${spine}
+  </spine>${guide}
+</package>`;
+  }
+  function buildEpubNavigation(documents, convert) {
+    const navigation = [];
+    for (const document2 of documents) {
+      let siblings = navigation;
+      for (const section of document2.sections || []) {
+        let parent = siblings[siblings.length - 1];
+        if (parent?.section !== section) {
+          const title = convert ? convert(section.title) : section.title;
+          parent = { section, title, href: document2.href, children: [] };
+          siblings.push(parent);
+        }
+        siblings = parent.children;
+      }
+      siblings.push(document2);
+    }
+    return navigation;
+  }
+  function ncxXml(uid, bookTitle, navigation) {
+    const playOrders = /* @__PURE__ */ new Map();
+    let id = 0;
+    let depth = 1;
+    function navPoint(item, level) {
+      depth = Math.max(depth, level);
+      if (!playOrders.has(item.href)) playOrders.set(item.href, playOrders.size + 1);
+      const nodeId = "nc" + ++id;
+      const indent = "  ".repeat(level + 1);
+      const children = item.children?.map((child) => navPoint(child, level + 1)).join("") || "";
+      return `${indent}<navPoint id="${nodeId}" playOrder="${playOrders.get(item.href)}">
+${indent}  <navLabel><text>${escapeXml(item.title)}</text></navLabel>
+${indent}  <content src="${escapeXml(item.href)}"/>
+${children}${indent}</navPoint>
+`;
+    }
+    const navPoints = navigation.map((item) => navPoint(item, 1)).join("");
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head>
+    <meta name="dtb:uid" content="${escapeXml(uid)}"/>
+    <meta name="dtb:depth" content="${depth}"/>
+    <meta name="dtb:totalPageCount" content="0"/>
+    <meta name="dtb:maxPageNumber" content="0"/>
+  </head>
+  <docTitle><text>${escapeXml(bookTitle)}</text></docTitle>
+  <navMap>
+${navPoints}  </navMap>
+</ncx>`;
+  }
+  function escapeXml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
+  }
+
+  // src/export/epub/images.js
+  var IMAGE_TIMEOUT = 15e3;
+  var MAX_CHAPTER_IMAGE_PIXELS = 56e5;
+  var COVER_TIMEOUT = 8e3;
+  var MIME = {
+    jpg: "image/jpeg",
+    png: "image/png",
+    gif: "image/gif",
+    svg: "image/svg+xml"
+  };
+  var IMAGE_SIGNATURES = {
+    jpg: [255, 216, 255],
+    png: [137, 80, 78, 71, 13, 10, 26, 10],
+    gif: [71, 73, 70, 56]
+  };
+  async function downloadImage(absUrl) {
+    try {
+      return await readResponse(absUrl, { credentials: "omit" }, IMAGE_TIMEOUT, (response) => response.blob());
+    } catch (error) {
+      if (error.name !== "TypeError") throw error;
+      const url = new URL(absUrl);
+      if (!["http:", "https:"].includes(url.protocol) || url.origin === location.origin || url.username || url.password) {
+        throw error;
+      }
+      return requestExternalImage(url.href, IMAGE_TIMEOUT);
+    }
+  }
+  function coverCandidates() {
+    const urls = /* @__PURE__ */ new Set();
+    function add(value) {
+      if (!value?.trim()) return;
+      let url;
+      try {
+        url = new URL(value.trim(), document.baseURI);
+      } catch (e) {
+        return;
+      }
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
+      const filename = url.pathname.split("/").pop();
+      if (/^(?:empty|nophoto|no[-_]?(?:cover|image)|placeholder|(?:fb|site)[-_]?logo|logo)(?:\.[^.]+)?$/i.test(filename)) return;
+      url.hash = "";
+      urls.add(url.href);
+    }
+    function addImage(img) {
+      add(img.getAttribute("data-original"));
+      add(img.getAttribute("data-src"));
+      add(img.currentSrc);
+      add(img.getAttribute("src"));
+    }
+    document.querySelectorAll('.product-gallery img, .book-cover img, img.book-cover, img[itemprop="image"]').forEach(addImage);
+    for (const selector of [
+      'meta[property="og:image:secure_url"]',
+      'meta[property="og:image"]',
+      'meta[name="twitter:image"], meta[property="twitter:image"]',
+      'meta[itemprop="image"]'
+    ]) {
+      document.querySelectorAll(selector).forEach((meta) => add(meta.getAttribute("content")));
+    }
+    document.querySelectorAll("#details .description img").forEach((img) => {
+      const label = [img.getAttribute("alt"), img.getAttribute("title")].filter(Boolean).join(" ");
+      if (/封面|表紙|\bcover\b/i.test(label)) addImage(img);
+    });
+    return urls;
+  }
+  async function fetchCover(url) {
+    const sameOrigin = new URL(url).origin === location.origin;
+    try {
+      return await readResponse(url, {
+        credentials: sameOrigin ? "same-origin" : "omit",
+        referrerPolicy: "no-referrer"
+      }, COVER_TIMEOUT, (response) => response.blob());
+    } catch (error) {
+      if (sameOrigin) throw error;
+      return requestExternalImage(url, COVER_TIMEOUT);
+    }
+  }
+  async function encodeImage(image, type, width, height) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, width);
+    canvas.height = Math.max(1, height);
+    try {
+      const jpeg = type === MIME.jpg;
+      const context = canvas.getContext("2d", { alpha: !jpeg });
+      if (jpeg) {
+        context.fillStyle = "#fff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.92));
+      if (!blob || blob.type !== type) throw new Error("无法生成 EPUB 图片");
+      return blob;
+    } finally {
+      canvas.width = canvas.height = 1;
+    }
+  }
+  async function prepareChapterImage(blob, url) {
+    const header = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+    const extension = Object.keys(IMAGE_SIGNATURES).find((ext) => IMAGE_SIGNATURES[ext].every((byte, i) => header[i] === byte));
+    if (!extension && (blob.type === MIME.svg || /\.svg$/i.test(new URL(url).pathname))) {
+      const vector = new DOMParser().parseFromString(await blob.text(), "image/svg+xml").documentElement;
+      if (vector.localName === "svg" && vector.namespaceURI === "http://www.w3.org/2000/svg" && !vector.querySelector("parsererror")) {
+        return { blob, extension: "svg" };
+      }
+    }
+    const input = extension ? blob.slice(0, blob.size, MIME[extension]) : blob;
+    const image = await createImageBitmap(input);
+    try {
+      const scale = Math.min(1, Math.sqrt(MAX_CHAPTER_IMAGE_PIXELS / (image.width * image.height)));
+      if (extension && scale === 1) return { blob, extension };
+      const output = extension === "jpg" ? "jpg" : "png";
+      const width = Math.floor(image.width * scale);
+      const height = Math.floor(image.height * scale);
+      return { blob: await encodeImage(image, MIME[output], width, height), extension: output };
+    } finally {
+      image.close();
+    }
+  }
+  async function coverAsJpeg(blob) {
+    const image = await createImageBitmap(blob);
+    try {
+      const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+      const jpeg = await encodeImage(image, COVER_IMAGE.type, Math.round(image.width * scale), Math.round(image.height * scale));
+      return new Uint8Array(await jpeg.arrayBuffer());
+    } finally {
+      image.close();
+    }
+  }
+  async function loadBookCover() {
+    const urls = coverCandidates();
+    for (const url of urls) {
+      try {
+        const data = await coverAsJpeg(await fetchCover(url));
+        return { data, status: "coverIncluded" };
+      } catch (e) {
+        console.warn("[ESJ Zone EPUB] 封面下载或转换失败", url, e);
+      }
+    }
+    return { data: null, status: urls.size ? "coverFailed" : "coverMissing" };
+  }
+
+  // src/export/epub/zip.js
+  var CRC_TABLE = (function() {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(u8) {
+    let c = 4294967295;
+    for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 255] ^ c >>> 8;
+    return (c ^ 4294967295) >>> 0;
+  }
+  function dosDateTime() {
+    const d = /* @__PURE__ */ new Date();
+    const t = (d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1) & 65535;
+    const dt = (d.getFullYear() - 1980 << 9 | d.getMonth() + 1 << 5 | d.getDate()) & 65535;
+    return [t, dt];
+  }
+  var utf8 = new TextEncoder();
+  function pushU16(arr, v) {
+    arr.push(v & 255, v >>> 8 & 255);
+  }
+  function pushU32(arr, v) {
+    arr.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255);
+  }
+  var ZipWriter = class {
+    constructor() {
+      this.entries = [];
+    }
+    add(name, data) {
+      this.entries.push({ name, data });
+    }
+    // data: Uint8Array
+    generate() {
+      const chunks = [];
+      const central = [];
+      let offset = 0;
+      const [dosT, dosD] = dosDateTime();
+      for (const e of this.entries) {
+        const nameBytes = utf8.encode(e.name);
+        const crc = crc32(e.data);
+        const size = e.data.length;
+        const lh = [];
+        pushU32(lh, 67324752);
+        pushU16(lh, 20);
+        pushU16(lh, 2048);
+        pushU16(lh, 0);
+        pushU16(lh, dosT);
+        pushU16(lh, dosD);
+        pushU32(lh, crc);
+        pushU32(lh, size);
+        pushU32(lh, size);
+        pushU16(lh, nameBytes.length);
+        pushU16(lh, 0);
+        chunks.push(new Uint8Array(lh), nameBytes, e.data);
+        pushU32(central, 33639248);
+        pushU16(central, 20);
+        pushU16(central, 20);
+        pushU16(central, 2048);
+        pushU16(central, 0);
+        pushU16(central, dosT);
+        pushU16(central, dosD);
+        pushU32(central, crc);
+        pushU32(central, size);
+        pushU32(central, size);
+        pushU16(central, nameBytes.length);
+        pushU16(central, 0);
+        pushU16(central, 0);
+        pushU16(central, 0);
+        pushU16(central, 0);
+        pushU32(central, 0);
+        pushU32(central, offset);
+        for (let i = 0; i < nameBytes.length; i++) central.push(nameBytes[i]);
+        offset += 30 + nameBytes.length + size;
+      }
+      const cdSize = central.length;
+      const cdOffset = offset;
+      chunks.push(new Uint8Array(central));
+      const end = [];
+      pushU32(end, 101010256);
+      pushU16(end, 0);
+      pushU16(end, 0);
+      pushU16(end, this.entries.length);
+      pushU16(end, this.entries.length);
+      pushU32(end, cdSize);
+      pushU32(end, cdOffset);
+      pushU16(end, 0);
+      chunks.push(new Uint8Array(end));
+      return new Blob(chunks, { type: "application/epub+zip" });
+    }
+  };
+
+  // src/export/epub/index.js
+  async function exportEpub(chapters, book, convert, setProgress) {
+    const coverPromise = loadBookCover();
+    const imgCounter = { n: 0 };
+    const imgMap = {};
+    const allImages = [];
+    let failedChapters = 0;
+    const episodes = await runPool(chapters, async (ch) => {
+      const title = convert ? convert(ch.title) : ch.title;
+      try {
+        const html = await fetchRaw(ch);
+        const parsed = parseHtml(html, imgCounter, imgMap, convert);
+        if (parsed === null) throw new Error("未找到正文");
+        parsed.images.forEach((im) => allImages.push(im));
+        return { title, ...parsed };
+      } catch (e) {
+        failedChapters++;
+        return {
+          title,
+          html: '<div class="chapter"><p>[抓取失败: ' + escapeXml(e && e.message) + " " + escapeXml(ch.url) + "]</p></div>"
+        };
+      }
+    }, setProgress);
+    const uniqueImages = [];
+    const seen = /* @__PURE__ */ new Set();
+    allImages.forEach((im) => {
+      if (!seen.has(im.url)) {
+        seen.add(im.url);
+        uniqueImages.push(im);
+      }
+    });
+    const imageAssets = /* @__PURE__ */ new Map();
+    let imgDone = 0;
+    if (uniqueImages.length) setProgress(0, uniqueImages.length, "images");
+    for (const im of uniqueImages) {
+      try {
+        const { blob: blob2, extension } = await prepareChapterImage(await downloadImage(im.url), im.url);
+        const href = `images/${im.id}.${extension}`;
+        imageAssets.set(im.id, { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob2.arrayBuffer()) });
+      } catch (e) {
+      }
+      imgDone++;
+      setProgress(imgDone, uniqueImages.length, "images");
+    }
+    setProgress(0, 0, "cover");
+    const cover = await coverPromise;
+    setProgress(0, 0, "packing");
+    await sleep(0);
+    const zip = new ZipWriter();
+    zip.add("mimetype", utf8.encode("application/epub+zip"));
+    zip.add("META-INF/container.xml", utf8.encode(containerXml()));
+    const uid = "esj-" + Date.now();
+    if (cover.data) {
+      zip.add("OEBPS/" + COVER_IMAGE.href, cover.data);
+      zip.add("OEBPS/" + COVER_PAGE.href, utf8.encode(coverXhtml(book.title)));
+    }
+    const imgItems = Array.from(imageAssets.values());
+    imgItems.forEach((im) => zip.add("OEBPS/" + im.href, im.data));
+    const chapterItems = [];
+    episodes.forEach((ep, i) => {
+      const fname = "chapter" + (i + 1) + ".xhtml";
+      let html = ep.html;
+      if (ep.images?.length) {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const chapter = doc.body.firstElementChild;
+        chapter.querySelectorAll("img").forEach((img) => {
+          const src = img.getAttribute("src") || "";
+          if (!src.startsWith("images/")) return;
+          const im = imageAssets.get(src.slice("images/".length));
+          if (im) img.setAttribute("src", im.href);
+          else img.replaceWith("[图片下载失败]");
+        });
+        html = chapterHtml(chapter);
+      }
+      zip.add("OEBPS/" + fname, utf8.encode(chapterXhtml(ep.title, html)));
+      chapterItems.push({ id: "chapter" + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
+    });
+    const documents = cover.data ? [COVER_PAGE, ...chapterItems] : chapterItems;
+    const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
+    const navigation = buildEpubNavigation(documents, convert);
+    zip.add("OEBPS/toc.ncx", utf8.encode(ncxXml(uid, book.title, navigation)));
+    zip.add("OEBPS/package.opf", utf8.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
+    const blob = zip.generate();
+    downloadFile(book.title + ".epub", blob);
+    return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };
+  }
+
+  // src/ui/dialog.js
+  var languageCodes = { original: "zh", simplified: "zh-Hans", traditional: "zh-Hant" };
+  function mountDownloadDialog(actions) {
+    const {
+      trigger,
+      triggerLabel,
+      root,
+      dialog,
+      dialogTitle,
+      form,
+      fields,
+      close,
+      titleInput,
+      authorInput,
+      rangeHint,
+      rangePreview,
+      status,
+      from,
+      to,
+      scriptOption,
+      engineOptions,
+      enginePanel,
+      idiomsOption,
+      originalOption
+    } = createDialogView(actions);
+    let catalog;
+    let titleDraft;
+    let lastPreviewedTitle;
+    let previewRequest = 0;
+    let detectionRequest = 0;
+    let detectionTimer;
+    let busy = false;
+    let locale;
+    let statusMessage = () => "";
+    function text(key, ...values) {
+      return translations[key][locale === "zh-Hans" ? 1 : 0].replace(/\{(\d+)\}/g, (_, index) => values[index]);
+    }
+    function syncInterface() {
+      locale = readInterfaceLanguage();
+      if (triggerLabel.textContent !== text("download")) triggerLabel.textContent = text("download");
+      trigger.lang = locale;
+      if (dialog.lang === locale) return;
+      dialog.lang = locale;
+      for (const label of dialog.querySelectorAll("[data-text]")) label.textContent = text(label.dataset.text);
+      for (const label of dialog.querySelectorAll("[data-aria]")) label.setAttribute("aria-label", text(label.dataset.aria));
+      authorInput.placeholder = text(authorInput.dataset.placeholder);
+      if (dialog.open) {
+        updateRangeHint();
+        status.textContent = statusMessage();
+      }
+    }
+    observeInterfaceLanguage(syncInterface);
+    function setStatus(render = () => "", error = false) {
+      statusMessage = render;
+      status.textContent = render();
+      status.toggleAttribute("data-error", error);
+    }
+    function readRange() {
+      const start = from.valueAsNumber;
+      const end = to.valueAsNumber;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || start > end || end > catalog.chapters.length) {
+        return null;
+      }
+      return { start, end };
+    }
+    function updateRangeHint() {
+      const total = catalog.chapters.length;
+      const range = readRange();
+      const wholeBook = range?.start === 1 && range.end === total;
+      const extra = wholeBook && catalog.extras.length ? text("extras", catalog.extras.length) : "";
+      rangeHint.textContent = text("range", total) + extra;
+      rangePreview.textContent = "";
+      if (!range) return;
+      const first = catalog.chapters[range.start - 1].title;
+      const last = catalog.chapters[range.end - 1].title;
+      rangePreview.textContent = range.start === range.end ? `「${first}」` : `「${first}」至「${last}」`;
+    }
+    function setOriginalLabel(key) {
+      originalOption.dataset.text = key;
+      originalOption.textContent = text(key);
+    }
+    function detectSelectedRange() {
+      clearTimeout(detectionTimer);
+      const request = ++detectionRequest;
+      const range = readRange();
+      if (!range) {
+        setOriginalLabel("original");
+        return;
+      }
+      const { start, end } = range;
+      const indices = /* @__PURE__ */ new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
+      const samples = Array.from(indices, (index) => catalog.chapters[index]);
+      setOriginalLabel("originalPending");
+      detectionTimer = setTimeout(async () => {
+        const result = await detectOriginalScript(samples);
+        if (dialog.open && request === detectionRequest) setOriginalLabel(result);
+      }, 250);
+    }
+    function showBookDetails(book) {
+      const total = catalog.chapters.length;
+      from.max = to.max = String(total || 1);
+      from.value = total ? "1" : "";
+      to.value = total ? String(total) : "";
+      fields.disabled = !total;
+      titleInput.value = titleDraft = lastPreviewedTitle = book.title;
+      authorInput.value = book.author;
       updateRangeHint();
+    }
+    function updateEngineControls() {
+      enginePanel.hidden = scriptOption.value === "original";
+      idiomsOption.closest("label").hidden = engineOptions.value !== "opencc";
+    }
+    function readSelectedConverter() {
+      const engine = engineOptions.value;
+      return getConverter(
+        scriptOption.value,
+        engine,
+        idiomsOption.checked,
+        text(engine === "opencc" ? "noOpenCC" : "noConverter")
+      );
+    }
+    trigger.addEventListener("click", async () => {
+      const request = ++previewRequest;
+      syncInterface();
+      catalog = collectChapters();
+      form.reset();
+      updateEngineControls();
+      showBookDetails(getBookInfo());
+      const total = catalog.chapters.length;
+      setStatus(total ? void 0 : () => text("noChapters"), !total);
+      dialog.showModal();
+      if (root.activeElement !== dialogTitle) dialogTitle.focus({ preventScroll: true });
+      if (total && activeSiteEncoding() !== "0") {
+        fields.disabled = true;
+        setStatus(() => text("loadingOriginal"));
+        const original = await readOriginalDetail();
+        if (!dialog.open || previewRequest !== request) return;
+        const missing = !original || [...catalog.chapters, ...catalog.extras].some((chapter) => !original.chapters.has(chapter.url));
+        if (original) {
+          catalog = collectChapters(document, original.chapters);
+          showBookDetails(original.book);
+        }
+        fields.disabled = !catalog.chapters.length;
+        setStatus(missing ? () => text("originalUnavailable") : void 0);
+      }
       detectSelectedRange();
-      setStatus();
+    });
+    close.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("cancel", (event) => {
+      if (busy) event.preventDefault();
+    });
+    dialog.addEventListener("close", () => {
+      if (dialog.open) return;
+      clearTimeout(detectionTimer);
+      detectionRequest++;
+    });
+    for (const input of [from, to]) {
+      input.addEventListener("input", () => {
+        updateRangeHint();
+        detectSelectedRange();
+        setStatus();
+      });
+    }
+    for (const input of [titleInput, authorInput]) {
+      input.addEventListener("input", () => setStatus());
+    }
+    async function previewTitle() {
+      updateEngineControls();
+      const request = ++previewRequest;
+      const needsOpenCC = scriptOption.value !== "original" && engineOptions.value === "opencc" && !isOpenCCLoaded();
+      setStatus(needsOpenCC ? () => text("loadingOpenCC") : void 0);
+      try {
+        const convert = await readSelectedConverter();
+        if (!dialog.open || busy || request !== previewRequest) return;
+        if (titleInput.value !== lastPreviewedTitle) titleDraft = titleInput.value;
+        titleInput.value = lastPreviewedTitle = convert ? convert(titleDraft) : titleDraft;
+        setStatus();
+      } catch (error) {
+        if (dialog.open && !busy && request === previewRequest) setStatus(() => error.message, true);
+      }
+    }
+    form.addEventListener("change", (event) => {
+      if (["script", "engine", "idioms"].includes(event.target.name)) previewTitle();
+    });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (busy || fields.disabled || !catalog.chapters.length) return;
+      const title = (titleInput.value === lastPreviewedTitle ? titleDraft : titleInput.value).trim();
+      if (!title) {
+        setStatus(() => text("missingTitle"), true);
+        titleInput.focus();
+        return;
+      }
+      const range = readRange();
+      if (!range) {
+        setStatus(() => text("invalidRange", catalog.chapters.length), true);
+        return;
+      }
+      busy = true;
+      previewRequest++;
+      fields.disabled = true;
+      close.disabled = true;
+      setStatus(() => text("preparing"));
+      try {
+        const script = scriptOption.value;
+        const convert = await readSelectedConverter();
+        const exportBook = { title: convert ? convert(title) : title, author: authorInput.value.trim(), language: languageCodes[script] };
+        const setProgress = (done, total, stage = "chapterProgress") => setStatus(() => text(stage, done, total));
+        const txt = event.submitter?.value === "txt";
+        const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? "txt" : "epub");
+        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress) : await exportEpub(selection, exportBook, convert, setProgress);
+        setStatus(() => [
+          txt ? text("doneTxt") : text("doneEpub", info.images),
+          !txt && text(info.coverStatus),
+          info.failedChapters && text("failedChapters", info.failedChapters),
+          info.failedImages && text("failedImages", info.failedImages)
+        ].filter(Boolean).join(" "));
+      } catch (error) {
+        setStatus(() => text("exportError", error.message), true);
+      } finally {
+        fields.disabled = false;
+        close.disabled = false;
+        busy = false;
+      }
     });
   }
-  for (const input of [titleInput, authorInput]) {
-    input.addEventListener('input', () => setStatus());
+
+  // src/main.js
+  function main() {
+    mountSettingsFooter();
+    if (!location.pathname.startsWith("/detail/")) return;
+    const actions = document.querySelector(".book-detail .sp-buttons");
+    if (!actions) return;
+    mountDownloadDialog(actions);
+    loadOpenCC().catch(() => {
+    });
   }
-  async function previewTitle() {
-    updateEngineControls();
-    const request = ++previewRequest;
-    const needsOpenCC = scriptOption.value !== 'original' && engineOptions.value === 'opencc' && !openCCLibrary;
-    setStatus(needsOpenCC ? () => text('loadingOpenCC') : undefined);
-    try {
-      const convert = await readSelectedConverter();
-      if (!dialog.open || busy || request !== previewRequest) return;
-      if (titleInput.value !== lastPreviewedTitle) titleDraft = titleInput.value;
-      titleInput.value = lastPreviewedTitle = convert ? convert(titleDraft) : titleDraft;
-      setStatus();
-    } catch (error) {
-      if (dialog.open && !busy && request === previewRequest) setStatus(() => error.message, true);
-    }
-  }
-
-  form.addEventListener('change', event => {
-    if (['script', 'engine', 'idioms'].includes(event.target.name)) previewTitle();
-  });
-
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (busy || fields.disabled || !catalog.chapters.length) return;
-    const title = (titleInput.value === lastPreviewedTitle ? titleDraft : titleInput.value).trim();
-    if (!title) {
-      setStatus(() => text('missingTitle'), true);
-      titleInput.focus();
-      return;
-    }
-    const range = readRange();
-    if (!range) {
-      setStatus(() => text('invalidRange', catalog.chapters.length), true);
-      return;
-    }
-
-    busy = true;
-    previewRequest++;
-    fields.disabled = true;
-    close.disabled = true;
-    setStatus(() => text('preparing'));
-    try {
-      const script = scriptOption.value;
-      const convert = await readSelectedConverter();
-      const exportBook = { title: convert ? convert(title) : title, author: authorInput.value.trim(), language: languageCodes[script] };
-      const chapters = catalog.chapters.slice(range.start - 1, range.end);
-      const wholeBook = range.start === 1 && range.end === catalog.chapters.length;
-      const extras = wholeBook ? catalog.extras : [];
-      const selection = [...extras, ...chapters];
-      const setProgress = (done, total, stage = 'chapterProgress') => setStatus(() => text(stage, done, total));
-      const txt = event.submitter?.value === 'txt';
-      if (!txt && extras.length && selection.some(chapter => chapter.sections.length)) {
-        // 有篇章的 EPUB 按网页顺序放回附录，避免在目录里拆开同一个篇章。
-        selection.sort((a, b) => a.position - b.position);
-      }
-      const info = txt
-        ? await exportTxt(selection, exportBook, chapters.length, extras.length, convert, setProgress)
-        : await exportEpub(selection, exportBook, convert, setProgress);
-      setStatus(() => [
-        txt ? text('doneTxt') : text('doneEpub', info.images),
-        !txt && text(info.coverStatus),
-        info.failedChapters && text('failedChapters', info.failedChapters),
-        info.failedImages && text('failedImages', info.failedImages)
-      ].filter(Boolean).join(' '));
-    } catch (error) {
-      setStatus(() => text('exportError', error.message), true);
-    } finally {
-      fields.disabled = false;
-      close.disabled = false;
-      busy = false;
-    }
-  });
-
-  // 详情页自动预加载，失败时保持界面可用，只有选择 OpenCC 才显示错误。
-  loadOpenCC().catch(() => {});
+  main();
+})();
 })();
