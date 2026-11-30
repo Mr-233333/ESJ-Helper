@@ -998,6 +998,14 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       comment.remove();
       comment = next;
     }
+    for (const rule of element.querySelectorAll("hr")) {
+      if (rule.parentElement.matches("em,strong,b,i,s,span,a,p")) {
+        const separator = doc.createElement("span");
+        separator.setAttribute("role", "separator");
+        separator.style.cssText = "display:block;border-top:1px solid";
+        rule.replaceWith(separator);
+      }
+    }
     trimChapterEnd(element);
     const chapter = doc.createElement("div");
     chapter.className = "chapter";
@@ -1139,6 +1147,20 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   // src/export/epub/documents.js
   var COVER_IMAGE = { id: "cover-image", href: "images/cover.jpg", type: "image/jpeg" };
   var COVER_PAGE = { id: "cover-page", href: "cover.xhtml", title: "封面" };
+  var CONTENTS = { id: "contents", href: "contents.xhtml", title: "目录" };
+  function contentsXhtml(navigation, language) {
+    function list(items) {
+      return "<ol>" + items.map(
+        (item) => `<li><a href="${escapeXml(item.href)}">${escapeXml(item.title)}</a>` + (item.children ? list(item.children) : "") + "</li>"
+      ).join("") + "</ol>";
+    }
+    const title = language === "zh-Hant" ? "目錄" : "目录";
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXml(language)}">
+<head><title>${title}</title></head>
+<body><nav epub:type="toc"><h1>${title}</h1>${list(navigation)}</nav></body>
+</html>`;
+  }
   function containerXml() {
     return `<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -1169,19 +1191,20 @@ ${bodyHtml}
   function opfXml(uid, book, documents, images, hasCover) {
     const manifest = [
       '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
-      ...documents.map((c) => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"/>`),
-      ...images.map((im) => `<item id="${im.id}" href="${im.href}" media-type="${im.type}"/>`)
+      ...documents.map((c) => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"${c.id === CONTENTS.id ? ' properties="nav"' : ""}/>`),
+      ...images.map((im) => `<item id="${im.id}" href="${im.href}" media-type="${im.type}"${im.id === COVER_IMAGE.id ? ' properties="cover-image"' : ""}/>`)
     ].join("\n    ");
     const spine = documents.map((c) => `<itemref idref="${c.id}"/>`).join("\n    ");
     const authorMeta = book.author ? `
-    <dc:creator opf:role="aut">${escapeXml(book.author)}</dc:creator>` : "";
+    <dc:creator id="creator">${escapeXml(book.author)}</dc:creator>
+    <meta refines="#creator" property="role" scheme="marc:relators">aut</meta>` : "";
     const coverMeta = hasCover ? `
     <meta name="cover" content="${COVER_IMAGE.id}"/>` : "";
-    const guide = hasCover ? `
-  <guide><reference type="cover" title="封面" href="${COVER_PAGE.href}"/></guide>` : "";
+    const modified = (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "Z");
     return `<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <meta property="dcterms:modified">${modified}</meta>
     <dc:title>${escapeXml(book.title)}</dc:title>${authorMeta}
     <dc:language>${book.language}</dc:language>
     <dc:identifier id="uid">${escapeXml(uid)}</dc:identifier>${coverMeta}
@@ -1191,7 +1214,7 @@ ${bodyHtml}
   </manifest>
   <spine toc="ncx">
     ${spine}
-  </spine>${guide}
+  </spine>
 </package>`;
   }
   function buildEpubNavigation(documents, convert) {
@@ -1557,9 +1580,11 @@ ${navPoints}  </navMap>
       zip.add("OEBPS/" + fname, utf8.encode(chapterXhtml(ep.title, html)));
       chapterItems.push({ id: "chapter" + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
     });
-    const documents = cover.data ? [COVER_PAGE, ...chapterItems] : chapterItems;
+    const coverPages = cover.data ? [COVER_PAGE] : [];
+    const documents = [...coverPages, CONTENTS, ...chapterItems];
     const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
-    const navigation = buildEpubNavigation(documents, convert);
+    const navigation = buildEpubNavigation([...coverPages, ...chapterItems], convert);
+    zip.add("OEBPS/" + CONTENTS.href, utf8.encode(contentsXhtml(navigation, book.language)));
     zip.add("OEBPS/toc.ncx", utf8.encode(ncxXml(uid, book.title, navigation)));
     zip.add("OEBPS/package.opf", utf8.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
     const blob = zip.generate();

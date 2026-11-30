@@ -21,6 +21,15 @@ export function chapterHtml(element) {
     comment.remove();
     comment = next;
   }
+  // A separator inside inline markup must also be a phrasing element in XHTML.
+  for (const rule of element.querySelectorAll('hr')) {
+    if (rule.parentElement.matches('em,strong,b,i,s,span,a,p')) {
+      const separator = doc.createElement('span');
+      separator.setAttribute('role', 'separator');
+      separator.style.cssText = 'display:block;border-top:1px solid';
+      rule.replaceWith(separator);
+    }
+  }
   trimChapterEnd(element);
   const chapter = doc.createElement('div');
   chapter.className = 'chapter';

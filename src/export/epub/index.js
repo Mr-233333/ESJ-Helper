@@ -3,7 +3,7 @@ import { downloadFile } from '../../platform/download.js';
 import { sleep } from '../../platform/request.js';
 import { chapterHtml, parseHtml } from './chapter.js';
 import { downloadImage, prepareChapterImage, loadBookCover, MIME } from './images.js';
-import { COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml } from './documents.js';
+import { CONTENTS, contentsXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml } from './documents.js';
 import { ZipWriter, utf8 } from './zip.js';
 
 export async function exportEpub(chapters, book, convert, setProgress) {
@@ -89,9 +89,11 @@ export async function exportEpub(chapters, book, convert, setProgress) {
     chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
   });
 
-  const documents = cover.data ? [COVER_PAGE, ...chapterItems] : chapterItems;
+  const coverPages = cover.data ? [COVER_PAGE] : [];
+  const documents = [...coverPages, CONTENTS, ...chapterItems];
   const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
-  const navigation = buildEpubNavigation(documents, convert);
+  const navigation = buildEpubNavigation([...coverPages, ...chapterItems], convert);
+  zip.add('OEBPS/' + CONTENTS.href, utf8.encode(contentsXhtml(navigation, book.language)));
   zip.add('OEBPS/toc.ncx', utf8.encode(ncxXml(uid, book.title, navigation)));
   zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
 
