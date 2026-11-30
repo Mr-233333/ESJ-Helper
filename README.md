@@ -9,8 +9,8 @@
     <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 查看源码"></a>
   </p>
   <p class="hero-meta">
-    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#232"><img src="./assets/badges/version.png" height="24" alt="版本 2.3.2"></a>
-    <a href="https://sleazyfork.org/zh-CN/scripts/606727/stats"><img src="https://ugleh.com/imagine/no-cache/r_14/f_png/https://img.shields.io/badge/dynamic/json%3Furl%3Dhttps%253A%252F%252Fsleazyfork.org%252Fen%252Fscripts%252F606727.json%26query%3D%2524.total_installs%26label%3D%25F0%259D%2597%259C%25F0%259D%2597%25A1%25F0%259D%2597%25A6%25F0%259D%2597%25A7%25F0%259D%2597%2594%25F0%259D%2597%259F%25F0%259D%2597%259F%25F0%259D%2597%25A6%26style%3Dfor-the-badge%26labelColor%3Deaf2ec%26color%3Dd7e8dc" height="24" alt="Sleazy Fork 累计安装量"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#232"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.3.2" width="105" alt="版本 2.3.2"></a>
+    <a href="https://sleazyfork.org/zh-CN/scripts/606727/stats"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/installs.png" width="85" alt="Sleazy Fork 累计安装量快照，点击查看实时统计"></a>
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/license.png" width="172" alt="查看项目与第三方许可"></a>
   </p>
   <p class="hero-credit"><a href="https://chatgpt.com/"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/built-with-chatgpt.png" width="132" alt="Built with ChatGPT"></a></p>

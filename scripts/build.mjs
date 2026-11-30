@@ -13,7 +13,7 @@ const versionLine = /^(\/\/ @version[ \t]+)(\S+)$/m;
 const stableVersion = header.match(versionLine)?.[2];
 if (!stableVersion || !header.startsWith('// ==UserScript==\n')) throw new Error('Invalid userscript header');
 
-const version = beta ? '2.3.3-beta.2' : stableVersion;
+const version = beta ? '2.3.3-beta.3' : stableVersion;
 if (beta) header = header.replace(versionLine, (_, prefix) => prefix + version);
 const outfile = beta ? 'ESJ-Helper.beta.user.js' : 'ESJ-Helper.user.js';
 
@@ -27,7 +27,9 @@ const result = await build({
   target: 'es2020',
   charset: 'utf8',
   minify: false,
-  banner: { js: header + "\n\n'use strict';" },
+  // Keep strict mode inside our own scope when a userscript manager wraps the file.
+  banner: { js: header + "\n\n(function () {\n'use strict';" },
+  footer: { js: '})();' },
   define: { __ESJ_VERSION__: JSON.stringify(version) },
   metafile: true,
   write: false,
@@ -39,5 +41,7 @@ if (result.outputFiles.length !== 1 || result.metafile.outputs[outfile].imports.
 const script = result.outputFiles[0];
 if (!script.text.startsWith(header + '\n')) throw new Error('Userscript header changed during bundling');
 new Script(script.text, { filename: outfile });
+// Userscripts 4.x injects granted scripts with Function('{...apis}', code).
+new Function('{GM, GM_info, GM_xmlhttpRequest}', script.text);
 await writeFile(script.path, script.contents);
 console.log(`Built ${outfile} (${version})`);

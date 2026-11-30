@@ -58,6 +58,7 @@
  * THE SOFTWARE.
  */
 
+(function () {
 'use strict';
 (() => {
   // src/site/language.js
@@ -1804,4 +1805,5 @@ ${navPoints}  </navMap>
     });
   }
   main();
+})();
 })();
