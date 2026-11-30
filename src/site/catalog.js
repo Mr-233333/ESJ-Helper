@@ -1,6 +1,6 @@
 import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
 
-const SITE_HOSTS = new Set(['www.esjzone.one', 'www.esjzone.cc']);
+const SITE_HOSTS = new Set(['www.esjzone.one', 'esjzone.one', 'www.esjzone.cc', 'esjzone.cc']);
 
 export function getBookInfo(page = document) {
   const heading = page.querySelector('.book-detail h2')?.textContent.trim();

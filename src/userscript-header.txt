@@ -11,7 +11,9 @@
 // @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
 // @license      CC-BY-NC-ND-4.0
 // @match        *://www.esjzone.one/*
+// @match        *://esjzone.one/*
 // @match        *://www.esjzone.cc/*
+// @match        *://esjzone.cc/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
 // @grant        unsafeWindow

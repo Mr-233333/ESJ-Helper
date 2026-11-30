@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.3.3-beta.1
+// @version      2.3.3-beta.2
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -11,7 +11,9 @@
 // @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
 // @license      CC-BY-NC-ND-4.0
 // @match        *://www.esjzone.one/*
+// @match        *://esjzone.one/*
 // @match        *://www.esjzone.cc/*
+// @match        *://esjzone.cc/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
 // @grant        unsafeWindow
@@ -151,7 +153,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.3.3-beta.1";
+  var SCRIPT_VERSION = "2.3.3-beta.2";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -727,7 +729,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   };
 
   // src/site/catalog.js
-  var SITE_HOSTS = /* @__PURE__ */ new Set(["www.esjzone.one", "www.esjzone.cc"]);
+  var SITE_HOSTS = /* @__PURE__ */ new Set(["www.esjzone.one", "esjzone.one", "www.esjzone.cc", "esjzone.cc"]);
   function getBookInfo(page = document) {
     const heading = page.querySelector(".book-detail h2")?.textContent.trim();
     const title = heading || (page.title || "").replace(/\s*-\s*(?:[輕轻]小[說说]\s*-\s*)?ESJ\s*Zone\s*$/i, "").replace(/\s+-\s+.*\|\|\s*https?:\/\/[^/\s]+\/forum\/\S+\s*$/i, "").trim() || "esjzone_novel";

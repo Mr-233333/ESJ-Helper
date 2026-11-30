@@ -11,7 +11,9 @@
 // @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
 // @license      CC-BY-NC-ND-4.0
 // @match        *://www.esjzone.one/*
+// @match        *://esjzone.one/*
 // @match        *://www.esjzone.cc/*
+// @match        *://esjzone.cc/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
 // @grant        unsafeWindow
@@ -727,7 +729,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   };
 
   // src/site/catalog.js
-  var SITE_HOSTS = /* @__PURE__ */ new Set(["www.esjzone.one", "www.esjzone.cc"]);
+  var SITE_HOSTS = /* @__PURE__ */ new Set(["www.esjzone.one", "esjzone.one", "www.esjzone.cc", "esjzone.cc"]);
   function getBookInfo(page = document) {
     const heading = page.querySelector(".book-detail h2")?.textContent.trim();
     const title = heading || (page.title || "").replace(/\s*-\s*(?:[輕轻]小[說说]\s*-\s*)?ESJ\s*Zone\s*$/i, "").replace(/\s+-\s+.*\|\|\s*https?:\/\/[^/\s]+\/forum\/\S+\s*$/i, "").trim() || "esjzone_novel";
