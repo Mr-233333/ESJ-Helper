@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.3-beta.4
+// @version      2.4.3-beta.5
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -154,7 +154,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.3-beta.4";
+  var SCRIPT_VERSION = "2.4.3-beta.5";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -584,24 +584,22 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         document.title = previousTitle;
       }
     }
-    const homeLinks = document.querySelectorAll(`
-    #mobile-menu .offcanvas-menu a[href="/"],
-    .navbar .site-menu a[href="/"],
-    .navbar a.site-logo[href="/"]
-  `);
-    for (const link of homeLinks) {
-      link.addEventListener("click", (event) => {
-        if (page.hidden || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        if (link.target && link.target !== "_self") return;
-        const currentPage = new URL(location.href);
-        currentPage.hash = "";
-        if (link.href !== currentPage.href) return;
-        event.preventDefault();
-        history.pushState(history.state, "", link.href);
-        showRoute();
-        closeMobileMenu();
-      });
-    }
+    document.addEventListener("click", (event) => {
+      if (page.hidden || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.(`
+      #mobile-menu .offcanvas-menu a[href],
+      .navbar .site-menu a[href],
+      .navbar a.site-logo[href]
+    `);
+      if (!link || link.hasAttribute("download") || link.target && link.target !== "_self") return;
+      const currentPage = new URL(location.href);
+      currentPage.hash = "";
+      if (link.href !== currentPage.href) return;
+      event.preventDefault();
+      history.pushState(history.state, "", link.href);
+      showRoute();
+      closeMobileMenu();
+    });
     window.addEventListener("hashchange", showRoute);
     window.addEventListener("pageshow", showRoute);
     showRoute();

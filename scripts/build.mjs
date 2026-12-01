@@ -13,7 +13,7 @@ const versionLine = /^(\/\/ @version[ \t]+)(\S+)$/m;
 const stableVersion = header.match(versionLine)?.[2];
 if (!stableVersion || !header.startsWith('// ==UserScript==\n')) throw new Error('Invalid userscript header');
 
-const version = beta ? '2.4.3-beta.4' : stableVersion;
+const version = beta ? '2.4.3-beta.5' : stableVersion;
 if (beta) header = header.replace(versionLine, (_, prefix) => prefix + version);
 const outfile = beta ? 'ESJ-Helper.beta.user.js' : 'ESJ-Helper.user.js';
 
