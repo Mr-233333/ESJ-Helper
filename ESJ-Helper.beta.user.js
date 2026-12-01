@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.2-beta.3
+// @version      2.4.3-beta.1
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -154,7 +154,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.2-beta.3";
+  var SCRIPT_VERSION = "2.4.3-beta.1";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -471,6 +471,122 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     window.addEventListener("pageshow", updates.autoCheckUpdate);
     document.addEventListener("visibilitychange", updates.autoCheckUpdate);
     updates.autoCheckUpdate();
+  }
+
+  // src/ui/settings-page.js
+  var settingsHash = "#esj-helper-settings-view";
+  var settingsPageId = "esj-helper-settings-page";
+  var settingsOpen = "esj-helper-settings-open";
+  function closeMobileMenu() {
+    document.querySelector("body.offcanvas-open > .site-backdrop")?.click();
+  }
+  function addSettingsEntry(menu, mobile) {
+    if (!menu) return null;
+    const announcement = [...menu.children].find((item2) => {
+      const link2 = item2.querySelector(":scope > a, :scope > span > a");
+      return link2?.textContent.trim() === "站方公告";
+    });
+    if (!announcement) return null;
+    const activeItems = menu.querySelectorAll(":scope > li.active");
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    const span = document.createElement("span");
+    link.href = "/" + settingsHash;
+    link.className = "esj-helper-settings-link";
+    if (mobile) {
+      span.append(link);
+      item.append(span);
+      link.addEventListener("click", closeMobileMenu);
+    } else {
+      link.append(span);
+      item.append(link);
+    }
+    announcement.after(item);
+    return { item, link, label: mobile ? link : span, activeItems };
+  }
+  function mountSettingsPage() {
+    const content = document.querySelector("body > .offcanvas-wrapper");
+    if (!content || document.getElementById(settingsPageId)) return;
+    const entries = [
+      addSettingsEntry(document.querySelector("#mobile-menu .offcanvas-menu > ul.menu"), true),
+      addSettingsEntry(document.querySelector(".navbar .site-menu > ul"), false)
+    ].filter(Boolean);
+    const page = document.createElement("main");
+    page.id = settingsPageId;
+    page.hidden = true;
+    page.innerHTML = `
+    <div class="page-title">
+      <div class="container"><div class="column">
+        <h1 id="esj-helper-settings-title" tabindex="-1"></h1>
+      </div></div>
+    </div>
+    <section class="container padding-bottom-3x" aria-labelledby="esj-helper-advanced-title">
+      <div class="card">
+        <div class="card-header"><h2 id="esj-helper-advanced-title" class="h6"></h2></div>
+        <div class="card-body"><p class="mb-0"></p></div>
+      </div>
+    </section>`;
+    page.setAttribute("aria-labelledby", "esj-helper-settings-title");
+    content.append(page);
+    const css = document.createElement("style");
+    css.textContent = `
+    body.${settingsOpen} > .offcanvas-wrapper > :not(#${settingsPageId}),
+    body.${settingsOpen} > .navbar > .customizer,
+    body.${settingsOpen} > .navbar > .customizer-backdrop,
+    body.${settingsOpen} > .scroll-to-top-btn,
+    body.${settingsOpen} > .scroll-to-end-btn,
+    #${settingsPageId}[hidden] { display: none !important; }
+
+    #${settingsPageId} .page-title { margin-bottom: 32px; }
+    #${settingsPageId} .card-body { padding-inline: 1.25rem; }
+    .site-menu a.esj-helper-settings-link,
+    .offcanvas-menu a.esj-helper-settings-link {
+      text-transform: none;
+      white-space: nowrap;
+    }
+  `;
+    document.head.append(css);
+    const heading = page.querySelector("h1");
+    const advanced = page.querySelector("h2");
+    const empty = page.querySelector("p");
+    let previousTitle;
+    observeInterfaceLanguage(() => {
+      const language = readInterfaceLanguage();
+      const simplified = language === "zh-Hans";
+      page.lang = language;
+      heading.textContent = simplified ? "ESJ Helper 设置" : "ESJ Helper 設定";
+      advanced.textContent = simplified ? "高级设置" : "進階設定";
+      empty.textContent = simplified ? "暂无可配置的选项。" : "暫無可設定的選項。";
+      for (const { link, label } of entries) {
+        link.lang = language;
+        label.textContent = heading.textContent;
+      }
+      if (!page.hidden) document.title = heading.textContent + " - ESJ Zone";
+    });
+    function showRoute() {
+      const showSettings = location.hash === settingsHash;
+      if (showSettings === !page.hidden) return;
+      document.body.classList.toggle(settingsOpen, showSettings);
+      page.hidden = !showSettings;
+      for (const { item, link, activeItems } of entries) {
+        item.classList.toggle("active", showSettings);
+        for (const activeItem of activeItems) activeItem.classList.toggle("active", !showSettings);
+        if (showSettings) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+      if (showSettings) {
+        previousTitle = document.title;
+        document.title = heading.textContent + " - ESJ Zone";
+        closeMobileMenu();
+        window.scrollTo(0, 0);
+        heading.focus({ preventScroll: true });
+      } else {
+        document.title = previousTitle;
+      }
+    }
+    window.addEventListener("hashchange", showRoute);
+    window.addEventListener("pageshow", showRoute);
+    showRoute();
   }
 
   // src/ui/dialog-view.js
@@ -1833,6 +1949,7 @@ ${navPoints}  </navMap>
   // src/main.js
   function main() {
     mountSettingsFooter();
+    mountSettingsPage();
     if (!location.pathname.startsWith("/detail/")) return;
     const actions = document.querySelector(".book-detail .sp-buttons");
     if (!actions) return;
