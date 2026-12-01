@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.3-beta.2
+// @version      2.4.3-beta.3
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -16,6 +16,10 @@
 // @match        *://esjzone.cc/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM.getValue
+// @grant        GM.setValue
 // @grant        unsafeWindow
 // @connect      *
 // @run-at       document-idle
@@ -63,6 +67,20 @@
 (() => {
   // src/site/language.js
   var siteLanguageControls = document.querySelector(".customizer-text-switch");
+  function restoreSiteLanguage() {
+    if (!siteLanguageControls) return;
+    const site = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
+    const prefix = `${site.targetEncodingCookie || "targetEncodingwwwesjzonecc2"}=`;
+    const cookies = document.cookie.split(/;\s*/);
+    const index = cookies.findIndex((cookie) => cookie.startsWith(prefix));
+    const saved = cookies[index]?.slice(prefix.length);
+    const choice = saved === "2" ? "1" : saved === "1" ? "2" : void 0;
+    if (!choice || index > 0 && activeSiteEncoding() === choice) return;
+    const control = siteLanguageControls.querySelector(`.trans[data-encode="${choice}"]`);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    click.preventDefault();
+    control?.dispatchEvent(click);
+  }
   function activeSiteEncoding() {
     return siteLanguageControls?.querySelector(".trans.active[data-encode]")?.dataset.encode;
   }
@@ -154,16 +172,17 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.3-beta.2";
+  var SCRIPT_VERSION = "2.4.3-beta.3";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
   var UPDATE_RETRY_INTERVAL = 15 * 60 * 1e3;
   function compareVersions(a, b) {
     const parse = (value) => {
-      const match = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(value);
+      const match = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta)\.(\d+))?$/.exec(value);
       if (!match) throw new Error("Invalid script version");
-      return [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4] ?? Infinity)];
+      const stage = match[4] === "alpha" ? 0 : match[4] === "beta" ? 1 : 2;
+      return [Number(match[1]), Number(match[2]), Number(match[3]), stage, Number(match[5] ?? 0)];
     };
     const current = parse(a);
     const latest = parse(b);
@@ -497,38 +516,83 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     engine: "site",
     idioms: false
   });
-  var unsavedPreferences;
-  function readPreferences() {
-    if (unsavedPreferences) return unsavedPreferences;
-    try {
-      const data = JSON.parse(localStorage.getItem(storageKey));
-      return {
-        embedSynopsis: data?.embedSynopsis !== false,
-        embedContents: data?.embedContents !== false,
-        exportMode: ["override", "auto"].includes(data?.exportMode) ? data.exportMode : defaultPreferences.exportMode,
-        script: ["simplified", "traditional"].includes(data?.script) ? data.script : defaultPreferences.script,
-        engine: data?.engine === "opencc" ? "opencc" : defaultPreferences.engine,
-        idioms: data?.idioms === true
-      };
-    } catch {
-      return defaultPreferences;
+  function userscriptStorage() {
+    if (typeof GM !== "undefined" && typeof GM?.getValue === "function" && typeof GM?.setValue === "function") {
+      return { read: () => GM.getValue(storageKey, null), write: (value) => GM.setValue(storageKey, value) };
+    }
+    if (typeof GM_getValue === "function" && typeof GM_setValue === "function") {
+      return { read: () => GM_getValue(storageKey, null), write: (value) => GM_setValue(storageKey, value) };
     }
   }
-  function savePreferences(preferences) {
+  var sharedStorage = userscriptStorage();
+  var hasSharedPreferenceStorage = Boolean(sharedStorage);
+  var unsavedPreferences;
+  var preferenceQueue = Promise.resolve();
+  function queuePreferenceAction(action) {
+    const result = preferenceQueue.then(action);
+    preferenceQueue = result.catch(() => {
+    });
+    return result;
+  }
+  function parsePreferences(value) {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(preferences));
-      unsavedPreferences = void 0;
-      return true;
+      const data = JSON.parse(value ?? "null");
+      if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+      return {
+        embedSynopsis: data.embedSynopsis !== false,
+        embedContents: data.embedContents !== false,
+        exportMode: ["override", "auto"].includes(data.exportMode) ? data.exportMode : defaultPreferences.exportMode,
+        script: ["simplified", "traditional"].includes(data.script) ? data.script : defaultPreferences.script,
+        engine: data.engine === "opencc" ? "opencc" : defaultPreferences.engine,
+        idioms: data.idioms === true
+      };
     } catch {
-      unsavedPreferences = preferences;
-      return false;
+      return null;
     }
+  }
+  function readLocalPreferences() {
+    try {
+      return parsePreferences(localStorage.getItem(storageKey));
+    } catch {
+      return null;
+    }
+  }
+  function readPreferences() {
+    return queuePreferenceAction(async () => {
+      if (unsavedPreferences) return unsavedPreferences;
+      if (sharedStorage) {
+        try {
+          const shared = parsePreferences(await sharedStorage.read());
+          if (shared) return shared;
+          const legacy = readLocalPreferences();
+          if (legacy) await sharedStorage.write(JSON.stringify(legacy));
+          return legacy ?? defaultPreferences;
+        } catch {
+        }
+      }
+      return readLocalPreferences() ?? defaultPreferences;
+    });
+  }
+  function savePreferences(preferences) {
+    return queuePreferenceAction(async () => {
+      try {
+        const value = JSON.stringify(preferences);
+        if (sharedStorage) await sharedStorage.write(value);
+        else localStorage.setItem(storageKey, value);
+        unsavedPreferences = void 0;
+        return sharedStorage ? "shared" : "local";
+      } catch {
+        unsavedPreferences = preferences;
+        return "temporary";
+      }
+    });
   }
 
   // src/ui/messages.js
   var translations = {
     download: ["下載", "下载"],
     close: ["關閉", "关闭"],
+    moreSettings: ["更多設定", "更多设置"],
     title: ["書名", "书名"],
     author: ["作者", "作者"],
     unknownAuthor: ["未標示", "未标注"],
@@ -581,9 +645,9 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     ...translations,
     exportSection: ["下載匯出", "下载导出"],
     embedSynopsis: ["嵌入簡介頁", "嵌入简介页"],
-    synopsisHint: ["在 EPUB 中加入書籍簡介，保留原有排版。", "在 EPUB 中加入书籍简介，保留原有排版。"],
+    synopsisHint: ["在 EPUB 中加入保留原排版的簡介頁。", "在 EPUB 中加入保留原排版的简介页。"],
     embedContents: ["嵌入目錄頁", "嵌入目录页"],
-    contentsHint: ["在 EPUB 正文前加入可跳轉的目錄頁。", "在 EPUB 正文前加入可跳转的目录页。"],
+    contentsHint: ["在 EPUB 中加入可跳轉的目錄頁。", "在 EPUB 中加入可跳转的目录页。"],
     exportPreferences: ["匯出偏好", "导出偏好"],
     defaultMode: ["預設", "默认"],
     overrideMode: ["覆寫", "覆盖"],
@@ -601,8 +665,16 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     faster: ["更快", "更快"],
     unavailable: ["暫未開放", "暂未开放"],
     updateSection: ["檢查更新", "检查更新"],
+    resetPreferences: ["恢復預設設定", "恢复默认设置"],
+    resetWarning: ["這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定。", "这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置。"],
+    resetLocalWarning: ["這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定。", "这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置。"],
+    resetCancel: ["取消", "取消"],
+    resetConfirm: ["確認", "确认"],
+    resetDone: ["已恢復預設設定。", "已恢复默认设置。"],
+    resetLocal: ["已恢復本站的預設設定。", "已恢复本站的默认设置。"],
     installed: ["目前版本", "当前版本"],
     viewUpdate: ["查看新版", "查看新版"],
+    saveLocal: ["此腳本管理器的偏好目前僅保存在本站。", "此脚本管理器的偏好目前仅保存在本站。"],
     saveFailed: ["無法儲存偏好，目前只在這個頁面生效。", "无法保存偏好，目前只在这个页面生效。"]
   };
   function modeOptions(name) {
@@ -617,41 +689,43 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
       <div class="card-body">
         <form id="esj-export-preferences">
-          <div class="esj-setting-options">
-            <label class="esj-setting-row">
-              <span><strong data-label="embedSynopsis"></strong><small data-label="synopsisHint"></small></span>
-              <input name="embedSynopsis" class="esj-setting-switch" type="checkbox" role="switch">
-            </label>
-            <label class="esj-setting-row">
-              <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
-              <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
-            </label>
-          </div>
-          <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
-            <legend data-label="exportPreferences"></legend>
-            <div class="esj-setting-modes">${modeOptions("exportMode")}</div>
-            <p class="esj-setting-hint" id="esj-export-mode-hint"></p>
-            <fieldset class="esj-setting-options" aria-label="" data-option-group>
-              <label class="esj-setting-row">
-                <span data-label="exportLanguage"></span>
-                <select class="form-control" name="script">
-                  <option value="original" data-label="original"></option>
-                  <option value="simplified" data-label="simplified"></option>
-                  <option value="traditional" data-label="traditional"></option>
-                </select>
+          <fieldset data-preference-fields disabled>
+            <div class="esj-setting-options esj-embed-options">
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="embedSynopsis"></strong><small data-label="synopsisHint"></small></span>
+                <input name="embedSynopsis" class="esj-setting-switch" type="checkbox" role="switch">
               </label>
-              <label class="esj-setting-row">
-                <span data-label="engines"></span>
-                <select class="form-control" name="engine">
-                  <option value="site" data-label="siteEngine"></option>
-                  <option value="opencc">OpenCC</option>
-                  <option value="fanhuaji" data-label="fanhuajiEngine" disabled></option>
-                </select>
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
+                <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
               </label>
-              <label class="esj-setting-row" data-idioms-row>
-                <span data-label="convertIdioms"></span>
-                <input name="idioms" class="esj-setting-switch" type="checkbox" role="switch">
-              </label>
+            </div>
+            <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
+              <legend data-label="exportPreferences"></legend>
+              <div class="esj-setting-modes">${modeOptions("exportMode")}</div>
+              <p class="esj-setting-hint" id="esj-export-mode-hint"></p>
+              <fieldset class="esj-setting-options" aria-label="" data-option-group>
+                <label class="esj-setting-row">
+                  <span data-label="exportLanguage"></span>
+                  <select class="form-control" name="script">
+                    <option value="original" data-label="original"></option>
+                    <option value="simplified" data-label="simplified"></option>
+                    <option value="traditional" data-label="traditional"></option>
+                  </select>
+                </label>
+                <label class="esj-setting-row">
+                  <span data-label="engines"></span>
+                  <select class="form-control" name="engine">
+                    <option value="site" data-label="siteEngine"></option>
+                    <option value="opencc">OpenCC</option>
+                    <option value="fanhuaji" data-label="fanhuajiEngine" disabled></option>
+                  </select>
+                </label>
+                <label class="esj-setting-row" data-idioms-row>
+                  <span data-label="convertIdioms"></span>
+                  <input name="idioms" class="esj-setting-switch" type="checkbox" role="switch">
+                </label>
+              </fieldset>
             </fieldset>
           </fieldset>
           <p class="esj-setting-hint" role="status" data-save-status></p>
@@ -693,18 +767,39 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
           <a target="_blank" rel="noopener noreferrer" data-update-link data-label="viewUpdate" hidden></a>
         </div>
       </div>
-    </section>`;
+    </section>
+    <div class="esj-reset-footer">
+      <button class="btn btn-danger btn-sm" type="button" aria-haspopup="dialog" data-reset-preferences data-label="resetPreferences" disabled></button>
+      <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
+    </div>
+    <dialog class="card esj-reset-dialog" aria-labelledby="esj-reset-title" aria-describedby="esj-reset-warning">
+      <div class="card-header"><h2 class="h6" id="esj-reset-title" data-label="resetPreferences"></h2></div>
+      <div class="card-body">
+        <p class="mb-0" id="esj-reset-warning" data-label="${hasSharedPreferenceStorage ? "resetWarning" : "resetLocalWarning"}"></p>
+        <form method="dialog">
+          <button class="btn btn-outline-secondary btn-sm" type="submit" value="cancel" data-label="resetCancel" autofocus></button>
+          <button class="btn btn-danger btn-sm" type="submit" value="reset" data-label="resetConfirm"></button>
+        </form>
+      </div>
+    </dialog>`;
     const form = container.querySelector("#esj-export-preferences");
     const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
+    const preferenceFields = form.querySelector("[data-preference-fields]");
     const modeHint = form.querySelector("#esj-export-mode-hint");
     const options = form.querySelector("[data-option-group]");
     const saveStatus = form.querySelector("[data-save-status]");
+    const resetStatus = container.querySelector("[data-reset-status]");
+    const resetButton = container.querySelector("[data-reset-preferences]");
+    const resetDialog = container.querySelector(".esj-reset-dialog");
     const checkButton = container.querySelector("[data-check-updates]");
     const updateResult = container.querySelector("[data-update-result]");
     const updateStatus = container.querySelector("[data-update-status]");
     const updateLink = container.querySelector("[data-update-link]");
     let languageIndex = 0;
-    let saveFailed = false;
+    let saveMessage;
+    let resetMessage;
+    let loadRevision = 0;
+    let saveRevision = 0;
     let updateMessage;
     function refreshExportOptions() {
       const original = script.value === "original";
@@ -712,10 +807,24 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       engine.disabled = original;
       idioms.closest("[data-idioms-row]").hidden = engine.value !== "opencc" || original;
       modeHint.textContent = labels[exportMode.value + "Hint"][languageIndex];
-      saveStatus.textContent = saveFailed ? labels.saveFailed[languageIndex] : "";
+    }
+    function refreshPreferenceStatus() {
+      saveStatus.textContent = labels[saveMessage]?.[languageIndex] ?? "";
+      resetStatus.textContent = labels[resetMessage]?.[languageIndex] ?? "";
+    }
+    async function persistPreferences(preferences, reset = false) {
+      const revision = ++saveRevision;
+      saveMessage = resetMessage = void 0;
+      refreshPreferenceStatus();
+      const result = await savePreferences(preferences);
+      if (revision !== saveRevision) return;
+      const message = result === "temporary" ? "saveFailed" : result === "local" ? "saveLocal" : void 0;
+      if (reset) resetMessage = result === "shared" ? "resetDone" : result === "local" ? "resetLocal" : message;
+      else saveMessage = message;
+      refreshPreferenceStatus();
     }
     form.addEventListener("change", () => {
-      saveFailed = !savePreferences({
+      void persistPreferences({
         embedSynopsis: embedSynopsis.checked,
         embedContents: embedContents.checked,
         exportMode: exportMode.value,
@@ -739,8 +848,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       checkButton.disabled = false;
       refreshUpdateResult();
     });
-    function loadPreferences() {
-      const preferences = readPreferences();
+    function applyPreferences(preferences) {
       embedSynopsis.checked = preferences.embedSynopsis;
       embedContents.checked = preferences.embedContents;
       exportMode.value = preferences.exportMode;
@@ -749,36 +857,58 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       idioms.checked = preferences.idioms;
       refreshExportOptions();
     }
+    resetButton.addEventListener("click", () => {
+      resetDialog.showModal();
+    });
+    resetDialog.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!resetDialog.open) return;
+      resetDialog.close();
+      if (event.submitter?.value !== "reset") return;
+      applyPreferences(defaultPreferences);
+      void persistPreferences(defaultPreferences, true);
+    });
+    async function loadPreferences() {
+      const revision = ++loadRevision;
+      preferenceFields.disabled = resetButton.disabled = true;
+      const preferences = await readPreferences();
+      if (revision !== loadRevision) return;
+      applyPreferences(preferences);
+      preferenceFields.disabled = resetButton.disabled = false;
+    }
     observeInterfaceLanguage(() => {
       languageIndex = readInterfaceLanguage() === "zh-Hans" ? 1 : 0;
       for (const node of container.querySelectorAll("[data-label]")) node.textContent = labels[node.dataset.label][languageIndex];
       options.setAttribute("aria-label", labels.exportPreferences[languageIndex]);
       container.querySelector("[data-reading-modes]").setAttribute("aria-label", labels.readingMode[languageIndex]);
       refreshExportOptions();
+      refreshPreferenceStatus();
       refreshUpdateResult();
     });
-    return loadPreferences;
+    return { loadPreferences, closeResetDialog: () => resetDialog.close() };
   }
 
   // src/ui/settings-page.js
   var settingsHash = "#esj-helper-settings-view";
   var settingsPageId = "esj-helper-settings-page";
   var settingsOpen = "esj-helper-settings-open";
+  var compactNavigation = "esj-helper-compact-nav";
+  function getSettingsUrl() {
+    return new URL(settingsHash, location.href).href;
+  }
   function closeMobileMenu() {
     document.querySelector("body.offcanvas-open > .site-backdrop")?.click();
   }
   function addSettingsEntry(menu, mobile) {
     if (!menu) return null;
-    const announcement = [...menu.children].find((item2) => {
-      const link2 = item2.querySelector(":scope > a, :scope > span > a");
-      return link2?.textContent.trim() === "站方公告";
-    });
-    if (!announcement) return null;
+    const nativeLinks = menu.querySelectorAll(":scope > li > a, :scope > li > span > a");
+    const announcement = [...nativeLinks].find((link2) => link2.textContent.trim() === "站方公告");
+    announcement?.querySelector(":scope > span")?.style.removeProperty("font-size");
     const activeItems = menu.querySelectorAll(":scope > li.active");
     const item = document.createElement("li");
     const link = document.createElement("a");
     const span = document.createElement("span");
-    link.href = new URL(settingsHash, location.href).href;
+    link.href = getSettingsUrl();
     link.className = "esj-helper-settings-link";
     if (mobile) {
       span.append(link);
@@ -788,16 +918,46 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       link.append(span);
       item.append(link);
     }
-    announcement.after(item);
+    menu.append(item);
+    new MutationObserver(() => {
+      if (item.parentElement === menu && menu.lastElementChild !== item) menu.append(item);
+    }).observe(menu, { childList: true });
     return { item, link, label: mobile ? link : span, activeItems };
+  }
+  function mountResponsiveNavigation(menu) {
+    const navbar = menu.closest(".navbar");
+    const branding = navbar.querySelector(".site-branding");
+    const toggle = branding?.querySelector('.menu-toggle[href="#mobile-menu"]');
+    const toolbar = navbar.querySelector(".toolbar");
+    if (!toggle || !toolbar) return;
+    function update() {
+      const { width, left, right } = menu.getBoundingClientRect();
+      const logoRight = branding.getBoundingClientRect().right - toggle.getBoundingClientRect().width;
+      const toolbarLeft = toolbar.getBoundingClientRect().left;
+      navbar.classList.toggle(compactNavigation, width > 0 && (left < logoRight + 8 || right > toolbarLeft - 8));
+    }
+    if (typeof ResizeObserver === "function") {
+      const resize = new ResizeObserver(update);
+      for (const element of [navbar, branding, menu, toolbar]) resize.observe(element);
+    } else {
+      window.addEventListener("resize", update);
+    }
+    update();
   }
   function mountSettingsPage(updates) {
     const content = document.querySelector("body > .offcanvas-wrapper");
     if (!content || document.getElementById(settingsPageId)) return;
-    const entries = [
-      addSettingsEntry(document.querySelector("#mobile-menu .offcanvas-menu > ul.menu"), true),
-      addSettingsEntry(document.querySelector(".navbar .site-menu > ul"), false)
-    ].filter(Boolean);
+    const mobileMenu = document.querySelector("#mobile-menu .offcanvas-menu > ul.menu");
+    const desktopMenu = document.querySelector(".navbar .site-menu > ul");
+    const entries = [addSettingsEntry(mobileMenu, true), addSettingsEntry(desktopMenu, false)].filter(Boolean);
+    const copyright = content.querySelector(".site-footer .footer-copyright");
+    if (copyright) {
+      const link = document.createElement("a");
+      link.className = "esj-footer-settings-link";
+      link.href = getSettingsUrl();
+      link.textContent = `ESJ Helper V${SCRIPT_VERSION}`;
+      copyright.prepend(link, document.createElement("br"));
+    }
     const page = document.createElement("main");
     page.id = settingsPageId;
     page.hidden = true;
@@ -831,10 +991,22 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
     }
+    #${settingsPageId} .esj-embed-row { align-items: flex-end; }
+    #${settingsPageId} .esj-reset-footer,
+    #${settingsPageId} .esj-reset-dialog form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+    #${settingsPageId} .esj-reset-dialog form { justify-content: flex-end; }
+    #${settingsPageId} .esj-reset-footer .btn,
+    #${settingsPageId} .esj-reset-dialog .btn { margin: 0; }
+    #${settingsPageId} .esj-reset-dialog:not([open]) { display: none; }
+    #${settingsPageId} .esj-reset-dialog {
+      position: fixed; inset: 0; width: min(420px, calc(100% - 32px)); max-height: calc(100% - 32px);
+      height: fit-content; padding: 0; margin: auto; overflow: auto;
+    }
+    #${settingsPageId} .esj-reset-dialog::backdrop { background-color: rgb(0 0 0 / 32%); }
     #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
-    #${settingsPageId} .esj-export-choices { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e1e7ec; }
+    #${settingsPageId} .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
     #${settingsPageId} .esj-export-choices legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
@@ -864,6 +1036,10 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-switch:checked::before { transform: translateX(16px); }
     #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
     #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
+    .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
+    .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
+    .navbar.${compactNavigation} .site-menu { visibility: hidden; pointer-events: none; }
+    .navbar.${compactNavigation} .offcanvas-toggle.menu-toggle { display: table-cell; }
     .site-menu a.esj-helper-settings-link,
     .offcanvas-menu a.esj-helper-settings-link {
       text-transform: none;
@@ -872,7 +1048,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   `;
     document.head.append(css);
     const heading = page.querySelector("h1");
-    const loadPreferences = mountSettingsControls(page.querySelector(".esj-settings-panels"), updates);
+    const { loadPreferences, closeResetDialog } = mountSettingsControls(page.querySelector(".esj-settings-panels"), updates);
     let previousTitle;
     observeInterfaceLanguage(() => {
       const language = readInterfaceLanguage();
@@ -885,9 +1061,11 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       }
       if (!page.hidden) document.title = heading.textContent + " - ESJ Zone";
     });
+    if (mobileMenu && desktopMenu) mountResponsiveNavigation(desktopMenu);
     function showRoute() {
       const showSettings = location.hash === settingsHash;
       if (showSettings === !page.hidden) return;
+      if (!showSettings) closeResetDialog();
       document.body.classList.toggle(settingsOpen, showSettings);
       page.hidden = !showSettings;
       for (const { item, link, activeItems } of entries) {
@@ -897,7 +1075,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         else link.removeAttribute("aria-current");
       }
       if (showSettings) {
-        loadPreferences();
+        void loadPreferences();
         previousTitle = document.title;
         document.title = heading.textContent + " - ESJ Zone";
         closeMobileMenu();
@@ -924,7 +1102,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       closeMobileMenu();
     });
     window.addEventListener("hashchange", showRoute);
-    window.addEventListener("pageshow", showRoute);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted && !page.hidden) void loadPreferences();
+      showRoute();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && !page.hidden) void loadPreferences();
+    });
     showRoute();
   }
 
@@ -1018,10 +1202,19 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       .esj-preview:empty, .esj-status:empty { display: none; }
       .esj-status { margin-top: 10px; }
       .esj-status[data-error] { color: #a43131; }
-      .esj-formats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+      .esj-formats { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+      .esj-more-settings {
+        display: grid; place-items: center; padding-inline: 4px;
+        color: inherit; font-size: 14px; text-decoration: none; white-space: nowrap;
+      }
+      .esj-more-settings[aria-disabled="true"] { opacity: .55; cursor: default; }
       .esj-formats button {
         height: 42px; padding: 0 8px; border: 1px solid #d6d6d6; border-radius: 9px;
-        background: #fff; color: #333; font-size: 14px; font-weight: 650; cursor: pointer;
+        background: #fff; color: #333; font-size: 14px; font-weight: 650; white-space: nowrap; cursor: pointer;
+      }
+      @media (max-width: 360px) {
+        .esj-formats { gap: 8px; }
+        .esj-formats button { padding-inline: 4px; }
       }
       .esj-formats .esj-epub { background: #46614f; border-color: #46614f; color: #fff; }
       .esj-formats button:hover:not(:disabled) { background: #f4f4f4; }
@@ -1085,6 +1278,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
             </div>
           </div>
           <div class="esj-formats">
+            <a class="esj-more-settings" data-text="moreSettings"></a>
             <button type="submit" value="txt" data-text="txt"></button>
             <button class="esj-epub" type="submit" value="epub" data-text="epub"></button>
           </div>
@@ -1098,6 +1292,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     const form = dialog.querySelector("form");
     const fields = dialog.querySelector("fieldset");
     const close = dialog.querySelector(".esj-close");
+    const moreSettings = dialog.querySelector(".esj-more-settings");
     const titleInput = form.elements.namedItem("title");
     const authorInput = form.elements.namedItem("author");
     const rangeHint = dialog.querySelector("#esj-range-hint");
@@ -1119,6 +1314,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       form,
       fields,
       close,
+      moreSettings,
       titleInput,
       authorInput,
       rangeHint,
@@ -2111,6 +2307,7 @@ ${navPoints}  </navMap>
       form,
       fields,
       close,
+      moreSettings,
       titleInput,
       authorInput,
       rangeHint,
@@ -2245,31 +2442,41 @@ ${navPoints}  </navMap>
       syncInterface();
       catalog = collectChapters();
       form.reset();
-      preferences = readPreferences();
       manualConversion = false;
-      applyConversionOptions(preferences.exportMode === "override" ? preferences : defaultPreferences);
+      applyConversionOptions(defaultPreferences);
       showBookDetails(getBookInfo());
       const total = catalog.chapters.length;
-      setStatus(total ? void 0 : () => text("noChapters"), !total);
+      const needsOriginal = total && activeSiteEncoding() !== "0";
+      fields.disabled = true;
+      setStatus(total ? needsOriginal ? () => text("loadingOriginal") : void 0 : () => text("noChapters"), !total);
       dialog.showModal();
       if (root.activeElement !== dialogTitle) dialogTitle.focus({ preventScroll: true });
-      if (total && activeSiteEncoding() !== "0") {
-        fields.disabled = true;
-        setStatus(() => text("loadingOriginal"));
-        const original = await readOriginalDetail();
-        if (!dialog.open || previewRequest !== request) return;
+      if (!total) return;
+      const [saved, original] = await Promise.all([readPreferences(), needsOriginal ? readOriginalDetail() : null]);
+      if (!dialog.open || previewRequest !== request) return;
+      preferences = saved;
+      applyConversionOptions(preferences.exportMode === "override" ? preferences : defaultPreferences);
+      if (needsOriginal) {
         const missing = !original || [...catalog.chapters, ...catalog.extras].some((chapter) => !original.chapters.has(chapter.url));
         if (original) {
           catalog = collectChapters(document, original.chapters);
           showBookDetails(original.book);
         }
-        fields.disabled = !catalog.chapters.length;
         setStatus(missing ? () => text("originalUnavailable") : void 0);
       }
+      fields.disabled = !catalog.chapters.length;
       if (preferences.exportMode === "override" && scriptOption.value !== "original") void previewTitle();
       detectSelectedRange();
     });
     close.addEventListener("click", () => dialog.close());
+    moreSettings.href = getSettingsUrl();
+    moreSettings.addEventListener("click", (event) => {
+      if (busy) {
+        event.preventDefault();
+        return;
+      }
+      if (!event.defaultPrevented && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) dialog.close();
+    });
     dialog.addEventListener("cancel", (event) => {
       if (busy) event.preventDefault();
     });
@@ -2327,6 +2534,7 @@ ${navPoints}  </navMap>
       previewRequest++;
       fields.disabled = true;
       close.disabled = true;
+      moreSettings.setAttribute("aria-disabled", "true");
       setStatus(() => text("preparing"));
       try {
         let detected;
@@ -2361,6 +2569,7 @@ ${navPoints}  </navMap>
       } finally {
         fields.disabled = false;
         close.disabled = false;
+        moreSettings.removeAttribute("aria-disabled");
         busy = false;
       }
     });
@@ -2368,6 +2577,7 @@ ${navPoints}  </navMap>
 
   // src/main.js
   function main() {
+    restoreSiteLanguage();
     const updates = createUpdateChecker();
     mountSettingsFooter(updates);
     mountSettingsPage(updates);
