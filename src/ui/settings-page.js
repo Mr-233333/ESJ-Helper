@@ -1,12 +1,9 @@
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
+import { closeMobileMenu } from './sidebar-navigation.js';
 
 const settingsHash = '#esj-helper-settings-view';
 const settingsPageId = 'esj-helper-settings-page';
 const settingsOpen = 'esj-helper-settings-open';
-
-function closeMobileMenu() {
-  document.querySelector('body.offcanvas-open > .site-backdrop')?.click();
-}
 
 function addSettingsEntry(menu, mobile) {
   if (!menu) return null;
