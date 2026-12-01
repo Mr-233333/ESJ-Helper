@@ -79,8 +79,16 @@ export function mountSettingsPage(updates) {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
     }
     #${settingsPageId} .esj-embed-row { align-items: flex-end; }
-    #${settingsPageId} .esj-settings-maintenance { flex-wrap: wrap; }
-    #${settingsPageId} .esj-settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
+    #${settingsPageId} .esj-reset-footer,
+    #${settingsPageId} .esj-reset-dialog form { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #${settingsPageId} .esj-reset-footer .btn,
+    #${settingsPageId} .esj-reset-dialog .btn { margin: 0; }
+    #${settingsPageId} .esj-reset-dialog:not([open]) { display: none; }
+    #${settingsPageId} .esj-reset-dialog {
+      position: fixed; inset: 0; width: min(420px, calc(100% - 32px)); max-height: calc(100% - 32px);
+      height: fit-content; padding: 0; margin: auto; overflow: auto;
+    }
+    #${settingsPageId} .esj-reset-dialog::backdrop { background-color: rgb(0 0 0 / 32%); }
     #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
@@ -123,7 +131,7 @@ export function mountSettingsPage(updates) {
   document.head.append(css);
 
   const heading = page.querySelector('h1');
-  const loadPreferences = mountSettingsControls(page.querySelector('.esj-settings-panels'), updates);
+  const { loadPreferences, closeResetDialog } = mountSettingsControls(page.querySelector('.esj-settings-panels'), updates);
   let previousTitle;
 
   observeInterfaceLanguage(() => {
@@ -141,6 +149,7 @@ export function mountSettingsPage(updates) {
   function showRoute() {
     const showSettings = location.hash === settingsHash;
     if (showSettings === !page.hidden) return;
+    if (!showSettings) closeResetDialog();
 
     document.body.classList.toggle(settingsOpen, showSettings);
     page.hidden = !showSettings;

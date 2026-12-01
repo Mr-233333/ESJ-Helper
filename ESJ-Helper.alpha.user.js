@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.3-alpha.1
+// @version      2.4.3-alpha.2
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -158,7 +158,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.3-alpha.1";
+  var SCRIPT_VERSION = "2.4.3-alpha.2";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -511,6 +511,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     }
   }
   var sharedStorage = userscriptStorage();
+  var hasSharedPreferenceStorage = Boolean(sharedStorage);
   var unsavedPreferences;
   var preferenceQueue = Promise.resolve();
   function queuePreferenceAction(action) {
@@ -650,6 +651,10 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     unavailable: ["暫未開放", "暂未开放"],
     updateSection: ["檢查更新", "检查更新"],
     resetPreferences: ["恢復預設設定", "恢复默认设置"],
+    resetWarning: ["這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定。", "这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置。"],
+    resetLocalWarning: ["這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定。", "这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置。"],
+    resetCancel: ["取消", "取消"],
+    resetConfirm: ["確認恢復", "确认恢复"],
     resetDone: ["已恢復預設設定。", "已恢复默认设置。"],
     resetLocal: ["已恢復本站的預設設定。", "已恢复本站的默认设置。"],
     installed: ["目前版本", "当前版本"],
@@ -738,20 +743,30 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     <section class="card esj-settings-card" aria-labelledby="esj-updates-heading">
       <div class="card-header"><h2 class="h6" id="esj-updates-heading" data-label="updateSection"></h2></div>
       <div class="card-body">
-        <div class="esj-setting-row esj-settings-maintenance">
+        <div class="esj-setting-row">
           <span><span data-label="installed"></span> <strong>V${SCRIPT_VERSION}</strong></span>
-          <div class="esj-settings-actions">
-            <button class="btn btn-outline-secondary btn-sm" type="button" data-reset-preferences data-label="resetPreferences" disabled></button>
-            <button class="btn btn-primary btn-sm" type="button" data-check-updates data-label="updateSection"></button>
-          </div>
+          <button class="btn btn-primary btn-sm" type="button" data-check-updates data-label="updateSection"></button>
         </div>
-        <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
         <div class="esj-setting-hint" role="status" data-update-result hidden>
           <span data-update-status></span>
           <a target="_blank" rel="noopener noreferrer" data-update-link data-label="viewUpdate" hidden></a>
         </div>
       </div>
-    </section>`;
+    </section>
+    <div class="esj-reset-footer">
+      <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
+      <button class="btn btn-danger btn-sm" type="button" aria-haspopup="dialog" data-reset-preferences data-label="resetPreferences" disabled></button>
+    </div>
+    <dialog class="card esj-reset-dialog" aria-labelledby="esj-reset-title" aria-describedby="esj-reset-warning">
+      <div class="card-header"><h2 class="h6" id="esj-reset-title" data-label="resetPreferences"></h2></div>
+      <div class="card-body">
+        <p class="mb-0" id="esj-reset-warning" data-label="${hasSharedPreferenceStorage ? "resetWarning" : "resetLocalWarning"}"></p>
+        <form method="dialog">
+          <button class="btn btn-outline-secondary btn-sm" type="submit" value="cancel" data-label="resetCancel" autofocus></button>
+          <button class="btn btn-danger btn-sm" type="submit" value="reset" data-label="resetConfirm"></button>
+        </form>
+      </div>
+    </dialog>`;
     const form = container.querySelector("#esj-export-preferences");
     const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
     const preferenceFields = form.querySelector("[data-preference-fields]");
@@ -760,6 +775,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     const saveStatus = form.querySelector("[data-save-status]");
     const resetStatus = container.querySelector("[data-reset-status]");
     const resetButton = container.querySelector("[data-reset-preferences]");
+    const resetDialog = container.querySelector(".esj-reset-dialog");
     const checkButton = container.querySelector("[data-check-updates]");
     const updateResult = container.querySelector("[data-update-result]");
     const updateStatus = container.querySelector("[data-update-status]");
@@ -827,6 +843,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       refreshExportOptions();
     }
     resetButton.addEventListener("click", () => {
+      resetDialog.showModal();
+    });
+    resetDialog.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!resetDialog.open) return;
+      resetDialog.close();
+      if (event.submitter?.value !== "reset") return;
       applyPreferences(defaultPreferences);
       void persistPreferences(defaultPreferences, true);
     });
@@ -847,7 +870,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       refreshPreferenceStatus();
       refreshUpdateResult();
     });
-    return loadPreferences;
+    return { loadPreferences, closeResetDialog: () => resetDialog.close() };
   }
 
   // src/ui/settings-page.js
@@ -922,8 +945,16 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
     }
     #${settingsPageId} .esj-embed-row { align-items: flex-end; }
-    #${settingsPageId} .esj-settings-maintenance { flex-wrap: wrap; }
-    #${settingsPageId} .esj-settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
+    #${settingsPageId} .esj-reset-footer,
+    #${settingsPageId} .esj-reset-dialog form { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #${settingsPageId} .esj-reset-footer .btn,
+    #${settingsPageId} .esj-reset-dialog .btn { margin: 0; }
+    #${settingsPageId} .esj-reset-dialog:not([open]) { display: none; }
+    #${settingsPageId} .esj-reset-dialog {
+      position: fixed; inset: 0; width: min(420px, calc(100% - 32px)); max-height: calc(100% - 32px);
+      height: fit-content; padding: 0; margin: auto; overflow: auto;
+    }
+    #${settingsPageId} .esj-reset-dialog::backdrop { background-color: rgb(0 0 0 / 32%); }
     #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
@@ -965,7 +996,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   `;
     document.head.append(css);
     const heading = page.querySelector("h1");
-    const loadPreferences = mountSettingsControls(page.querySelector(".esj-settings-panels"), updates);
+    const { loadPreferences, closeResetDialog } = mountSettingsControls(page.querySelector(".esj-settings-panels"), updates);
     let previousTitle;
     observeInterfaceLanguage(() => {
       const language = readInterfaceLanguage();
@@ -981,6 +1012,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     function showRoute() {
       const showSettings = location.hash === settingsHash;
       if (showSettings === !page.hidden) return;
+      if (!showSettings) closeResetDialog();
       document.body.classList.toggle(settingsOpen, showSettings);
       page.hidden = !showSettings;
       for (const { item, link, activeItems } of entries) {

@@ -19,6 +19,7 @@ function userscriptStorage() {
 }
 
 const sharedStorage = userscriptStorage();
+export const hasSharedPreferenceStorage = Boolean(sharedStorage);
 let unsavedPreferences;
 let preferenceQueue = Promise.resolve();
 

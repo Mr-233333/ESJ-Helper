@@ -1,4 +1,4 @@
-import { defaultPreferences, readPreferences, savePreferences } from '../preferences.js';
+import { defaultPreferences, hasSharedPreferenceStorage, readPreferences, savePreferences } from '../preferences.js';
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { SCRIPT_VERSION } from '../updates.js';
 import { translations } from './messages.js';
@@ -29,6 +29,10 @@ const labels = {
   unavailable: ['暫未開放', '暂未开放'],
   updateSection: ['檢查更新', '检查更新'],
   resetPreferences: ['恢復預設設定', '恢复默认设置'],
+  resetWarning: ['這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定。', '这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置。'],
+  resetLocalWarning: ['這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定。', '这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置。'],
+  resetCancel: ['取消', '取消'],
+  resetConfirm: ['確認恢復', '确认恢复'],
   resetDone: ['已恢復預設設定。', '已恢复默认设置。'],
   resetLocal: ['已恢復本站的預設設定。', '已恢复本站的默认设置。'],
   installed: ['目前版本', '当前版本'],
@@ -119,20 +123,30 @@ export function mountSettingsControls(container, updates) {
     <section class="card esj-settings-card" aria-labelledby="esj-updates-heading">
       <div class="card-header"><h2 class="h6" id="esj-updates-heading" data-label="updateSection"></h2></div>
       <div class="card-body">
-        <div class="esj-setting-row esj-settings-maintenance">
+        <div class="esj-setting-row">
           <span><span data-label="installed"></span> <strong>V${SCRIPT_VERSION}</strong></span>
-          <div class="esj-settings-actions">
-            <button class="btn btn-outline-secondary btn-sm" type="button" data-reset-preferences data-label="resetPreferences" disabled></button>
-            <button class="btn btn-primary btn-sm" type="button" data-check-updates data-label="updateSection"></button>
-          </div>
+          <button class="btn btn-primary btn-sm" type="button" data-check-updates data-label="updateSection"></button>
         </div>
-        <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
         <div class="esj-setting-hint" role="status" data-update-result hidden>
           <span data-update-status></span>
           <a target="_blank" rel="noopener noreferrer" data-update-link data-label="viewUpdate" hidden></a>
         </div>
       </div>
-    </section>`;
+    </section>
+    <div class="esj-reset-footer">
+      <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
+      <button class="btn btn-danger btn-sm" type="button" aria-haspopup="dialog" data-reset-preferences data-label="resetPreferences" disabled></button>
+    </div>
+    <dialog class="card esj-reset-dialog" aria-labelledby="esj-reset-title" aria-describedby="esj-reset-warning">
+      <div class="card-header"><h2 class="h6" id="esj-reset-title" data-label="resetPreferences"></h2></div>
+      <div class="card-body">
+        <p class="mb-0" id="esj-reset-warning" data-label="${hasSharedPreferenceStorage ? 'resetWarning' : 'resetLocalWarning'}"></p>
+        <form method="dialog">
+          <button class="btn btn-outline-secondary btn-sm" type="submit" value="cancel" data-label="resetCancel" autofocus></button>
+          <button class="btn btn-danger btn-sm" type="submit" value="reset" data-label="resetConfirm"></button>
+        </form>
+      </div>
+    </dialog>`;
 
   const form = container.querySelector('#esj-export-preferences');
   const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
@@ -142,6 +156,7 @@ export function mountSettingsControls(container, updates) {
   const saveStatus = form.querySelector('[data-save-status]');
   const resetStatus = container.querySelector('[data-reset-status]');
   const resetButton = container.querySelector('[data-reset-preferences]');
+  const resetDialog = container.querySelector('.esj-reset-dialog');
   const checkButton = container.querySelector('[data-check-updates]');
   const updateResult = container.querySelector('[data-update-result]');
   const updateStatus = container.querySelector('[data-update-status]');
@@ -217,6 +232,14 @@ export function mountSettingsControls(container, updates) {
   }
 
   resetButton.addEventListener('click', () => {
+    resetDialog.showModal();
+  });
+
+  resetDialog.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!resetDialog.open) return;
+    resetDialog.close();
+    if (event.submitter?.value !== 'reset') return;
     applyPreferences(defaultPreferences);
     void persistPreferences(defaultPreferences, true);
   });
@@ -239,5 +262,5 @@ export function mountSettingsControls(container, updates) {
     refreshPreferenceStatus();
     refreshUpdateResult();
   });
-  return loadPreferences;
+  return { loadPreferences, closeResetDialog: () => resetDialog.close() };
 }
