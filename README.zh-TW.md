@@ -25,13 +25,6 @@
 
 ## 📦 匯出功能
 
-<p>
-  <img align="right" src="assets/badges/apple-books-recommended-compact.svg" width="150" height="44" alt="Apple Books">
-  推薦使用<br>
-  <strong>Apple&nbsp;Books</strong>
-</p>
-<br clear="all">
-
 | 功能 | 說明 |
 | --- | --- |
 | 章節範圍 | 依目錄順序填寫起始及結束章節，填入相同的數字即可匯出單章。 |
@@ -55,6 +48,11 @@
 | OpenCC + 轉換慣用語 | *姊姊*拿着手机，正在观看一位**著名**作家的**视频**。 |
 
 ## 🖥️ 相容性
+
+<p align="center">
+  推薦使用 <strong>Apple&nbsp;Books</strong><br>
+  <img src="assets/badges/apple-books-recommended-compact.svg" width="140" height="41" alt="Apple Books">
+</p>
 
 | 作業系統 | 瀏覽器 | 腳本管理器 | 測試狀態 |
 | --- | --- | --- | --- |

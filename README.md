@@ -25,13 +25,6 @@
 
 ## 📦 导出功能
 
-<p>
-  <img align="right" src="assets/badges/apple-books-recommended-compact.svg" width="150" height="44" alt="Apple Books">
-  推荐使用<br>
-  <strong>Apple&nbsp;Books</strong>
-</p>
-<br clear="all">
-
 | 功能 | 说明 |
 | --- | --- |
 | 章节范围 | 按目录顺序填写起止位置，两个数字相同即可导出单章。 |
@@ -55,6 +48,11 @@
 | OpenCC + 转换惯用语 | *姊姊*拿着手机，正在观看一位**著名**作家的**视频**。 |
 
 ## 🖥️ 兼容性
+
+<p align="center">
+  推荐使用 <strong>Apple&nbsp;Books</strong><br>
+  <img src="assets/badges/apple-books-recommended-compact.svg" width="140" height="41" alt="Apple Books">
+</p>
 
 | 操作系统 | 浏览器 | 脚本管理器 | 测试状态 |
 | --- | --- | --- | --- |
