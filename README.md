@@ -2,7 +2,7 @@
   <h1>📚 ESJ Helper</h1>
   <p class="hero-tagline">一键导出小说全文 · TXT / EPUB</p>
   <p class="hero-screenshot">
-    <img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/esj-helper-download.webp?v=2.3.1" width="780" alt="ESJ Helper 下载窗口，显示章节范围、OpenCC 转换引擎、惯用语开关与 TXT、EPUB 导出按钮">
+    <img src="assets/esj-helper-download.webp" width="780" alt="ESJ Helper 下载窗口，显示章节范围、OpenCC 转换引擎、惯用语开关与 TXT、EPUB 导出按钮">
   </p>
   <p class="hero-actions">
     <a href="https://sleazyfork.org/zh-CN/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/sleazy-fork.png" width="44%" alt="在 Sleazy Fork 安装"></a>
@@ -23,6 +23,25 @@
 2. 打开 `esjzone.one` 或 `esjzone.cc`（含 www 子域名） 上的小说详情页，点击书籍操作栏里的 **下载／下載**。
 3. 确认书名、作者、章节范围和简繁设置，再选择 **导出 TXT** 或 **导出 EPUB**。
 
+## ⚙️ 个性化设置
+
+通过网站侧栏中的 **ESJ Helper 设置** 或下载窗口中的 **更多设置**，可自定义脚本的使用偏好。
+
+<p align="center">
+  <img src="assets/esj-helper-settings.webp" width="780" alt="ESJ Helper 设置页面">
+</p>
+
+| 功能 | 说明 |
+| --- | --- |
+| 嵌入简介页 | 在 EPUB 中加入保留原排版的书籍简介。 |
+| 嵌入目录页 | 在 EPUB 中加入可跳转的目录页。 |
+| 导出偏好 | 支持默认、自动检测和覆盖三种模式。 |
+| 偏好保存 | 自动保存设置，支持兼容环境下跨镜像共享。 |
+| 检查更新 | 自动检测新版本，也可手动检查。 |
+| 恢复默认设置 | 清除自定义偏好，恢复初始设置。 |
+
+<sub>在线阅读与网络性能功能暂未开放。</sub>
+
 ## 📦 导出功能
 
 | 功能 | 说明 |
@@ -30,7 +49,7 @@
 | 章节范围 | 按目录顺序填写起止位置，两个数字相同即可导出单章。 |
 | 书名与作者 | 自动填入详情页的信息，导出前可编辑。书名也用于命名文件。 |
 | 简繁转换 | 可转换书名、目录标题和正文，支持站内默认引擎和 OpenCC。界面语言跟随站点设置。 |
-| EPUB | 保留篇章和小章节层级，写入书籍信息，并嵌入成功下载的封面和插图。 |
+| EPUB | 支持多级目录、封面、插图、简介页及书内目录。 |
 | TXT | 导出 UTF-8 纯文本，插图显示为文字占位。 |
 
 ## 🔤 简繁转换
