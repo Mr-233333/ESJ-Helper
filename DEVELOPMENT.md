@@ -8,7 +8,7 @@ npm run build
 npm run build:beta
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。beta 构建生成 `ESJ-Helper.beta.user.js`，2.4.1 发布前的兼容性验收版本为 `2.4.1-beta.1`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建两份产物。两种构建都只写本地文件。构建时同时校验独立脚本语法和 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。beta 构建生成 `ESJ-Helper.beta.user.js`，当前验收版本为 `2.4.2-beta.1`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建两份产物。两种构建都只写本地文件。构建时同时校验独立脚本语法和 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
@@ -39,9 +39,9 @@ npm run build:beta
 
 1. 选择不转换，填写第 5–7 项。核对选区从「第三話：轉生女兒身？」到「第五話：情債2」。如果网站调整目录编号，按章名重新定位这三章。
 2. 分别导出 TXT 和 EPUB。核对三章正文齐全、顺序一致，且没有章节下载失败的占位。TXT 保持 UTF-8 BOM。
-3. 打开 EPUB，核对第四、第五话都在「《情債》」下，并能从目录跳到第一章和最后一章。对该文件运行下方的 EPUBCheck。
+3. 打开 EPUB，从阅读器侧栏的「目录」跳到书内目录页。核对第四、第五话都在「《情債》」下，并能从目录跳到所选范围的首章和末章。对该文件运行下方的 EPUBCheck。
 
-云端 Chromium 可用这本书复测真实页面和章节下载。Tampermonkey、Via、Safari Userscripts 的实际注入与保存，以及跨域封面、插图和苹果图书的阅读表现，继续在相应的设备和阅读器上检查。需要登录的章节另用登录会话验收。
+云端 Chromium 使用这本书复测真实页面和章节下载。云端测试可用仅允许访问样本封面地址的跨域请求适配器，核对实际封面是否写入 EPUB。Tampermonkey、Via、Safari Userscripts 的实际注入与保存，以及跨域封面、插图和苹果图书的阅读表现，继续在相应的设备和阅读器上检查。需要登录的章节另用登录会话验收。
 
 ### EPUBCheck
 

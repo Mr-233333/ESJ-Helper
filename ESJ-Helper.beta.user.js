@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.1-beta.1
+// @version      2.4.2-beta.1
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -154,7 +154,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.1-beta.1";
+  var SCRIPT_VERSION = "2.4.2-beta.1";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -1147,18 +1147,20 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   // src/export/epub/documents.js
   var COVER_IMAGE = { id: "cover-image", href: "images/cover.jpg", type: "image/jpeg" };
   var COVER_PAGE = { id: "cover-page", href: "cover.xhtml", title: "封面" };
-  var CONTENTS = { id: "contents", href: "contents.xhtml", title: "目录" };
-  function contentsXhtml(navigation, language) {
+  var CONTENTS = { id: "contents", href: "contents.xhtml" };
+  function contentsXhtml(navigation, title, language) {
     function list(items) {
       return "<ol>" + items.map(
-        (item) => `<li><a href="${escapeXml(item.href)}">${escapeXml(item.title)}</a>` + (item.children ? list(item.children) : "") + "</li>"
+        (item) => (
+          // 阅读器侧栏可以跳到目录页。书内列表不显示指向自身的条目。
+          `<li${item.id === CONTENTS.id ? ' hidden="hidden"' : ""}><a href="${escapeXml(item.href)}">${escapeXml(item.title)}</a>` + (item.children ? list(item.children) : "") + "</li>"
+        )
       ).join("") + "</ol>";
     }
-    const title = language === "zh-Hant" ? "目錄" : "目录";
     return `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXml(language)}">
-<head><title>${title}</title></head>
-<body><nav epub:type="toc"><h1>${title}</h1>${list(navigation)}</nav></body>
+<head><title>${escapeXml(title)}</title></head>
+<body><nav epub:type="toc"><h1>${escapeXml(title)}</h1>${list(navigation)}</nav></body>
 </html>`;
   }
   function containerXml() {
@@ -1581,10 +1583,11 @@ ${navPoints}  </navMap>
       chapterItems.push({ id: "chapter" + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
     });
     const coverPages = cover.data ? [COVER_PAGE] : [];
-    const documents = [...coverPages, CONTENTS, ...chapterItems];
+    const contents = { ...CONTENTS, title: book.language === "zh-Hant" ? "目錄" : "目录" };
+    const documents = [...coverPages, contents, ...chapterItems];
     const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
-    const navigation = buildEpubNavigation([...coverPages, ...chapterItems], convert);
-    zip.add("OEBPS/" + CONTENTS.href, utf8.encode(contentsXhtml(navigation, book.language)));
+    const navigation = buildEpubNavigation(documents, convert);
+    zip.add("OEBPS/" + contents.href, utf8.encode(contentsXhtml(navigation, contents.title, book.language)));
     zip.add("OEBPS/toc.ncx", utf8.encode(ncxXml(uid, book.title, navigation)));
     zip.add("OEBPS/package.opf", utf8.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
     const blob = zip.generate();

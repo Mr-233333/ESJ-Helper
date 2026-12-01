@@ -90,10 +90,11 @@ export async function exportEpub(chapters, book, convert, setProgress) {
   });
 
   const coverPages = cover.data ? [COVER_PAGE] : [];
-  const documents = [...coverPages, CONTENTS, ...chapterItems];
+  const contents = { ...CONTENTS, title: book.language === 'zh-Hant' ? '目錄' : '目录' };
+  const documents = [...coverPages, contents, ...chapterItems];
   const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
-  const navigation = buildEpubNavigation([...coverPages, ...chapterItems], convert);
-  zip.add('OEBPS/' + CONTENTS.href, utf8.encode(contentsXhtml(navigation, book.language)));
+  const navigation = buildEpubNavigation(documents, convert);
+  zip.add('OEBPS/' + contents.href, utf8.encode(contentsXhtml(navigation, contents.title, book.language)));
   zip.add('OEBPS/toc.ncx', utf8.encode(ncxXml(uid, book.title, navigation)));
   zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
 

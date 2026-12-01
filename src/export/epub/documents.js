@@ -1,20 +1,20 @@
 export const COVER_IMAGE = { id: 'cover-image', href: 'images/cover.jpg', type: 'image/jpeg' };
 export const COVER_PAGE = { id: 'cover-page', href: 'cover.xhtml', title: '封面' };
 
-export const CONTENTS = { id: 'contents', href: 'contents.xhtml', title: '目录' };
+export const CONTENTS = { id: 'contents', href: 'contents.xhtml' };
 
-export function contentsXhtml(navigation, language) {
+export function contentsXhtml(navigation, title, language) {
   function list(items) {
     return '<ol>' + items.map(item =>
-      `<li><a href="${escapeXml(item.href)}">${escapeXml(item.title)}</a>` +
+      // 阅读器侧栏可以跳到目录页。书内列表不显示指向自身的条目。
+      `<li${item.id === CONTENTS.id ? ' hidden="hidden"' : ''}><a href="${escapeXml(item.href)}">${escapeXml(item.title)}</a>` +
       (item.children ? list(item.children) : '') + '</li>'
     ).join('') + '</ol>';
   }
-  const title = language === 'zh-Hant' ? '目錄' : '目录';
   return `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXml(language)}">
-<head><title>${title}</title></head>
-<body><nav epub:type="toc"><h1>${title}</h1>${list(navigation)}</nav></body>
+<head><title>${escapeXml(title)}</title></head>
+<body><nav epub:type="toc"><h1>${escapeXml(title)}</h1>${list(navigation)}</nav></body>
 </html>`;
 }
 
