@@ -57,7 +57,7 @@ java -jar /path/to/epubcheck/epubcheck.jar "/path/to/export.epub"
 
 ## README 徽章
 
-`scripts/update-badges.mjs` 从 `src/userscript-header.txt` 的正式 `@version` 和 [Sleazy Fork JSON API](https://sleazyfork.org/zh-CN/scripts/606727.json) 的 `total_installs` 读取数据。运行 `npm ci` 安装锁定的 PNG 编解码依赖。Actions 使用 Node.js 24.11.1。
+`scripts/update-badges.mjs` 从 `src/userscript-header.txt` 的正式 `@version` 和 [Sleazy Fork JSON API](https://api.sleazyfork.org/scripts/606727.json) 的 `total_installs` 读取数据。运行 `npm ci` 安装锁定的 PNG 编解码依赖。Actions 使用 Node.js 24.11.1。
 
 ```sh
 npm run badges:update

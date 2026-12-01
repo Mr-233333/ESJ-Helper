@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 const assetDir = new URL('../assets/badges/', import.meta.url);
 const templateDir = new URL('./badges/', import.meta.url);
 const header = new URL('../src/userscript-header.txt', import.meta.url);
-const installsUrl = 'https://sleazyfork.org/zh-CN/scripts/606727.json';
+const installsUrl = 'https://api.sleazyfork.org/scripts/606727.json';
 const digits = '0123456789.';
 const glyphWidth = 23;
 const glyphHeight = 24;
