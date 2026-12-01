@@ -30,13 +30,18 @@ function readUpdateCache() {
   return { version: null, nextCheck: 0 };
 }
 
-export function createUpdateChecker(onChange) {
+export function createUpdateChecker() {
   let updateState = readUpdateCache();
   let updateRequest;
+  const listeners = new Set();
+
+  function notify() {
+    for (const listener of listeners) listener();
+  }
 
   function saveUpdateCheck(version, interval) {
     updateState = { version, nextCheck: Date.now() + interval };
-    onChange();
+    notify();
     try {
       localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(updateState));
     } catch { /* The in-memory result still applies to this page. */ }
@@ -65,12 +70,12 @@ export function createUpdateChecker(onChange) {
   function autoCheckUpdate() {
     const cached = readUpdateCache();
     if (cached.nextCheck > updateState.nextCheck) updateState = cached;
-    onChange();
+    notify();
     if (!document.hidden && Date.now() >= updateState.nextCheck) checkPublishedVersion().catch(() => {});
   }
 
   function hasUpdate() {
     return !!updateState.version && compareVersions(SCRIPT_VERSION, updateState.version) < 0;
   }
-  return { checkPublishedVersion, autoCheckUpdate, hasUpdate };
+  return { checkPublishedVersion, autoCheckUpdate, hasUpdate, subscribe: listener => listeners.add(listener) };
 }

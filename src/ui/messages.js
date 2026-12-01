@@ -31,6 +31,7 @@ export const translations = {
   originalUnavailable: ['部分原始標題無法取得，將使用目前網頁標題。', '部分原始标题无法获取，将使用当前网页标题。'],
   noConverter: ['暫時無法使用站內簡繁轉換，請重新整理頁面後再試。', '暂时无法使用站内简繁转换，请刷新页面后再试。'],
   loadingOpenCC: ['正在載入 OpenCC…', '正在加载 OpenCC…'],
+  detectingPreferences: ['正在偵測原文簡繁…', '正在检测原文简繁…'],
   noOpenCC: ['無法載入 OpenCC，請重試匯出或改用預設轉換引擎。', '无法加载 OpenCC，请重试导出或改用默认转换引擎。'],
   preparing: ['準備下載…', '准备下载…'],
   chapterProgress: ['正在下載章節（已處理 {0} / {1}）', '正在下载章节（已处理 {0} / {1}）'],

@@ -6,7 +6,7 @@ import { downloadImage, prepareChapterImage, loadBookCover, MIME } from './image
 import { CONTENTS, NAVIGATION, tocXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml } from './documents.js';
 import { ZipWriter, utf8 } from './zip.js';
 
-export async function exportEpub(chapters, book, convert, setProgress, contentsLanguage) {
+export async function exportEpub(chapters, book, convert, setProgress, contentsLanguage, embedContents) {
   const coverPromise = loadBookCover();
   const imgCounter = { n: 0 };
   const imgMap = {};   // url -> id
@@ -89,15 +89,15 @@ export async function exportEpub(chapters, book, convert, setProgress, contentsL
     chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
   });
 
-  const coverPages = cover.data ? [COVER_PAGE] : [];
+  const documents = cover.data ? [COVER_PAGE] : [];
   const contentsTitle = (await contentsLanguage) === 'zh-Hant' ? '目錄' : '目录';
-  const contents = { ...CONTENTS, title: contentsTitle };
-  const documents = [...coverPages, contents, ...chapterItems];
+  if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
+  documents.push(...chapterItems);
   const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
   const navigation = buildEpubNavigation(documents, convert);
   // 侧栏导航单独存档，「目录」入口指向阅读顺序中的普通页面。
-  zip.add('OEBPS/' + contents.href, utf8.encode(tocXhtml(navigation, contents.title, book.language)));
-  zip.add('OEBPS/' + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contents.title, book.language, { navigationDocument: true })));
+  if (embedContents) zip.add('OEBPS/' + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
+  zip.add('OEBPS/' + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language, { navigationDocument: true })));
   zip.add('OEBPS/toc.ncx', utf8.encode(ncxXml(uid, book.title, navigation)));
   zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
 

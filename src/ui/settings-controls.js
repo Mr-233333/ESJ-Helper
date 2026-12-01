@@ -1,0 +1,187 @@
+import { readPreferences, savePreferences } from '../preferences.js';
+import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
+import { SCRIPT_VERSION } from '../updates.js';
+import { translations } from './messages.js';
+import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js';
+
+const labels = {
+  ...translations,
+  exportSection: ['下載匯出', '下载导出'],
+  embedContents: ['嵌入目錄頁', '嵌入目录页'],
+  contentsHint: ['在 EPUB 正文前加入可跳轉的目錄頁。', '在 EPUB 正文前加入可跳转的目录页。'],
+  exportPreferences: ['匯出偏好', '导出偏好'],
+  defaultMode: ['預設（不啟用）', '默认（不启用）'],
+  overrideMode: ['覆寫', '覆盖'],
+  autoMode: ['自動偵測', '自动检测'],
+  defaultHint: ['使用下載視窗的預設選項。', '使用下载窗口的默认选项。'],
+  overrideHint: ['每次開啟下載視窗時套用下方選項。', '每次打开下载窗口时应用下方选项。'],
+  autoHint: ['原文的簡繁與網站目前的語言不同時，套用下方選項。', '原文的简繁与网站当前的语言不同时，应用下方选项。'],
+  exportLanguage: ['匯出語言', '导出语言'],
+  readingSection: ['線上閱讀', '在线阅读'],
+  readingMode: ['閱讀轉換模式', '阅读转换模式'],
+  networkSection: ['網路效能', '网络性能'],
+  speed: ['下載速度', '下载速度'],
+  economy: ['省資源', '省资源'],
+  standard: ['預設', '默认'],
+  faster: ['更快', '更快'],
+  unavailable: ['暫未開放', '暂未开放'],
+  updateSection: ['檢查更新', '检查更新'],
+  installed: ['目前版本', '当前版本'],
+  viewUpdate: ['查看新版', '查看新版'],
+  saveFailed: ['無法儲存偏好，目前只在這個頁面生效。', '无法保存偏好，目前只在这个页面生效。'],
+};
+
+function modeOptions(name) {
+  return ['default', 'override', 'auto'].map(mode => `<label>
+    <input name="${name}" type="radio" value="${mode}" ${mode === 'default' ? 'checked' : ''}>
+    <span data-label="${mode}Mode"></span>
+  </label>`).join('');
+}
+
+export function mountSettingsControls(container, updates) {
+  container.innerHTML = `
+    <section class="card esj-settings-card" aria-labelledby="esj-export-heading">
+      <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
+      <div class="card-body">
+        <form id="esj-export-preferences">
+          <label class="esj-setting-row">
+            <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
+            <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
+          </label>
+          <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
+            <legend data-label="exportPreferences"></legend>
+            <div class="esj-setting-modes">${modeOptions('exportMode')}</div>
+            <p class="esj-setting-hint" id="esj-export-mode-hint"></p>
+            <fieldset class="esj-setting-options" aria-label="" data-option-group>
+              <label class="esj-setting-row">
+                <span data-label="exportLanguage"></span>
+                <select class="form-control" name="script">
+                  <option value="original" data-label="original"></option>
+                  <option value="simplified" data-label="simplified"></option>
+                  <option value="traditional" data-label="traditional"></option>
+                </select>
+              </label>
+              <label class="esj-setting-row">
+                <span data-label="engines"></span>
+                <select class="form-control" name="engine">
+                  <option value="site" data-label="siteEngine"></option>
+                  <option value="opencc">OpenCC</option>
+                  <option value="fanhuaji" data-label="fanhuajiEngine" disabled></option>
+                </select>
+              </label>
+              <label class="esj-setting-row" data-idioms-row>
+                <span data-label="convertIdioms"></span>
+                <input name="idioms" class="esj-setting-switch" type="checkbox" role="switch">
+              </label>
+            </fieldset>
+          </fieldset>
+          <p class="esj-setting-hint" role="status" data-save-status></p>
+        </form>
+      </div>
+    </section>
+    <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-reading-heading">
+      <div class="card-header"><h2 class="h6" id="esj-reading-heading" data-label="readingSection"></h2></div>
+      <div class="card-body">
+        <fieldset aria-label="" data-reading-modes disabled>
+          <div class="esj-setting-modes">${modeOptions('readingMode')}</div>
+        </fieldset>
+        <p class="esj-setting-hint mb-0" data-label="unavailable"></p>
+      </div>
+    </section>
+    <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-network-heading">
+      <div class="card-header"><h2 class="h6" id="esj-network-heading" data-label="networkSection"></h2></div>
+      <div class="card-body">
+        <label class="esj-setting-row">
+          <span data-label="speed"></span>
+          <select class="form-control" disabled>
+            <option data-label="economy"></option>
+            <option data-label="standard" selected></option>
+            <option data-label="faster"></option>
+          </select>
+        </label>
+        <p class="esj-setting-hint mb-0" data-label="unavailable"></p>
+      </div>
+    </section>
+    <section class="card esj-settings-card" aria-labelledby="esj-updates-heading">
+      <div class="card-header"><h2 class="h6" id="esj-updates-heading" data-label="updateSection"></h2></div>
+      <div class="card-body">
+        <div class="esj-setting-row">
+          <span><span data-label="installed"></span> <strong>V${SCRIPT_VERSION}</strong></span>
+          <button class="btn btn-primary btn-sm" type="button" data-check-updates data-label="updateSection"></button>
+        </div>
+        <div class="esj-setting-hint" role="status" data-update-result hidden>
+          <span data-update-status></span>
+          <a target="_blank" rel="noopener noreferrer" data-update-link data-label="viewUpdate" hidden></a>
+        </div>
+      </div>
+    </section>`;
+
+  const form = container.querySelector('#esj-export-preferences');
+  const { embedContents, exportMode, script, engine, idioms } = form.elements;
+  const modeHint = form.querySelector('#esj-export-mode-hint');
+  const options = form.querySelector('[data-option-group]');
+  const saveStatus = form.querySelector('[data-save-status]');
+  const checkButton = container.querySelector('[data-check-updates]');
+  const updateResult = container.querySelector('[data-update-result]');
+  const updateStatus = container.querySelector('[data-update-status]');
+  const updateLink = container.querySelector('[data-update-link]');
+  let languageIndex = 0;
+  let saveFailed = false;
+  let updateMessage;
+
+  function refreshExportOptions() {
+    const original = script.value === 'original';
+    options.disabled = exportMode.value === 'default';
+    engine.disabled = original;
+    idioms.closest('[data-idioms-row]').hidden = engine.value !== 'opencc' || original;
+    modeHint.textContent = labels[exportMode.value + 'Hint'][languageIndex];
+    saveStatus.textContent = saveFailed ? labels.saveFailed[languageIndex] : '';
+  }
+
+  form.addEventListener('change', () => {
+    saveFailed = !savePreferences({
+      embedContents: embedContents.checked,
+      exportMode: exportMode.value,
+      script: script.value,
+      engine: engine.value,
+      idioms: idioms.checked,
+    });
+    refreshExportOptions();
+  });
+
+  function refreshUpdateResult() {
+    updateStatus.textContent = updateMessage?.message[languageIndex] ?? '';
+    updateLink.href = updatePageUrl(languageIndex === 1);
+    updateLink.hidden = updateMessage?.available !== true;
+    updateResult.hidden = !updateMessage;
+  }
+
+  checkButton.addEventListener('click', async () => {
+    checkButton.disabled = true;
+    updateMessage = { message: updatePending };
+    refreshUpdateResult();
+    updateMessage = await checkForUpdate(updates);
+    checkButton.disabled = false;
+    refreshUpdateResult();
+  });
+
+  function loadPreferences() {
+    const preferences = readPreferences();
+    embedContents.checked = preferences.embedContents;
+    exportMode.value = preferences.exportMode;
+    script.value = preferences.script;
+    engine.value = preferences.engine;
+    idioms.checked = preferences.idioms;
+    refreshExportOptions();
+  }
+
+  observeInterfaceLanguage(() => {
+    languageIndex = readInterfaceLanguage() === 'zh-Hans' ? 1 : 0;
+    for (const node of container.querySelectorAll('[data-label]')) node.textContent = labels[node.dataset.label][languageIndex];
+    options.setAttribute('aria-label', labels.exportPreferences[languageIndex]);
+    container.querySelector('[data-reading-modes]').setAttribute('aria-label', labels.readingMode[languageIndex]);
+    refreshExportOptions();
+    refreshUpdateResult();
+  });
+  return loadPreferences;
+}

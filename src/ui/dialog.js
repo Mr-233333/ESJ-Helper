@@ -5,6 +5,7 @@ import { collectChapters, getBookInfo, readOriginalDetail, selectChapters } from
 import { getConverter } from '../conversion/converter.js';
 import { isOpenCCLoaded } from '../conversion/opencc.js';
 import { detectOriginalScript } from '../conversion/detect.js';
+import { defaultPreferences, readPreferences } from '../preferences.js';
 import { exportTxt } from '../export/txt.js';
 import { exportEpub } from '../export/epub/index.js';
 
@@ -23,6 +24,8 @@ export function mountDownloadDialog(actions) {
   let previewRequest = 0;
   let detectionRequest = 0;
   let detectionTimer;
+  let preferences;
+  let manualConversion;
   let busy = false;
   let locale;
   let statusMessage = () => '';
@@ -100,7 +103,9 @@ export function mountDownloadDialog(actions) {
     setOriginalLabel('originalPending');
     detectionTimer = setTimeout(async () => {
       const result = await detectRangeScript(range);
-      if (dialog.open && request === detectionRequest) setOriginalLabel(result);
+      if (!dialog.open || request !== detectionRequest) return;
+      setOriginalLabel(result);
+      if (!busy && applyAutomaticPreferences(result)) void previewTitle();
     }, 250);
   }
 
@@ -120,6 +125,21 @@ export function mountDownloadDialog(actions) {
     idiomsOption.closest('label').hidden = engineOptions.value !== 'opencc';
   }
 
+  function applyConversionOptions({ script, engine, idioms }) {
+    const changed = scriptOption.value !== script || engineOptions.value !== engine || idiomsOption.checked !== idioms;
+    scriptOption.value = script;
+    engineOptions.value = engine;
+    idiomsOption.checked = idioms;
+    updateEngineControls();
+    return changed;
+  }
+
+  function applyAutomaticPreferences(result) {
+    if (preferences.exportMode !== 'auto' || manualConversion) return false;
+    const detectedLanguage = detectedLanguageCodes[result];
+    return applyConversionOptions(detectedLanguage && detectedLanguage !== locale ? preferences : defaultPreferences);
+  }
+
   function readSelectedConverter() {
     const engine = engineOptions.value;
     return getConverter(scriptOption.value, engine, idiomsOption.checked,
@@ -131,7 +151,9 @@ export function mountDownloadDialog(actions) {
     syncInterface();
     catalog = collectChapters();
     form.reset();
-    updateEngineControls();
+    preferences = readPreferences();
+    manualConversion = false;
+    applyConversionOptions(preferences.exportMode === 'override' ? preferences : defaultPreferences);
     showBookDetails(getBookInfo());
     const total = catalog.chapters.length;
     setStatus(total ? undefined : () => text('noChapters'), !total);
@@ -151,6 +173,7 @@ export function mountDownloadDialog(actions) {
       fields.disabled = !catalog.chapters.length;
       setStatus(missing ? () => text('originalUnavailable') : undefined);
     }
+    if (preferences.exportMode === 'override' && scriptOption.value !== 'original') void previewTitle();
     detectSelectedRange();
   });
 
@@ -188,7 +211,10 @@ export function mountDownloadDialog(actions) {
   }
 
   form.addEventListener('change', event => {
-    if (['script', 'engine', 'idioms'].includes(event.target.name)) previewTitle();
+    if (['script', 'engine', 'idioms'].includes(event.target.name)) {
+      manualConversion = true;
+      void previewTitle();
+    }
   });
 
   form.addEventListener('submit', async event => {
@@ -212,6 +238,14 @@ export function mountDownloadDialog(actions) {
     close.disabled = true;
     setStatus(() => text('preparing'));
     try {
+      let detected;
+      if (preferences.exportMode === 'auto' && !manualConversion) {
+        setStatus(() => text('detectingPreferences'));
+        detected = await detectRangeScript(range);
+        setOriginalLabel(detected);
+        applyAutomaticPreferences(detected);
+        setStatus(() => text('preparing'));
+      }
       const script = scriptOption.value;
       const convert = await readSelectedConverter();
       const exportBook = { title: convert ? convert(title) : title, author: authorInput.value.trim(), language: languageCodes[script] };
@@ -220,11 +254,11 @@ export function mountDownloadDialog(actions) {
       const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? 'txt' : 'epub');
       const interfaceLanguage = locale;
       const contentsLanguage = !txt && script === 'original'
-        ? detectRangeScript(range).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
+        ? Promise.resolve(detected ?? detectRangeScript(range)).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
         : exportBook.language;
       const info = txt
         ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress)
-        : await exportEpub(selection, exportBook, convert, setProgress, contentsLanguage);
+        : await exportEpub(selection, exportBook, convert, setProgress, contentsLanguage, preferences.embedContents);
       setStatus(() => [
         txt ? text('doneTxt') : text('doneEpub', info.images),
         !txt && text(info.coverStatus),

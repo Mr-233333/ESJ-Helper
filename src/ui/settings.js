@@ -1,8 +1,9 @@
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
-import { SCRIPT_VERSION, createUpdateChecker } from '../updates.js';
+import { SCRIPT_VERSION } from '../updates.js';
 import { loadOpenCC } from '../conversion/opencc.js';
+import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js';
 
-export function mountSettingsFooter() {
+export function mountSettingsFooter(updates) {
   const panel = document.querySelector('.customizer .customizer-body');
   const toggle = panel?.parentElement.querySelector('.customizer-toggle');
   if (!toggle || document.getElementById('esj-helper-settings')) return;
@@ -87,7 +88,7 @@ export function mountSettingsFooter() {
   const controls = [diagnostics, checkUpdate];
   let renderResult;
   let showUpdateLink = false;
-  const updates = createUpdateChecker(refreshUpdateIndicators);
+  updates.subscribe(refreshUpdateIndicators);
 
   function refreshUpdateIndicators() {
     const hasUpdate = updates.hasUpdate();
@@ -105,7 +106,7 @@ export function mountSettingsFooter() {
     diagnostics.textContent = simplified ? '诊断' : '診斷';
     refreshUpdateIndicators();
     if (renderResult) resultText.textContent = renderResult(simplified);
-    updateLink.href = `https://sleazyfork.org/${simplified ? 'zh-CN' : 'zh-TW'}/scripts/606727`;
+    updateLink.href = updatePageUrl(simplified);
     updateLink.hidden = !showUpdateLink;
   }
 
@@ -134,21 +135,11 @@ export function mountSettingsFooter() {
   ));
 
   checkUpdate.addEventListener('click', () => runCheck(
-    simple => simple ? '正在检查更新…' : '正在檢查更新…',
+    simple => updatePending[Number(simple)],
     async () => {
-      try {
-        const { version, comparison } = await updates.checkPublishedVersion();
-        if (comparison < 0) {
-          showUpdateLink = true;
-          return simple => simple ? `发现新版本 V${version}。` : `發現新版本 V${version}。`;
-        }
-        if (comparison > 0) {
-          return simple => simple ? `最新发布版为 V${version}，当前版本较新。` : `最新發佈版為 V${version}，目前版本較新。`;
-        }
-        return simple => simple ? '当前已是最新版本。' : '目前已是最新版本。';
-      } catch {
-        return simple => simple ? '无法检查更新，请稍后重试。' : '無法檢查更新，請稍後重試。';
-      }
+      const { message, available } = await checkForUpdate(updates);
+      showUpdateLink = available === true;
+      return simple => message[Number(simple)];
     }
   ));
 

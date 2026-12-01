@@ -2,10 +2,12 @@ import { mountSettingsFooter } from './ui/settings.js';
 import { mountSettingsPage } from './ui/settings-page.js';
 import { mountDownloadDialog } from './ui/dialog.js';
 import { loadOpenCC } from './conversion/opencc.js';
+import { createUpdateChecker } from './updates.js';
 
 function main() {
-  mountSettingsFooter();
-  mountSettingsPage();
+  const updates = createUpdateChecker();
+  mountSettingsFooter(updates);
+  mountSettingsPage(updates);
   if (!location.pathname.startsWith('/detail/')) return;
 
   const actions = document.querySelector('.book-detail .sp-buttons');

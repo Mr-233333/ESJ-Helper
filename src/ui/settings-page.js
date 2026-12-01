@@ -1,4 +1,5 @@
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
+import { mountSettingsControls } from './settings-controls.js';
 
 const settingsHash = '#esj-helper-settings-view';
 const settingsPageId = 'esj-helper-settings-page';
@@ -34,7 +35,7 @@ function addSettingsEntry(menu, mobile) {
   return { item, link, label: mobile ? link : span, activeItems };
 }
 
-export function mountSettingsPage() {
+export function mountSettingsPage(updates) {
   const content = document.querySelector('body > .offcanvas-wrapper');
   if (!content || document.getElementById(settingsPageId)) return;
 
@@ -52,12 +53,7 @@ export function mountSettingsPage() {
         <h1 id="esj-helper-settings-title" tabindex="-1"></h1>
       </div></div>
     </div>
-    <section class="container padding-bottom-3x" aria-labelledby="esj-helper-advanced-title">
-      <div class="card">
-        <div class="card-header"><h2 id="esj-helper-advanced-title" class="h6"></h2></div>
-        <div class="card-body"><p class="mb-0"></p></div>
-      </div>
-    </section>`;
+    <div class="container padding-bottom-3x esj-settings-panels"></div>`;
   page.setAttribute('aria-labelledby', 'esj-helper-settings-title');
   content.append(page);
 
@@ -68,10 +64,45 @@ export function mountSettingsPage() {
     body.${settingsOpen} > .navbar > .customizer-backdrop,
     body.${settingsOpen} > .scroll-to-top-btn,
     body.${settingsOpen} > .scroll-to-end-btn,
-    #${settingsPageId}[hidden] { display: none !important; }
+    #${settingsPageId}[hidden],
+    #${settingsPageId} [hidden] { display: none !important; }
 
     #${settingsPageId} .page-title { margin-bottom: 32px; }
-    #${settingsPageId} .card-body { padding-inline: 1.25rem; }
+    #${settingsPageId} .esj-settings-panels { max-width: 830px; }
+    #${settingsPageId} .esj-settings-card + .esj-settings-card { margin-top: 16px; }
+    #${settingsPageId} .card-body { padding: 1rem 1.25rem; }
+    #${settingsPageId} .esj-settings-card fieldset { min-width: 0; }
+    #${settingsPageId} .esj-settings-unavailable .card-header h2,
+    #${settingsPageId} .esj-settings-unavailable .card-body,
+    #${settingsPageId} .esj-setting-options:disabled { color: #677580; }
+    #${settingsPageId} .esj-setting-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
+    }
+    #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
+    #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
+    #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
+    #${settingsPageId} .esj-export-choices { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e1e7ec; }
+    #${settingsPageId} .esj-export-choices legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
+    #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
+    #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+    #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
+    #${settingsPageId} .esj-setting-modes input { margin: 0; accent-color: #0da9ef; }
+    #${settingsPageId} .esj-setting-hint { margin: 6px 0 12px; color: #677580; font-size: .875rem; }
+    #${settingsPageId} .esj-setting-hint:empty { display: none; }
+    #${settingsPageId} [data-update-result] { margin-bottom: 0; }
+    #${settingsPageId} [data-update-link] { margin-inline-start: .5em; }
+    #${settingsPageId} .esj-setting-switch {
+      -webkit-appearance: none; appearance: none; position: relative; flex: 0 0 38px;
+      width: 38px; height: 22px; margin: 0; background: #75838e; border: 0; border-radius: 11px; cursor: pointer;
+    }
+    #${settingsPageId} .esj-setting-switch::before {
+      position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+      background: #fff; border-radius: 50%; content: '';
+    }
+    #${settingsPageId} .esj-setting-switch:checked { background: #087dab; }
+    #${settingsPageId} .esj-setting-switch:checked::before { transform: translateX(16px); }
+    #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
+    #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
     .site-menu a.esj-helper-settings-link,
     .offcanvas-menu a.esj-helper-settings-link {
       text-transform: none;
@@ -81,8 +112,7 @@ export function mountSettingsPage() {
   document.head.append(css);
 
   const heading = page.querySelector('h1');
-  const advanced = page.querySelector('h2');
-  const empty = page.querySelector('p');
+  const loadPreferences = mountSettingsControls(page.querySelector('.esj-settings-panels'), updates);
   let previousTitle;
 
   observeInterfaceLanguage(() => {
@@ -90,8 +120,6 @@ export function mountSettingsPage() {
     const simplified = language === 'zh-Hans';
     page.lang = language;
     heading.textContent = simplified ? 'ESJ Helper 设置' : 'ESJ Helper 設定';
-    advanced.textContent = simplified ? '高级设置' : '進階設定';
-    empty.textContent = simplified ? '暂无可配置的选项。' : '暫無可設定的選項。';
     for (const { link, label } of entries) {
       link.lang = language;
       label.textContent = heading.textContent;
@@ -112,6 +140,7 @@ export function mountSettingsPage() {
       else link.removeAttribute('aria-current');
     }
     if (showSettings) {
+      loadPreferences();
       previousTitle = document.title;
       document.title = heading.textContent + ' - ESJ Zone';
       closeMobileMenu();

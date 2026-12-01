@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.3-beta.1
+// @version      2.4.3-beta.2
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -154,7 +154,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.3-beta.1";
+  var SCRIPT_VERSION = "2.4.3-beta.2";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -181,12 +181,16 @@
     }
     return { version: null, nextCheck: 0 };
   }
-  function createUpdateChecker(onChange) {
+  function createUpdateChecker() {
     let updateState = readUpdateCache();
     let updateRequest;
+    const listeners = /* @__PURE__ */ new Set();
+    function notify() {
+      for (const listener of listeners) listener();
+    }
     function saveUpdateCheck(version, interval) {
       updateState = { version, nextCheck: Date.now() + interval };
-      onChange();
+      notify();
       try {
         localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(updateState));
       } catch {
@@ -217,14 +221,14 @@
     function autoCheckUpdate() {
       const cached = readUpdateCache();
       if (cached.nextCheck > updateState.nextCheck) updateState = cached;
-      onChange();
+      notify();
       if (!document.hidden && Date.now() >= updateState.nextCheck) checkPublishedVersion().catch(() => {
       });
     }
     function hasUpdate() {
       return !!updateState.version && compareVersions(SCRIPT_VERSION, updateState.version) < 0;
     }
-    return { checkPublishedVersion, autoCheckUpdate, hasUpdate };
+    return { checkPublishedVersion, autoCheckUpdate, hasUpdate, subscribe: (listener) => listeners.add(listener) };
   }
 
   // src/conversion/opencc.js
@@ -321,8 +325,28 @@
     return Boolean(openCCLibrary);
   }
 
+  // src/ui/update-status.js
+  var updatePending = ["正在檢查更新…", "正在检查更新…"];
+  function updatePageUrl(simplified) {
+    return `https://sleazyfork.org/${simplified ? "zh-CN" : "zh-TW"}/scripts/606727`;
+  }
+  async function checkForUpdate(updates) {
+    try {
+      const { version, comparison } = await updates.checkPublishedVersion();
+      if (comparison < 0) {
+        return { message: [`發現新版本 V${version}。`, `发现新版本 V${version}。`], available: true };
+      }
+      if (comparison > 0) {
+        return { message: [`最新發佈版為 V${version}，目前版本較新。`, `最新发布版为 V${version}，当前版本较新。`] };
+      }
+      return { message: ["目前已是最新版本。", "当前已是最新版本。"] };
+    } catch {
+      return { message: ["無法檢查更新，請稍後重試。", "无法检查更新，请稍后重试。"] };
+    }
+  }
+
   // src/ui/settings.js
-  function mountSettingsFooter() {
+  function mountSettingsFooter(updates) {
     const panel = document.querySelector(".customizer .customizer-body");
     const toggle = panel?.parentElement.querySelector(".customizer-toggle");
     if (!toggle || document.getElementById("esj-helper-settings")) return;
@@ -404,7 +428,7 @@
     const controls = [diagnostics, checkUpdate];
     let renderResult;
     let showUpdateLink = false;
-    const updates = createUpdateChecker(refreshUpdateIndicators);
+    updates.subscribe(refreshUpdateIndicators);
     function refreshUpdateIndicators() {
       const hasUpdate = updates.hasUpdate();
       const simplified = footer.lang === "zh-Hans";
@@ -420,7 +444,7 @@
       diagnostics.textContent = simplified ? "诊断" : "診斷";
       refreshUpdateIndicators();
       if (renderResult) resultText.textContent = renderResult(simplified);
-      updateLink.href = `https://sleazyfork.org/${simplified ? "zh-CN" : "zh-TW"}/scripts/606727`;
+      updateLink.href = updatePageUrl(simplified);
       updateLink.hidden = !showUpdateLink;
     }
     async function runCheck(pending, work) {
@@ -450,27 +474,278 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       }
     ));
     checkUpdate.addEventListener("click", () => runCheck(
-      (simple) => simple ? "正在检查更新…" : "正在檢查更新…",
+      (simple) => updatePending[Number(simple)],
       async () => {
-        try {
-          const { version, comparison } = await updates.checkPublishedVersion();
-          if (comparison < 0) {
-            showUpdateLink = true;
-            return (simple) => simple ? `发现新版本 V${version}。` : `發現新版本 V${version}。`;
-          }
-          if (comparison > 0) {
-            return (simple) => simple ? `最新发布版为 V${version}，当前版本较新。` : `最新發佈版為 V${version}，目前版本較新。`;
-          }
-          return (simple) => simple ? "当前已是最新版本。" : "目前已是最新版本。";
-        } catch {
-          return (simple) => simple ? "无法检查更新，请稍后重试。" : "無法檢查更新，請稍後重試。";
-        }
+        const { message, available } = await checkForUpdate(updates);
+        showUpdateLink = available === true;
+        return (simple) => message[Number(simple)];
       }
     ));
     observeInterfaceLanguage(refresh);
     window.addEventListener("pageshow", updates.autoCheckUpdate);
     document.addEventListener("visibilitychange", updates.autoCheckUpdate);
     updates.autoCheckUpdate();
+  }
+
+  // src/preferences.js
+  var storageKey = "esj-helper-preferences";
+  var defaultPreferences = Object.freeze({
+    embedContents: true,
+    exportMode: "default",
+    script: "original",
+    engine: "site",
+    idioms: false
+  });
+  var unsavedPreferences;
+  function readPreferences() {
+    if (unsavedPreferences) return unsavedPreferences;
+    try {
+      const data = JSON.parse(localStorage.getItem(storageKey));
+      return {
+        embedContents: data?.embedContents !== false,
+        exportMode: ["override", "auto"].includes(data?.exportMode) ? data.exportMode : defaultPreferences.exportMode,
+        script: ["simplified", "traditional"].includes(data?.script) ? data.script : defaultPreferences.script,
+        engine: data?.engine === "opencc" ? "opencc" : defaultPreferences.engine,
+        idioms: data?.idioms === true
+      };
+    } catch {
+      return defaultPreferences;
+    }
+  }
+  function savePreferences(preferences) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(preferences));
+      unsavedPreferences = void 0;
+      return true;
+    } catch {
+      unsavedPreferences = preferences;
+      return false;
+    }
+  }
+
+  // src/ui/messages.js
+  var translations = {
+    download: ["下載", "下载"],
+    close: ["關閉", "关闭"],
+    title: ["書名", "书名"],
+    author: ["作者", "作者"],
+    unknownAuthor: ["未標示", "未标注"],
+    missingTitle: ["請輸入書名。", "请输入书名。"],
+    chapters: ["章節", "章节"],
+    start: ["起始章節", "起始章节"],
+    end: ["結束章節", "结束章节"],
+    script: ["簡繁轉換", "简繁转换"],
+    original: ["不轉換", "不转换"],
+    originalPending: ["不轉換（偵測中…）", "不转换（检测中…）"],
+    originalSimplified: ["不轉換（簡體）", "不转换（简体）"],
+    originalTraditional: ["不轉換（繁體）", "不转换（繁体）"],
+    originalMixed: ["不轉換（簡繁混排）", "不转换（简繁混排）"],
+    originalUnknown: ["不轉換（未能判斷）", "不转换（未能判断）"],
+    simplified: ["簡體中文", "简体中文"],
+    traditional: ["繁體中文", "繁体中文"],
+    engines: ["轉換引擎", "转换引擎"],
+    siteEngine: ["預設轉換引擎", "默认转换引擎"],
+    fanhuajiEngine: ["繁化姬（實驗性選項，未實作）", "繁化姬（实验性选项，未实现）"],
+    convertIdioms: ["轉換慣用語", "转换惯用语"],
+    txt: ["匯出 TXT", "导出 TXT"],
+    epub: ["匯出 EPUB", "导出 EPUB"],
+    range: ["共 {0} 章，按目前目錄順序編號。", "共 {0} 章，按当前目录顺序编号。"],
+    extras: ["另含 {0} 項附錄。", "另含 {0} 项附录。"],
+    invalidRange: ["請輸入 1 至 {0} 的整數，起始章節不能大於結束章節。", "请输入 1 至 {0} 的整数，起始章节不能大于结束章节。"],
+    noChapters: ["找不到章節，請先登入後重試。", "找不到章节，请先登录后重试。"],
+    loadingOriginal: ["正在讀取原始書名與目錄…", "正在读取原始书名和目录…"],
+    originalUnavailable: ["部分原始標題無法取得，將使用目前網頁標題。", "部分原始标题无法获取，将使用当前网页标题。"],
+    noConverter: ["暫時無法使用站內簡繁轉換，請重新整理頁面後再試。", "暂时无法使用站内简繁转换，请刷新页面后再试。"],
+    loadingOpenCC: ["正在載入 OpenCC…", "正在加载 OpenCC…"],
+    detectingPreferences: ["正在偵測原文簡繁…", "正在检测原文简繁…"],
+    noOpenCC: ["無法載入 OpenCC，請重試匯出或改用預設轉換引擎。", "无法加载 OpenCC，请重试导出或改用默认转换引擎。"],
+    preparing: ["準備下載…", "准备下载…"],
+    chapterProgress: ["正在下載章節（已處理 {0} / {1}）", "正在下载章节（已处理 {0} / {1}）"],
+    images: ["正在下載插圖（已處理 {0} / {1}）", "正在下载插图（已处理 {0} / {1}）"],
+    cover: ["正在處理封面…", "正在处理封面…"],
+    packing: ["正在打包 EPUB…", "正在打包 EPUB…"],
+    doneTxt: ["TXT 已匯出。", "TXT 已导出。"],
+    doneEpub: ["EPUB 已匯出，含 {0} 張正文圖片。", "EPUB 已导出，含 {0} 张正文图片。"],
+    failedChapters: ["有 {0} 章下載失敗，已在檔案內標註。", "有 {0} 章下载失败，已在文件内标注。"],
+    failedImages: ["有 {0} 張插圖未能下載，已在正文標註。", "有 {0} 张插图未能下载，已在正文标注。"],
+    coverIncluded: ["已嵌入封面。", "已嵌入封面。"],
+    coverFailed: ["封面下載失敗。", "封面下载失败。"],
+    coverMissing: ["詳情頁未找到封面。", "详情页未找到封面。"],
+    exportError: ["匯出失敗：{0}", "导出失败：{0}"]
+  };
+
+  // src/ui/settings-controls.js
+  var labels = {
+    ...translations,
+    exportSection: ["下載匯出", "下载导出"],
+    embedContents: ["嵌入目錄頁", "嵌入目录页"],
+    contentsHint: ["在 EPUB 正文前加入可跳轉的目錄頁。", "在 EPUB 正文前加入可跳转的目录页。"],
+    exportPreferences: ["匯出偏好", "导出偏好"],
+    defaultMode: ["預設（不啟用）", "默认（不启用）"],
+    overrideMode: ["覆寫", "覆盖"],
+    autoMode: ["自動偵測", "自动检测"],
+    defaultHint: ["使用下載視窗的預設選項。", "使用下载窗口的默认选项。"],
+    overrideHint: ["每次開啟下載視窗時套用下方選項。", "每次打开下载窗口时应用下方选项。"],
+    autoHint: ["原文的簡繁與網站目前的語言不同時，套用下方選項。", "原文的简繁与网站当前的语言不同时，应用下方选项。"],
+    exportLanguage: ["匯出語言", "导出语言"],
+    readingSection: ["線上閱讀", "在线阅读"],
+    readingMode: ["閱讀轉換模式", "阅读转换模式"],
+    networkSection: ["網路效能", "网络性能"],
+    speed: ["下載速度", "下载速度"],
+    economy: ["省資源", "省资源"],
+    standard: ["預設", "默认"],
+    faster: ["更快", "更快"],
+    unavailable: ["暫未開放", "暂未开放"],
+    updateSection: ["檢查更新", "检查更新"],
+    installed: ["目前版本", "当前版本"],
+    viewUpdate: ["查看新版", "查看新版"],
+    saveFailed: ["無法儲存偏好，目前只在這個頁面生效。", "无法保存偏好，目前只在这个页面生效。"]
+  };
+  function modeOptions(name) {
+    return ["default", "override", "auto"].map((mode) => `<label>
+    <input name="${name}" type="radio" value="${mode}" ${mode === "default" ? "checked" : ""}>
+    <span data-label="${mode}Mode"></span>
+  </label>`).join("");
+  }
+  function mountSettingsControls(container, updates) {
+    container.innerHTML = `
+    <section class="card esj-settings-card" aria-labelledby="esj-export-heading">
+      <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
+      <div class="card-body">
+        <form id="esj-export-preferences">
+          <label class="esj-setting-row">
+            <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
+            <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
+          </label>
+          <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
+            <legend data-label="exportPreferences"></legend>
+            <div class="esj-setting-modes">${modeOptions("exportMode")}</div>
+            <p class="esj-setting-hint" id="esj-export-mode-hint"></p>
+            <fieldset class="esj-setting-options" aria-label="" data-option-group>
+              <label class="esj-setting-row">
+                <span data-label="exportLanguage"></span>
+                <select class="form-control" name="script">
+                  <option value="original" data-label="original"></option>
+                  <option value="simplified" data-label="simplified"></option>
+                  <option value="traditional" data-label="traditional"></option>
+                </select>
+              </label>
+              <label class="esj-setting-row">
+                <span data-label="engines"></span>
+                <select class="form-control" name="engine">
+                  <option value="site" data-label="siteEngine"></option>
+                  <option value="opencc">OpenCC</option>
+                  <option value="fanhuaji" data-label="fanhuajiEngine" disabled></option>
+                </select>
+              </label>
+              <label class="esj-setting-row" data-idioms-row>
+                <span data-label="convertIdioms"></span>
+                <input name="idioms" class="esj-setting-switch" type="checkbox" role="switch">
+              </label>
+            </fieldset>
+          </fieldset>
+          <p class="esj-setting-hint" role="status" data-save-status></p>
+        </form>
+      </div>
+    </section>
+    <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-reading-heading">
+      <div class="card-header"><h2 class="h6" id="esj-reading-heading" data-label="readingSection"></h2></div>
+      <div class="card-body">
+        <fieldset aria-label="" data-reading-modes disabled>
+          <div class="esj-setting-modes">${modeOptions("readingMode")}</div>
+        </fieldset>
+        <p class="esj-setting-hint mb-0" data-label="unavailable"></p>
+      </div>
+    </section>
+    <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-network-heading">
+      <div class="card-header"><h2 class="h6" id="esj-network-heading" data-label="networkSection"></h2></div>
+      <div class="card-body">
+        <label class="esj-setting-row">
+          <span data-label="speed"></span>
+          <select class="form-control" disabled>
+            <option data-label="economy"></option>
+            <option data-label="standard" selected></option>
+            <option data-label="faster"></option>
+          </select>
+        </label>
+        <p class="esj-setting-hint mb-0" data-label="unavailable"></p>
+      </div>
+    </section>
+    <section class="card esj-settings-card" aria-labelledby="esj-updates-heading">
+      <div class="card-header"><h2 class="h6" id="esj-updates-heading" data-label="updateSection"></h2></div>
+      <div class="card-body">
+        <div class="esj-setting-row">
+          <span><span data-label="installed"></span> <strong>V${SCRIPT_VERSION}</strong></span>
+          <button class="btn btn-primary btn-sm" type="button" data-check-updates data-label="updateSection"></button>
+        </div>
+        <div class="esj-setting-hint" role="status" data-update-result hidden>
+          <span data-update-status></span>
+          <a target="_blank" rel="noopener noreferrer" data-update-link data-label="viewUpdate" hidden></a>
+        </div>
+      </div>
+    </section>`;
+    const form = container.querySelector("#esj-export-preferences");
+    const { embedContents, exportMode, script, engine, idioms } = form.elements;
+    const modeHint = form.querySelector("#esj-export-mode-hint");
+    const options = form.querySelector("[data-option-group]");
+    const saveStatus = form.querySelector("[data-save-status]");
+    const checkButton = container.querySelector("[data-check-updates]");
+    const updateResult = container.querySelector("[data-update-result]");
+    const updateStatus = container.querySelector("[data-update-status]");
+    const updateLink = container.querySelector("[data-update-link]");
+    let languageIndex = 0;
+    let saveFailed = false;
+    let updateMessage;
+    function refreshExportOptions() {
+      const original = script.value === "original";
+      options.disabled = exportMode.value === "default";
+      engine.disabled = original;
+      idioms.closest("[data-idioms-row]").hidden = engine.value !== "opencc" || original;
+      modeHint.textContent = labels[exportMode.value + "Hint"][languageIndex];
+      saveStatus.textContent = saveFailed ? labels.saveFailed[languageIndex] : "";
+    }
+    form.addEventListener("change", () => {
+      saveFailed = !savePreferences({
+        embedContents: embedContents.checked,
+        exportMode: exportMode.value,
+        script: script.value,
+        engine: engine.value,
+        idioms: idioms.checked
+      });
+      refreshExportOptions();
+    });
+    function refreshUpdateResult() {
+      updateStatus.textContent = updateMessage?.message[languageIndex] ?? "";
+      updateLink.href = updatePageUrl(languageIndex === 1);
+      updateLink.hidden = updateMessage?.available !== true;
+      updateResult.hidden = !updateMessage;
+    }
+    checkButton.addEventListener("click", async () => {
+      checkButton.disabled = true;
+      updateMessage = { message: updatePending };
+      refreshUpdateResult();
+      updateMessage = await checkForUpdate(updates);
+      checkButton.disabled = false;
+      refreshUpdateResult();
+    });
+    function loadPreferences() {
+      const preferences = readPreferences();
+      embedContents.checked = preferences.embedContents;
+      exportMode.value = preferences.exportMode;
+      script.value = preferences.script;
+      engine.value = preferences.engine;
+      idioms.checked = preferences.idioms;
+      refreshExportOptions();
+    }
+    observeInterfaceLanguage(() => {
+      languageIndex = readInterfaceLanguage() === "zh-Hans" ? 1 : 0;
+      for (const node of container.querySelectorAll("[data-label]")) node.textContent = labels[node.dataset.label][languageIndex];
+      options.setAttribute("aria-label", labels.exportPreferences[languageIndex]);
+      container.querySelector("[data-reading-modes]").setAttribute("aria-label", labels.readingMode[languageIndex]);
+      refreshExportOptions();
+      refreshUpdateResult();
+    });
+    return loadPreferences;
   }
 
   // src/ui/settings-page.js
@@ -504,7 +779,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     announcement.after(item);
     return { item, link, label: mobile ? link : span, activeItems };
   }
-  function mountSettingsPage() {
+  function mountSettingsPage(updates) {
     const content = document.querySelector("body > .offcanvas-wrapper");
     if (!content || document.getElementById(settingsPageId)) return;
     const entries = [
@@ -520,12 +795,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         <h1 id="esj-helper-settings-title" tabindex="-1"></h1>
       </div></div>
     </div>
-    <section class="container padding-bottom-3x" aria-labelledby="esj-helper-advanced-title">
-      <div class="card">
-        <div class="card-header"><h2 id="esj-helper-advanced-title" class="h6"></h2></div>
-        <div class="card-body"><p class="mb-0"></p></div>
-      </div>
-    </section>`;
+    <div class="container padding-bottom-3x esj-settings-panels"></div>`;
     page.setAttribute("aria-labelledby", "esj-helper-settings-title");
     content.append(page);
     const css = document.createElement("style");
@@ -535,10 +805,45 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     body.${settingsOpen} > .navbar > .customizer-backdrop,
     body.${settingsOpen} > .scroll-to-top-btn,
     body.${settingsOpen} > .scroll-to-end-btn,
-    #${settingsPageId}[hidden] { display: none !important; }
+    #${settingsPageId}[hidden],
+    #${settingsPageId} [hidden] { display: none !important; }
 
     #${settingsPageId} .page-title { margin-bottom: 32px; }
-    #${settingsPageId} .card-body { padding-inline: 1.25rem; }
+    #${settingsPageId} .esj-settings-panels { max-width: 830px; }
+    #${settingsPageId} .esj-settings-card + .esj-settings-card { margin-top: 16px; }
+    #${settingsPageId} .card-body { padding: 1rem 1.25rem; }
+    #${settingsPageId} .esj-settings-card fieldset { min-width: 0; }
+    #${settingsPageId} .esj-settings-unavailable .card-header h2,
+    #${settingsPageId} .esj-settings-unavailable .card-body,
+    #${settingsPageId} .esj-setting-options:disabled { color: #677580; }
+    #${settingsPageId} .esj-setting-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
+    }
+    #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
+    #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
+    #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
+    #${settingsPageId} .esj-export-choices { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e1e7ec; }
+    #${settingsPageId} .esj-export-choices legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
+    #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
+    #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+    #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
+    #${settingsPageId} .esj-setting-modes input { margin: 0; accent-color: #0da9ef; }
+    #${settingsPageId} .esj-setting-hint { margin: 6px 0 12px; color: #677580; font-size: .875rem; }
+    #${settingsPageId} .esj-setting-hint:empty { display: none; }
+    #${settingsPageId} [data-update-result] { margin-bottom: 0; }
+    #${settingsPageId} [data-update-link] { margin-inline-start: .5em; }
+    #${settingsPageId} .esj-setting-switch {
+      -webkit-appearance: none; appearance: none; position: relative; flex: 0 0 38px;
+      width: 38px; height: 22px; margin: 0; background: #75838e; border: 0; border-radius: 11px; cursor: pointer;
+    }
+    #${settingsPageId} .esj-setting-switch::before {
+      position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+      background: #fff; border-radius: 50%; content: '';
+    }
+    #${settingsPageId} .esj-setting-switch:checked { background: #087dab; }
+    #${settingsPageId} .esj-setting-switch:checked::before { transform: translateX(16px); }
+    #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
+    #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
     .site-menu a.esj-helper-settings-link,
     .offcanvas-menu a.esj-helper-settings-link {
       text-transform: none;
@@ -547,16 +852,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   `;
     document.head.append(css);
     const heading = page.querySelector("h1");
-    const advanced = page.querySelector("h2");
-    const empty = page.querySelector("p");
+    const loadPreferences = mountSettingsControls(page.querySelector(".esj-settings-panels"), updates);
     let previousTitle;
     observeInterfaceLanguage(() => {
       const language = readInterfaceLanguage();
       const simplified = language === "zh-Hans";
       page.lang = language;
       heading.textContent = simplified ? "ESJ Helper 设置" : "ESJ Helper 設定";
-      advanced.textContent = simplified ? "高级设置" : "進階設定";
-      empty.textContent = simplified ? "暂无可配置的选项。" : "暫無可設定的選項。";
       for (const { link, label } of entries) {
         link.lang = language;
         label.textContent = heading.textContent;
@@ -575,6 +877,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         else link.removeAttribute("aria-current");
       }
       if (showSettings) {
+        loadPreferences();
         previousTitle = document.title;
         document.title = heading.textContent + " - ESJ Zone";
         closeMobileMenu();
@@ -810,56 +1113,6 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       originalOption
     };
   }
-
-  // src/ui/messages.js
-  var translations = {
-    download: ["下載", "下载"],
-    close: ["關閉", "关闭"],
-    title: ["書名", "书名"],
-    author: ["作者", "作者"],
-    unknownAuthor: ["未標示", "未标注"],
-    missingTitle: ["請輸入書名。", "请输入书名。"],
-    chapters: ["章節", "章节"],
-    start: ["起始章節", "起始章节"],
-    end: ["結束章節", "结束章节"],
-    script: ["簡繁轉換", "简繁转换"],
-    original: ["不轉換", "不转换"],
-    originalPending: ["不轉換（偵測中…）", "不转换（检测中…）"],
-    originalSimplified: ["不轉換（簡體）", "不转换（简体）"],
-    originalTraditional: ["不轉換（繁體）", "不转换（繁体）"],
-    originalMixed: ["不轉換（簡繁混排）", "不转换（简繁混排）"],
-    originalUnknown: ["不轉換（未能判斷）", "不转换（未能判断）"],
-    simplified: ["簡體中文", "简体中文"],
-    traditional: ["繁體中文", "繁体中文"],
-    engines: ["轉換引擎", "转换引擎"],
-    siteEngine: ["預設轉換引擎", "默认转换引擎"],
-    fanhuajiEngine: ["繁化姬（實驗性選項，未實作）", "繁化姬（实验性选项，未实现）"],
-    convertIdioms: ["轉換慣用語", "转换惯用语"],
-    txt: ["匯出 TXT", "导出 TXT"],
-    epub: ["匯出 EPUB", "导出 EPUB"],
-    range: ["共 {0} 章，按目前目錄順序編號。", "共 {0} 章，按当前目录顺序编号。"],
-    extras: ["另含 {0} 項附錄。", "另含 {0} 项附录。"],
-    invalidRange: ["請輸入 1 至 {0} 的整數，起始章節不能大於結束章節。", "请输入 1 至 {0} 的整数，起始章节不能大于结束章节。"],
-    noChapters: ["找不到章節，請先登入後重試。", "找不到章节，请先登录后重试。"],
-    loadingOriginal: ["正在讀取原始書名與目錄…", "正在读取原始书名和目录…"],
-    originalUnavailable: ["部分原始標題無法取得，將使用目前網頁標題。", "部分原始标题无法获取，将使用当前网页标题。"],
-    noConverter: ["暫時無法使用站內簡繁轉換，請重新整理頁面後再試。", "暂时无法使用站内简繁转换，请刷新页面后再试。"],
-    loadingOpenCC: ["正在載入 OpenCC…", "正在加载 OpenCC…"],
-    noOpenCC: ["無法載入 OpenCC，請重試匯出或改用預設轉換引擎。", "无法加载 OpenCC，请重试导出或改用默认转换引擎。"],
-    preparing: ["準備下載…", "准备下载…"],
-    chapterProgress: ["正在下載章節（已處理 {0} / {1}）", "正在下载章节（已处理 {0} / {1}）"],
-    images: ["正在下載插圖（已處理 {0} / {1}）", "正在下载插图（已处理 {0} / {1}）"],
-    cover: ["正在處理封面…", "正在处理封面…"],
-    packing: ["正在打包 EPUB…", "正在打包 EPUB…"],
-    doneTxt: ["TXT 已匯出。", "TXT 已导出。"],
-    doneEpub: ["EPUB 已匯出，含 {0} 張正文圖片。", "EPUB 已导出，含 {0} 张正文图片。"],
-    failedChapters: ["有 {0} 章下載失敗，已在檔案內標註。", "有 {0} 章下载失败，已在文件内标注。"],
-    failedImages: ["有 {0} 張插圖未能下載，已在正文標註。", "有 {0} 张插图未能下载，已在正文标注。"],
-    coverIncluded: ["已嵌入封面。", "已嵌入封面。"],
-    coverFailed: ["封面下載失敗。", "封面下载失败。"],
-    coverMissing: ["詳情頁未找到封面。", "详情页未找到封面。"],
-    exportError: ["匯出失敗：{0}", "导出失败：{0}"]
-  };
 
   // src/site/catalog.js
   var SITE_HOSTS = /* @__PURE__ */ new Set(["www.esjzone.one", "esjzone.one", "www.esjzone.cc", "esjzone.cc"]);
@@ -1640,7 +1893,7 @@ ${navPoints}  </navMap>
   };
 
   // src/export/epub/index.js
-  async function exportEpub(chapters, book, convert, setProgress, contentsLanguage) {
+  async function exportEpub(chapters, book, convert, setProgress, contentsLanguage, embedContents) {
     const coverPromise = loadBookCover();
     const imgCounter = { n: 0 };
     const imgMap = {};
@@ -1716,14 +1969,14 @@ ${navPoints}  </navMap>
       zip.add("OEBPS/" + fname, utf8.encode(chapterXhtml(ep.title, html)));
       chapterItems.push({ id: "chapter" + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
     });
-    const coverPages = cover.data ? [COVER_PAGE] : [];
+    const documents = cover.data ? [COVER_PAGE] : [];
     const contentsTitle = await contentsLanguage === "zh-Hant" ? "目錄" : "目录";
-    const contents = { ...CONTENTS, title: contentsTitle };
-    const documents = [...coverPages, contents, ...chapterItems];
+    if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
+    documents.push(...chapterItems);
     const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
     const navigation = buildEpubNavigation(documents, convert);
-    zip.add("OEBPS/" + contents.href, utf8.encode(tocXhtml(navigation, contents.title, book.language)));
-    zip.add("OEBPS/" + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contents.title, book.language, { navigationDocument: true })));
+    if (embedContents) zip.add("OEBPS/" + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
+    zip.add("OEBPS/" + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language, { navigationDocument: true })));
     zip.add("OEBPS/toc.ncx", utf8.encode(ncxXml(uid, book.title, navigation)));
     zip.add("OEBPS/package.opf", utf8.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
     const blob = zip.generate();
@@ -1763,6 +2016,8 @@ ${navPoints}  </navMap>
     let previewRequest = 0;
     let detectionRequest = 0;
     let detectionTimer;
+    let preferences;
+    let manualConversion;
     let busy = false;
     let locale;
     let statusMessage = () => "";
@@ -1828,7 +2083,9 @@ ${navPoints}  </navMap>
       setOriginalLabel("originalPending");
       detectionTimer = setTimeout(async () => {
         const result = await detectRangeScript(range);
-        if (dialog.open && request === detectionRequest) setOriginalLabel(result);
+        if (!dialog.open || request !== detectionRequest) return;
+        setOriginalLabel(result);
+        if (!busy && applyAutomaticPreferences(result)) void previewTitle();
       }, 250);
     }
     function showBookDetails(book) {
@@ -1845,6 +2102,19 @@ ${navPoints}  </navMap>
       enginePanel.hidden = scriptOption.value === "original";
       idiomsOption.closest("label").hidden = engineOptions.value !== "opencc";
     }
+    function applyConversionOptions({ script, engine, idioms }) {
+      const changed = scriptOption.value !== script || engineOptions.value !== engine || idiomsOption.checked !== idioms;
+      scriptOption.value = script;
+      engineOptions.value = engine;
+      idiomsOption.checked = idioms;
+      updateEngineControls();
+      return changed;
+    }
+    function applyAutomaticPreferences(result) {
+      if (preferences.exportMode !== "auto" || manualConversion) return false;
+      const detectedLanguage = detectedLanguageCodes[result];
+      return applyConversionOptions(detectedLanguage && detectedLanguage !== locale ? preferences : defaultPreferences);
+    }
     function readSelectedConverter() {
       const engine = engineOptions.value;
       return getConverter(
@@ -1859,7 +2129,9 @@ ${navPoints}  </navMap>
       syncInterface();
       catalog = collectChapters();
       form.reset();
-      updateEngineControls();
+      preferences = readPreferences();
+      manualConversion = false;
+      applyConversionOptions(preferences.exportMode === "override" ? preferences : defaultPreferences);
       showBookDetails(getBookInfo());
       const total = catalog.chapters.length;
       setStatus(total ? void 0 : () => text("noChapters"), !total);
@@ -1878,6 +2150,7 @@ ${navPoints}  </navMap>
         fields.disabled = !catalog.chapters.length;
         setStatus(missing ? () => text("originalUnavailable") : void 0);
       }
+      if (preferences.exportMode === "override" && scriptOption.value !== "original") void previewTitle();
       detectSelectedRange();
     });
     close.addEventListener("click", () => dialog.close());
@@ -1915,7 +2188,10 @@ ${navPoints}  </navMap>
       }
     }
     form.addEventListener("change", (event) => {
-      if (["script", "engine", "idioms"].includes(event.target.name)) previewTitle();
+      if (["script", "engine", "idioms"].includes(event.target.name)) {
+        manualConversion = true;
+        void previewTitle();
+      }
     });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -1937,6 +2213,14 @@ ${navPoints}  </navMap>
       close.disabled = true;
       setStatus(() => text("preparing"));
       try {
+        let detected;
+        if (preferences.exportMode === "auto" && !manualConversion) {
+          setStatus(() => text("detectingPreferences"));
+          detected = await detectRangeScript(range);
+          setOriginalLabel(detected);
+          applyAutomaticPreferences(detected);
+          setStatus(() => text("preparing"));
+        }
         const script = scriptOption.value;
         const convert = await readSelectedConverter();
         const exportBook = { title: convert ? convert(title) : title, author: authorInput.value.trim(), language: languageCodes[script] };
@@ -1944,8 +2228,8 @@ ${navPoints}  </navMap>
         const txt = event.submitter?.value === "txt";
         const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? "txt" : "epub");
         const interfaceLanguage = locale;
-        const contentsLanguage = !txt && script === "original" ? detectRangeScript(range).then((result) => detectedLanguageCodes[result] ?? interfaceLanguage) : exportBook.language;
-        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress) : await exportEpub(selection, exportBook, convert, setProgress, contentsLanguage);
+        const contentsLanguage = !txt && script === "original" ? Promise.resolve(detected ?? detectRangeScript(range)).then((result) => detectedLanguageCodes[result] ?? interfaceLanguage) : exportBook.language;
+        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress) : await exportEpub(selection, exportBook, convert, setProgress, contentsLanguage, preferences.embedContents);
         setStatus(() => [
           txt ? text("doneTxt") : text("doneEpub", info.images),
           !txt && text(info.coverStatus),
@@ -1964,8 +2248,9 @@ ${navPoints}  </navMap>
 
   // src/main.js
   function main() {
-    mountSettingsFooter();
-    mountSettingsPage();
+    const updates = createUpdateChecker();
+    mountSettingsFooter(updates);
+    mountSettingsPage(updates);
     if (!location.pathname.startsWith("/detail/")) return;
     const actions = document.querySelector(".book-detail .sp-buttons");
     if (!actions) return;
