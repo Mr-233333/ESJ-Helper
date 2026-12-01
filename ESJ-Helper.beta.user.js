@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.2-beta.1
+// @version      2.4.2-beta.2
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -154,7 +154,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.2-beta.1";
+  var SCRIPT_VERSION = "2.4.2-beta.2";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -1506,7 +1506,7 @@ ${navPoints}  </navMap>
   };
 
   // src/export/epub/index.js
-  async function exportEpub(chapters, book, convert, setProgress) {
+  async function exportEpub(chapters, book, convert, setProgress, contentsLanguage) {
     const coverPromise = loadBookCover();
     const imgCounter = { n: 0 };
     const imgMap = {};
@@ -1583,7 +1583,8 @@ ${navPoints}  </navMap>
       chapterItems.push({ id: "chapter" + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
     });
     const coverPages = cover.data ? [COVER_PAGE] : [];
-    const contents = { ...CONTENTS, title: book.language === "zh-Hant" ? "目錄" : "目录" };
+    const contentsTitle = await contentsLanguage === "zh-Hant" ? "目錄" : "目录";
+    const contents = { ...CONTENTS, title: contentsTitle };
     const documents = [...coverPages, contents, ...chapterItems];
     const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
     const navigation = buildEpubNavigation(documents, convert);
@@ -1597,6 +1598,7 @@ ${navPoints}  </navMap>
 
   // src/ui/dialog.js
   var languageCodes = { original: "zh", simplified: "zh-Hans", traditional: "zh-Hant" };
+  var detectedLanguageCodes = { originalSimplified: "zh-Hans", originalTraditional: "zh-Hant" };
   function mountDownloadDialog(actions) {
     const {
       trigger,
@@ -1676,6 +1678,10 @@ ${navPoints}  </navMap>
       originalOption.dataset.text = key;
       originalOption.textContent = text(key);
     }
+    function detectRangeScript({ start, end }) {
+      const indices = /* @__PURE__ */ new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
+      return detectOriginalScript(Array.from(indices, (index) => catalog.chapters[index]));
+    }
     function detectSelectedRange() {
       clearTimeout(detectionTimer);
       const request = ++detectionRequest;
@@ -1684,12 +1690,9 @@ ${navPoints}  </navMap>
         setOriginalLabel("original");
         return;
       }
-      const { start, end } = range;
-      const indices = /* @__PURE__ */ new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
-      const samples = Array.from(indices, (index) => catalog.chapters[index]);
       setOriginalLabel("originalPending");
       detectionTimer = setTimeout(async () => {
-        const result = await detectOriginalScript(samples);
+        const result = await detectRangeScript(range);
         if (dialog.open && request === detectionRequest) setOriginalLabel(result);
       }, 250);
     }
@@ -1805,7 +1808,9 @@ ${navPoints}  </navMap>
         const setProgress = (done, total, stage = "chapterProgress") => setStatus(() => text(stage, done, total));
         const txt = event.submitter?.value === "txt";
         const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? "txt" : "epub");
-        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress) : await exportEpub(selection, exportBook, convert, setProgress);
+        const interfaceLanguage = locale;
+        const contentsLanguage = !txt && script === "original" ? detectRangeScript(range).then((result) => detectedLanguageCodes[result] ?? interfaceLanguage) : exportBook.language;
+        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress) : await exportEpub(selection, exportBook, convert, setProgress, contentsLanguage);
         setStatus(() => [
           txt ? text("doneTxt") : text("doneEpub", info.images),
           !txt && text(info.coverStatus),

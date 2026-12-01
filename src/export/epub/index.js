@@ -6,7 +6,7 @@ import { downloadImage, prepareChapterImage, loadBookCover, MIME } from './image
 import { CONTENTS, contentsXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml } from './documents.js';
 import { ZipWriter, utf8 } from './zip.js';
 
-export async function exportEpub(chapters, book, convert, setProgress) {
+export async function exportEpub(chapters, book, convert, setProgress, contentsLanguage) {
   const coverPromise = loadBookCover();
   const imgCounter = { n: 0 };
   const imgMap = {};   // url -> id
@@ -90,7 +90,8 @@ export async function exportEpub(chapters, book, convert, setProgress) {
   });
 
   const coverPages = cover.data ? [COVER_PAGE] : [];
-  const contents = { ...CONTENTS, title: book.language === 'zh-Hant' ? '目錄' : '目录' };
+  const contentsTitle = (await contentsLanguage) === 'zh-Hant' ? '目錄' : '目录';
+  const contents = { ...CONTENTS, title: contentsTitle };
   const documents = [...coverPages, contents, ...chapterItems];
   const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
   const navigation = buildEpubNavigation(documents, convert);

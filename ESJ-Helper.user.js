@@ -1506,7 +1506,7 @@ ${navPoints}  </navMap>
   };
 
   // src/export/epub/index.js
-  async function exportEpub(chapters, book, convert, setProgress) {
+  async function exportEpub(chapters, book, convert, setProgress, contentsLanguage) {
     const coverPromise = loadBookCover();
     const imgCounter = { n: 0 };
     const imgMap = {};
@@ -1583,7 +1583,8 @@ ${navPoints}  </navMap>
       chapterItems.push({ id: "chapter" + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
     });
     const coverPages = cover.data ? [COVER_PAGE] : [];
-    const contents = { ...CONTENTS, title: book.language === "zh-Hant" ? "目錄" : "目录" };
+    const contentsTitle = await contentsLanguage === "zh-Hant" ? "目錄" : "目录";
+    const contents = { ...CONTENTS, title: contentsTitle };
     const documents = [...coverPages, contents, ...chapterItems];
     const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
     const navigation = buildEpubNavigation(documents, convert);
@@ -1597,6 +1598,7 @@ ${navPoints}  </navMap>
 
   // src/ui/dialog.js
   var languageCodes = { original: "zh", simplified: "zh-Hans", traditional: "zh-Hant" };
+  var detectedLanguageCodes = { originalSimplified: "zh-Hans", originalTraditional: "zh-Hant" };
   function mountDownloadDialog(actions) {
     const {
       trigger,
@@ -1676,6 +1678,10 @@ ${navPoints}  </navMap>
       originalOption.dataset.text = key;
       originalOption.textContent = text(key);
     }
+    function detectRangeScript({ start, end }) {
+      const indices = /* @__PURE__ */ new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
+      return detectOriginalScript(Array.from(indices, (index) => catalog.chapters[index]));
+    }
     function detectSelectedRange() {
       clearTimeout(detectionTimer);
       const request = ++detectionRequest;
@@ -1684,12 +1690,9 @@ ${navPoints}  </navMap>
         setOriginalLabel("original");
         return;
       }
-      const { start, end } = range;
-      const indices = /* @__PURE__ */ new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
-      const samples = Array.from(indices, (index) => catalog.chapters[index]);
       setOriginalLabel("originalPending");
       detectionTimer = setTimeout(async () => {
-        const result = await detectOriginalScript(samples);
+        const result = await detectRangeScript(range);
         if (dialog.open && request === detectionRequest) setOriginalLabel(result);
       }, 250);
     }
@@ -1805,7 +1808,9 @@ ${navPoints}  </navMap>
         const setProgress = (done, total, stage = "chapterProgress") => setStatus(() => text(stage, done, total));
         const txt = event.submitter?.value === "txt";
         const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? "txt" : "epub");
-        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress) : await exportEpub(selection, exportBook, convert, setProgress);
+        const interfaceLanguage = locale;
+        const contentsLanguage = !txt && script === "original" ? detectRangeScript(range).then((result) => detectedLanguageCodes[result] ?? interfaceLanguage) : exportBook.language;
+        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress) : await exportEpub(selection, exportBook, convert, setProgress, contentsLanguage);
         setStatus(() => [
           txt ? text("doneTxt") : text("doneEpub", info.images),
           !txt && text(info.coverStatus),

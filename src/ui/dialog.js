@@ -9,6 +9,7 @@ import { exportTxt } from '../export/txt.js';
 import { exportEpub } from '../export/epub/index.js';
 
 const languageCodes = { original: 'zh', simplified: 'zh-Hans', traditional: 'zh-Hant' };
+const detectedLanguageCodes = { originalSimplified: 'zh-Hans', originalTraditional: 'zh-Hant' };
 
 export function mountDownloadDialog(actions) {
   const {
@@ -81,6 +82,12 @@ export function mountDownloadDialog(actions) {
     originalOption.textContent = text(key);
   }
 
+  function detectRangeScript({ start, end }) {
+    // 只抽取选区的首章、中间一章和末章。
+    const indices = new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
+    return detectOriginalScript(Array.from(indices, index => catalog.chapters[index]));
+  }
+
   function detectSelectedRange() {
     clearTimeout(detectionTimer);
     const request = ++detectionRequest;
@@ -90,13 +97,9 @@ export function mountDownloadDialog(actions) {
       return;
     }
 
-    // 只抽取選區的首章、中間一章和末章，讓長篇的預覽請求保持固定上限。
-    const { start, end } = range;
-    const indices = new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
-    const samples = Array.from(indices, index => catalog.chapters[index]);
     setOriginalLabel('originalPending');
     detectionTimer = setTimeout(async () => {
-      const result = await detectOriginalScript(samples);
+      const result = await detectRangeScript(range);
       if (dialog.open && request === detectionRequest) setOriginalLabel(result);
     }, 250);
   }
@@ -215,9 +218,13 @@ export function mountDownloadDialog(actions) {
       const setProgress = (done, total, stage = 'chapterProgress') => setStatus(() => text(stage, done, total));
       const txt = event.submitter?.value === 'txt';
       const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? 'txt' : 'epub');
+      const interfaceLanguage = locale;
+      const contentsLanguage = !txt && script === 'original'
+        ? detectRangeScript(range).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
+        : exportBook.language;
       const info = txt
         ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress)
-        : await exportEpub(selection, exportBook, convert, setProgress);
+        : await exportEpub(selection, exportBook, convert, setProgress, contentsLanguage);
       setStatus(() => [
         txt ? text('doneTxt') : text('doneEpub', info.images),
         !txt && text(info.coverStatus),
