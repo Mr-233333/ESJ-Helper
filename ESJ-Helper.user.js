@@ -67,6 +67,20 @@
 (() => {
   // src/site/language.js
   var siteLanguageControls = document.querySelector(".customizer-text-switch");
+  function restoreSiteLanguage() {
+    if (!siteLanguageControls) return;
+    const site = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
+    const prefix = `${site.targetEncodingCookie || "targetEncodingwwwesjzonecc2"}=`;
+    const cookies = document.cookie.split(/;\s*/);
+    const index = cookies.findIndex((cookie) => cookie.startsWith(prefix));
+    const saved = cookies[index]?.slice(prefix.length);
+    const choice = saved === "2" ? "1" : saved === "1" ? "2" : void 0;
+    if (!choice || index > 0 && activeSiteEncoding() === choice) return;
+    const control = siteLanguageControls.querySelector(`.trans[data-encode="${choice}"]`);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    click.preventDefault();
+    control?.dispatchEvent(click);
+  }
   function activeSiteEncoding() {
     return siteLanguageControls?.querySelector(".trans.active[data-encode]")?.dataset.encode;
   }
@@ -886,11 +900,9 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   }
   function addSettingsEntry(menu, mobile) {
     if (!menu) return null;
-    const announcement = [...menu.children].find((item2) => {
-      const link2 = item2.querySelector(":scope > a, :scope > span > a");
-      return link2?.textContent.trim() === "站方公告";
-    });
-    if (!announcement) return null;
+    const nativeLinks = menu.querySelectorAll(":scope > li > a, :scope > li > span > a");
+    const announcement = [...nativeLinks].find((link2) => link2.textContent.trim() === "站方公告");
+    announcement?.querySelector(":scope > span")?.style.removeProperty("font-size");
     const activeItems = menu.querySelectorAll(":scope > li.active");
     const item = document.createElement("li");
     const link = document.createElement("a");
@@ -905,7 +917,10 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       link.append(span);
       item.append(link);
     }
-    announcement.after(item);
+    menu.append(item);
+    new MutationObserver(() => {
+      if (item.parentElement === menu && menu.lastElementChild !== item) menu.append(item);
+    }).observe(menu, { childList: true });
     return { item, link, label: mobile ? link : span, activeItems };
   }
   function mountSettingsPage(updates) {
@@ -2539,6 +2554,7 @@ ${navPoints}  </navMap>
 
   // src/main.js
   function main() {
+    restoreSiteLanguage();
     const updates = createUpdateChecker();
     mountSettingsFooter(updates);
     mountSettingsPage(updates);

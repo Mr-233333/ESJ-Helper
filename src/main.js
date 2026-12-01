@@ -3,8 +3,10 @@ import { mountSettingsPage } from './ui/settings-page.js';
 import { mountDownloadDialog } from './ui/dialog.js';
 import { loadOpenCC } from './conversion/opencc.js';
 import { createUpdateChecker } from './updates.js';
+import { restoreSiteLanguage } from './site/language.js';
 
 function main() {
+  restoreSiteLanguage();
   const updates = createUpdateChecker();
   mountSettingsFooter(updates);
   mountSettingsPage(updates);

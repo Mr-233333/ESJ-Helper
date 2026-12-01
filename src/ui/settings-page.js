@@ -16,11 +16,9 @@ function closeMobileMenu() {
 
 function addSettingsEntry(menu, mobile) {
   if (!menu) return null;
-  const announcement = [...menu.children].find(item => {
-    const link = item.querySelector(':scope > a, :scope > span > a');
-    return link?.textContent.trim() === '站方公告';
-  });
-  if (!announcement) return null;
+  const nativeLinks = menu.querySelectorAll(':scope > li > a, :scope > li > span > a');
+  const announcement = [...nativeLinks].find(link => link.textContent.trim() === '站方公告');
+  announcement?.querySelector(':scope > span')?.style.removeProperty('font-size');
 
   const activeItems = menu.querySelectorAll(':scope > li.active');
   const item = document.createElement('li');
@@ -36,7 +34,10 @@ function addSettingsEntry(menu, mobile) {
     link.append(span);
     item.append(link);
   }
-  announcement.after(item);
+  menu.append(item);
+  new MutationObserver(() => {
+    if (item.parentElement === menu && menu.lastElementChild !== item) menu.append(item);
+  }).observe(menu, { childList: true });
   return { item, link, label: mobile ? link : span, activeItems };
 }
 
