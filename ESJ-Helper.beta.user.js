@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.3-beta.3
+// @version      2.4.3-beta.4
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -18,7 +18,7 @@
 // @grant        GM.xmlHttpRequest
 // @grant        unsafeWindow
 // @connect      *
-// @run-at       document-start
+// @run-at       document-idle
 // ==/UserScript==
 
 /*
@@ -62,8 +62,9 @@
 'use strict';
 (() => {
   // src/site/language.js
+  var siteLanguageControls = document.querySelector(".customizer-text-switch");
   function activeSiteEncoding() {
-    return document.querySelector(".customizer-text-switch .trans.active[data-encode]")?.dataset.encode;
+    return siteLanguageControls?.querySelector(".trans.active[data-encode]")?.dataset.encode;
   }
   function readInterfaceLanguage() {
     const active = activeSiteEncoding();
@@ -74,7 +75,6 @@
     return /^zh-(?:Hans|CN|SG)(?:-|$)/i.test(document.documentElement.lang) ? "zh-Hans" : "zh-Hant";
   }
   function observeInterfaceLanguage(refresh) {
-    const siteLanguageControls = document.querySelector(".customizer-text-switch");
     if (siteLanguageControls) {
       new MutationObserver(refresh).observe(siteLanguageControls, {
         subtree: true,
@@ -154,7 +154,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.3-beta.3";
+  var SCRIPT_VERSION = "2.4.3-beta.4";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -473,84 +473,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     updates.autoCheckUpdate();
   }
 
-  // src/ui/sidebar-navigation.js
-  var pendingClass = "esj-helper-sidebar-navigating";
-  function closeMobileMenu() {
-    document.querySelector("body.offcanvas-open > .site-backdrop")?.click();
-  }
-  function enableSidebarTransitions() {
-    if (window.top !== window || !("onpageswap" in window)) return;
-    function addTransitionStyle() {
-      const style = document.createElement("style");
-      style.textContent = `
-      @media (prefers-reduced-motion: no-preference) {
-        @view-transition { navigation: auto; }
-        ::view-transition-group(root) { animation-duration: 160ms; }
-      }
-    `;
-      document.documentElement.append(style);
-    }
-    if (document.documentElement) addTransitionStyle();
-    else {
-      const observer = new MutationObserver(() => {
-        addTransitionStyle();
-        observer.disconnect();
-      });
-      observer.observe(document, { childList: true });
-    }
-    window.addEventListener("pageswap", (event) => {
-      const fromSidebar = document.documentElement.classList.contains(pendingClass);
-      if (!fromSidebar) event.viewTransition?.skipTransition();
-    });
-  }
-  function mountSidebarNavigation() {
-    const menu = document.querySelector("#mobile-menu .offcanvas-menu");
-    if (!menu) return;
-    const root = document.documentElement;
-    const style = document.createElement("style");
-    style.textContent = `
-    html.${pendingClass}::after {
-      content: "";
-      position: fixed;
-      z-index: 1100;
-      inset: 0 0 auto;
-      height: 2px;
-      background: #0da9ef;
-      opacity: 0;
-      pointer-events: none;
-      animation: esj-helper-navigation-indicator 1ms 180ms forwards;
-    }
-    @keyframes esj-helper-navigation-indicator { to { opacity: 1; } }
-  `;
-    document.head.append(style);
-    let timeout;
-    function clearPending() {
-      window.clearTimeout(timeout);
-      root.classList.remove(pendingClass);
-    }
-    menu.addEventListener("click", (event) => {
-      if (!document.body.classList.contains("offcanvas-open")) return;
-      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      const link = event.target.closest?.("a[href]");
-      if (!link || link.hasAttribute("download") || link.target && link.target !== "_self") return;
-      const destination = new URL(link.href);
-      if (destination.origin !== location.origin || !/^https?:$/.test(destination.protocol)) return;
-      if (destination.pathname === location.pathname && destination.search === location.search) return;
-      closeMobileMenu();
-      window.clearTimeout(timeout);
-      root.classList.add(pendingClass);
-      timeout = window.setTimeout(clearPending, 1e4);
-    });
-    window.addEventListener("pageswap", clearPending);
-    window.addEventListener("pageshow", (event) => {
-      if (event.persisted) clearPending();
-    });
-  }
-
   // src/ui/settings-page.js
   var settingsHash = "#esj-helper-settings-view";
   var settingsPageId = "esj-helper-settings-page";
   var settingsOpen = "esj-helper-settings-open";
+  function closeMobileMenu() {
+    document.querySelector("body.offcanvas-open > .site-backdrop")?.click();
+  }
   function addSettingsEntry(menu, mobile) {
     if (!menu) return null;
     const announcement = [...menu.children].find((item2) => {
@@ -654,6 +583,24 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       } else {
         document.title = previousTitle;
       }
+    }
+    const homeLinks = document.querySelectorAll(`
+    #mobile-menu .offcanvas-menu a[href="/"],
+    .navbar .site-menu a[href="/"],
+    .navbar a.site-logo[href="/"]
+  `);
+    for (const link of homeLinks) {
+      link.addEventListener("click", (event) => {
+        if (page.hidden || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        if (link.target && link.target !== "_self") return;
+        const currentPage = new URL(location.href);
+        currentPage.hash = "";
+        if (link.href !== currentPage.href) return;
+        event.preventDefault();
+        history.pushState(history.state, "", link.href);
+        showRoute();
+        closeMobileMenu();
+      });
     }
     window.addEventListener("hashchange", showRoute);
     window.addEventListener("pageshow", showRoute);
@@ -2021,7 +1968,6 @@ ${navPoints}  </navMap>
   function main() {
     mountSettingsFooter();
     mountSettingsPage();
-    mountSidebarNavigation();
     if (!location.pathname.startsWith("/detail/")) return;
     const actions = document.querySelector(".book-detail .sp-buttons");
     if (!actions) return;
@@ -2029,8 +1975,6 @@ ${navPoints}  </navMap>
     loadOpenCC().catch(() => {
     });
   }
-  enableSidebarTransitions();
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", main, { once: true });
-  else main();
+  main();
 })();
 })();

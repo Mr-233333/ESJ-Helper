@@ -1,9 +1,12 @@
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
-import { closeMobileMenu } from './sidebar-navigation.js';
 
 const settingsHash = '#esj-helper-settings-view';
 const settingsPageId = 'esj-helper-settings-page';
 const settingsOpen = 'esj-helper-settings-open';
+
+function closeMobileMenu() {
+  document.querySelector('body.offcanvas-open > .site-backdrop')?.click();
+}
 
 function addSettingsEntry(menu, mobile) {
   if (!menu) return null;
@@ -117,6 +120,27 @@ export function mountSettingsPage() {
     } else {
       document.title = previousTitle;
     }
+  }
+
+  const homeLinks = document.querySelectorAll(`
+    #mobile-menu .offcanvas-menu a[href="/"],
+    .navbar .site-menu a[href="/"],
+    .navbar a.site-logo[href="/"]
+  `);
+  for (const link of homeLinks) {
+    link.addEventListener('click', event => {
+      if (page.hidden || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (link.target && link.target !== '_self') return;
+
+      const currentPage = new URL(location.href);
+      currentPage.hash = '';
+      if (link.href !== currentPage.href) return;
+
+      event.preventDefault();
+      history.pushState(history.state, '', link.href);
+      showRoute();
+      closeMobileMenu();
+    });
   }
 
   window.addEventListener('hashchange', showRoute);

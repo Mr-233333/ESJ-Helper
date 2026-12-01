@@ -1,5 +1,7 @@
+const siteLanguageControls = document.querySelector('.customizer-text-switch');
+
 export function activeSiteEncoding() {
-  return document.querySelector('.customizer-text-switch .trans.active[data-encode]')?.dataset.encode;
+  return siteLanguageControls?.querySelector('.trans.active[data-encode]')?.dataset.encode;
 }
 
 export function readInterfaceLanguage() {
@@ -12,7 +14,6 @@ export function readInterfaceLanguage() {
 }
 
 export function observeInterfaceLanguage(refresh) {
-  const siteLanguageControls = document.querySelector('.customizer-text-switch');
   if (siteLanguageControls) {
     new MutationObserver(refresh).observe(siteLanguageControls, {
       subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'data-encode']
