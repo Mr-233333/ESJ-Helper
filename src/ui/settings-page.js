@@ -20,7 +20,7 @@ function addSettingsEntry(menu, mobile) {
   const item = document.createElement('li');
   const link = document.createElement('a');
   const span = document.createElement('span');
-  link.href = '/' + settingsHash;
+  link.href = new URL(settingsHash, location.href).href;
   link.className = 'esj-helper-settings-link';
   if (mobile) {
     span.append(link);
