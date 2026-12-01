@@ -5,6 +5,7 @@ import { mountSettingsControls } from './settings-controls.js';
 const settingsHash = '#esj-helper-settings-view';
 const settingsPageId = 'esj-helper-settings-page';
 const settingsOpen = 'esj-helper-settings-open';
+const compactNavigation = 'esj-helper-compact-nav';
 
 export function getSettingsUrl() {
   return new URL(settingsHash, location.href).href;
@@ -41,14 +42,36 @@ function addSettingsEntry(menu, mobile) {
   return { item, link, label: mobile ? link : span, activeItems };
 }
 
+function mountResponsiveNavigation(menu) {
+  const navbar = menu.closest('.navbar');
+  const branding = navbar.querySelector('.site-branding');
+  const toggle = branding?.querySelector('.menu-toggle[href="#mobile-menu"]');
+  const toolbar = navbar.querySelector('.toolbar');
+  if (!toggle || !toolbar) return;
+
+  function update() {
+    const { width, left, right } = menu.getBoundingClientRect();
+    const logoRight = branding.getBoundingClientRect().right - toggle.getBoundingClientRect().width;
+    const toolbarLeft = toolbar.getBoundingClientRect().left;
+    navbar.classList.toggle(compactNavigation, width > 0 && (left < logoRight + 8 || right > toolbarLeft - 8));
+  }
+
+  if (typeof ResizeObserver === 'function') {
+    const resize = new ResizeObserver(update);
+    for (const element of [navbar, branding, menu, toolbar]) resize.observe(element);
+  } else {
+    window.addEventListener('resize', update);
+  }
+  update();
+}
+
 export function mountSettingsPage(updates) {
   const content = document.querySelector('body > .offcanvas-wrapper');
   if (!content || document.getElementById(settingsPageId)) return;
 
-  const entries = [
-    addSettingsEntry(document.querySelector('#mobile-menu .offcanvas-menu > ul.menu'), true),
-    addSettingsEntry(document.querySelector('.navbar .site-menu > ul'), false),
-  ].filter(Boolean);
+  const mobileMenu = document.querySelector('#mobile-menu .offcanvas-menu > ul.menu');
+  const desktopMenu = document.querySelector('.navbar .site-menu > ul');
+  const entries = [addSettingsEntry(mobileMenu, true), addSettingsEntry(desktopMenu, false)].filter(Boolean);
 
   const copyright = content.querySelector('.site-footer .footer-copyright');
   if (copyright) {
@@ -140,6 +163,8 @@ export function mountSettingsPage(updates) {
     #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
     .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
     .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
+    .navbar.${compactNavigation} .site-menu { visibility: hidden; pointer-events: none; }
+    .navbar.${compactNavigation} .offcanvas-toggle.menu-toggle { display: table-cell; }
     .site-menu a.esj-helper-settings-link,
     .offcanvas-menu a.esj-helper-settings-link {
       text-transform: none;
@@ -163,6 +188,8 @@ export function mountSettingsPage(updates) {
     }
     if (!page.hidden) document.title = heading.textContent + ' - ESJ Zone';
   });
+
+  if (mobileMenu && desktopMenu) mountResponsiveNavigation(desktopMenu);
 
   function showRoute() {
     const showSettings = location.hash === settingsHash;

@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.3-alpha.5
+// @version      2.4.3-alpha.6
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -172,7 +172,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.3-alpha.5";
+  var SCRIPT_VERSION = "2.4.3-alpha.6";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -892,6 +892,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   var settingsHash = "#esj-helper-settings-view";
   var settingsPageId = "esj-helper-settings-page";
   var settingsOpen = "esj-helper-settings-open";
+  var compactNavigation = "esj-helper-compact-nav";
   function getSettingsUrl() {
     return new URL(settingsHash, location.href).href;
   }
@@ -923,13 +924,32 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     }).observe(menu, { childList: true });
     return { item, link, label: mobile ? link : span, activeItems };
   }
+  function mountResponsiveNavigation(menu) {
+    const navbar = menu.closest(".navbar");
+    const branding = navbar.querySelector(".site-branding");
+    const toggle = branding?.querySelector('.menu-toggle[href="#mobile-menu"]');
+    const toolbar = navbar.querySelector(".toolbar");
+    if (!toggle || !toolbar) return;
+    function update() {
+      const { width, left, right } = menu.getBoundingClientRect();
+      const logoRight = branding.getBoundingClientRect().right - toggle.getBoundingClientRect().width;
+      const toolbarLeft = toolbar.getBoundingClientRect().left;
+      navbar.classList.toggle(compactNavigation, width > 0 && (left < logoRight + 8 || right > toolbarLeft - 8));
+    }
+    if (typeof ResizeObserver === "function") {
+      const resize = new ResizeObserver(update);
+      for (const element of [navbar, branding, menu, toolbar]) resize.observe(element);
+    } else {
+      window.addEventListener("resize", update);
+    }
+    update();
+  }
   function mountSettingsPage(updates) {
     const content = document.querySelector("body > .offcanvas-wrapper");
     if (!content || document.getElementById(settingsPageId)) return;
-    const entries = [
-      addSettingsEntry(document.querySelector("#mobile-menu .offcanvas-menu > ul.menu"), true),
-      addSettingsEntry(document.querySelector(".navbar .site-menu > ul"), false)
-    ].filter(Boolean);
+    const mobileMenu = document.querySelector("#mobile-menu .offcanvas-menu > ul.menu");
+    const desktopMenu = document.querySelector(".navbar .site-menu > ul");
+    const entries = [addSettingsEntry(mobileMenu, true), addSettingsEntry(desktopMenu, false)].filter(Boolean);
     const copyright = content.querySelector(".site-footer .footer-copyright");
     if (copyright) {
       const link = document.createElement("a");
@@ -1018,6 +1038,8 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
     .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
     .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
+    .navbar.${compactNavigation} .site-menu { visibility: hidden; pointer-events: none; }
+    .navbar.${compactNavigation} .offcanvas-toggle.menu-toggle { display: table-cell; }
     .site-menu a.esj-helper-settings-link,
     .offcanvas-menu a.esj-helper-settings-link {
       text-transform: none;
@@ -1039,6 +1061,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       }
       if (!page.hidden) document.title = heading.textContent + " - ESJ Zone";
     });
+    if (mobileMenu && desktopMenu) mountResponsiveNavigation(desktopMenu);
     function showRoute() {
       const showSettings = location.hash === settingsHash;
       if (showSettings === !page.hidden) return;
