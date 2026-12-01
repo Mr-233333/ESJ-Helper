@@ -16,6 +16,10 @@
 // @match        *://esjzone.cc/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM.getValue
+// @grant        GM.setValue
 // @grant        unsafeWindow
 // @connect      *
 // @run-at       document-idle

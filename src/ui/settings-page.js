@@ -78,6 +78,9 @@ export function mountSettingsPage(updates) {
     #${settingsPageId} .esj-setting-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
     }
+    #${settingsPageId} .esj-embed-row { align-items: flex-end; }
+    #${settingsPageId} .esj-settings-maintenance { flex-wrap: wrap; }
+    #${settingsPageId} .esj-settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
     #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
@@ -148,7 +151,7 @@ export function mountSettingsPage(updates) {
       else link.removeAttribute('aria-current');
     }
     if (showSettings) {
-      loadPreferences();
+      void loadPreferences();
       previousTitle = document.title;
       document.title = heading.textContent + ' - ESJ Zone';
       closeMobileMenu();
@@ -179,6 +182,12 @@ export function mountSettingsPage(updates) {
   });
 
   window.addEventListener('hashchange', showRoute);
-  window.addEventListener('pageshow', showRoute);
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && !page.hidden) void loadPreferences();
+    showRoute();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !page.hidden) void loadPreferences();
+  });
   showRoute();
 }

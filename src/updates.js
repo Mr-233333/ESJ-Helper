@@ -9,9 +9,10 @@ const UPDATE_RETRY_INTERVAL = 15 * 60 * 1000;
 
 function compareVersions(a, b) {
   const parse = value => {
-    const match = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(value);
+    const match = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta)\.(\d+))?$/.exec(value);
     if (!match) throw new Error('Invalid script version');
-    return [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4] ?? Infinity)];
+    const stage = match[4] === 'alpha' ? 0 : match[4] === 'beta' ? 1 : 2;
+    return [Number(match[1]), Number(match[2]), Number(match[3]), stage, Number(match[5] ?? 0)];
   };
   const current = parse(a);
   const latest = parse(b);

@@ -1,14 +1,14 @@
-# ESJ Helper 开发与 beta 验收
+# ESJ Helper 开发与验收
 
 2.4.0 的模块化迁移以正式标签 `v2.3.2`（`00e5259`）为基准。使用 Node.js 18 或更高版本，在仓库根目录运行以下命令。
 
 ```sh
 npm ci
 npm run build
-npm run build:beta
+npm run build:alpha
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。beta 构建生成 `ESJ-Helper.beta.user.js`，当前验收版本为 `2.4.3-beta.2`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建两份产物。两种构建都只写本地文件。构建时同时校验独立脚本语法和 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 的测试构建使用 Alpha，当前验收版本为 `2.4.3-alpha.1`，生成 `ESJ-Helper.alpha.user.js`。公开 Pre-release 使用 Beta，通过 `npm run build:beta` 生成 `ESJ-Helper.beta.user.js`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建普通与 Alpha 产物。构建只写本地文件，同时校验独立脚本语法和 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
@@ -20,15 +20,16 @@ npm run build:beta
 
 ## 安装与手动对照
 
-在测试环境中打开 beta 安装链接。脚本保留正式版的名称和命名空间，管理器可能提示替换已装版本。每次只启用一个版本；切回基准时重新安装标签中的脚本。[安装当前 dev beta](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.beta.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
+在测试环境中打开 Alpha 安装链接。脚本保留正式版的名称和命名空间，管理器可能提示替换已装版本。每次只启用一个版本。Safari Userscripts 按文件名保存脚本偏好，换版本时覆盖同名文件可以延续偏好。切回基准时重新安装标签中的脚本。[安装当前 dev Alpha](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
 
-在桌面 Tampermonkey、Android Via 和 iPadOS Safari Userscripts 上，用同一本书、同一选区分别检查基准与 beta。记录设备、管理器版本、镜像、预期与实际结果。
+在桌面 Tampermonkey、Android Via 和 iPadOS Safari Userscripts 上，用同一本书、同一选区分别检查基准与候选版本。记录设备、管理器版本、镜像、预期与实际结果。
 
 | 场景 | 核对结果 |
 | --- | --- |
 | 两个镜像的普通页、详情页 | 普通页有原生齿轮，详情页书籍操作栏有下载按钮。用 `esjzone.one` 无 `www` 的详情页额外验证下载按钮和章节请求。核对齿轮版本、诊断、检查更新、红点和站点语言切换。 |
 | 设置页 | 从 Home、侧栏其他页面、详情页和阅读页打开 ESJ Helper 设置。核对顶栏、搜索、简繁标题及浏览器前进后退。从侧栏页面打开设置后，再点该页面的菜单项，核对侧栏收起并原地恢复内容。点另一个菜单项时核对网站的原生跳转。 |
 | 导出偏好 | 切换默认、覆盖和自动检测，重新打开设置页和下载窗口核对保存结果。自动检测只在选区原文明显与站点简繁界面不同时应用偏好，核对切换范围、立即提交以及手动改写转换选项。检查在线阅读和网络性能控件为禁用状态，检查更新可手动执行。 |
+| 共享偏好 | 先在存有旧偏好的镜像打开设置页或下载窗口，再切镜像检查偏好已继承。已有共享值时另一个镜像的旧值不会覆盖它。点击「恢复默认设置」后，在其他镜像重新打开设置页确认使用默认值。脚本管理器未提供存储接口时使用当前站点存储。 |
 | 弹窗和选区 | 核对窄屏、焦点、触控、关闭、范围校验、忙碌期间重复提交和导出后恢复。切换范围或重新打开，旧预览不会覆盖当前输入。 |
 | 章节与转换 | 核对登录态、原始标题、首中末抽样、单章和整本附录。分别选择原文、站内、OpenCC 双向和惯用语开关，检查书名草稿、章名、正文及作者。 |
 | CDN 不可用及恢复 | 阻断 OpenCC 后刷新详情页，原文和默认引擎仍可导出；选 OpenCC 时提示失败。恢复连接后在同一页面重试。 |

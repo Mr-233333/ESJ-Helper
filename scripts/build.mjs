@@ -5,17 +5,18 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
-const beta = args.length === 1 && args[0] === '--beta';
-if (args.length && !beta) throw new Error('Usage: node scripts/build.mjs [--beta]');
+const prereleaseVersions = { '--alpha': '2.4.3-alpha.1', '--beta': '2.4.3-beta.2' };
+const prereleaseVersion = args.length === 1 && Object.hasOwn(prereleaseVersions, args[0]) ? prereleaseVersions[args[0]] : null;
+if (args.length && !prereleaseVersion) throw new Error('Usage: node scripts/build.mjs [--alpha|--beta]');
 
 let header = (await readFile(new URL('../src/userscript-header.txt', import.meta.url), 'utf8')).trimEnd();
 const versionLine = /^(\/\/ @version[ \t]+)(\S+)$/m;
 const stableVersion = header.match(versionLine)?.[2];
 if (!stableVersion || !header.startsWith('// ==UserScript==\n')) throw new Error('Invalid userscript header');
 
-const version = beta ? '2.4.3-beta.2' : stableVersion;
-if (beta) header = header.replace(versionLine, (_, prefix) => prefix + version);
-const outfile = beta ? 'ESJ-Helper.beta.user.js' : 'ESJ-Helper.user.js';
+const version = prereleaseVersion ?? stableVersion;
+if (prereleaseVersion) header = header.replace(versionLine, (_, prefix) => prefix + version);
+const outfile = prereleaseVersion ? `ESJ-Helper.${args[0].slice(2)}.user.js` : 'ESJ-Helper.user.js';
 
 const result = await build({
   absWorkingDir: root,
@@ -42,6 +43,6 @@ const script = result.outputFiles[0];
 if (!script.text.startsWith(header + '\n')) throw new Error('Userscript header changed during bundling');
 new Script(script.text, { filename: outfile });
 // Userscripts 4.x injects granted scripts with Function('{...apis}', code).
-new Function('{GM, GM_info, GM_xmlhttpRequest}', script.text);
+new Function('{GM, GM_info, GM_xmlhttpRequest, GM_getValue, GM_setValue}', script.text);
 await writeFile(script.path, script.contents);
 console.log(`Built ${outfile} (${version})`);

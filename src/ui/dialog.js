@@ -153,28 +153,30 @@ export function mountDownloadDialog(actions) {
     syncInterface();
     catalog = collectChapters();
     form.reset();
-    preferences = readPreferences();
     manualConversion = false;
-    applyConversionOptions(preferences.exportMode === 'override' ? preferences : defaultPreferences);
+    applyConversionOptions(defaultPreferences);
     showBookDetails(getBookInfo());
     const total = catalog.chapters.length;
-    setStatus(total ? undefined : () => text('noChapters'), !total);
+    const needsOriginal = total && activeSiteEncoding() !== '0';
+    fields.disabled = true;
+    setStatus(total ? (needsOriginal ? () => text('loadingOriginal') : undefined) : () => text('noChapters'), !total);
     dialog.showModal();
     if (root.activeElement !== dialogTitle) dialogTitle.focus({ preventScroll: true });
-    if (total && activeSiteEncoding() !== '0') {
-      fields.disabled = true;
-      setStatus(() => text('loadingOriginal'));
-      const original = await readOriginalDetail();
-      if (!dialog.open || previewRequest !== request) return;
+    if (!total) return;
+    const [saved, original] = await Promise.all([readPreferences(), needsOriginal ? readOriginalDetail() : null]);
+    if (!dialog.open || previewRequest !== request) return;
+    preferences = saved;
+    applyConversionOptions(preferences.exportMode === 'override' ? preferences : defaultPreferences);
+    if (needsOriginal) {
       const missing = !original || [...catalog.chapters, ...catalog.extras].some(chapter => !original.chapters.has(chapter.url));
       if (original) {
         // 保留当前目录顺序和章节范围，通过链接取回原始的章名及篇章标题。
         catalog = collectChapters(document, original.chapters);
         showBookDetails(original.book);
       }
-      fields.disabled = !catalog.chapters.length;
       setStatus(missing ? () => text('originalUnavailable') : undefined);
     }
+    fields.disabled = !catalog.chapters.length;
     if (preferences.exportMode === 'override' && scriptOption.value !== 'original') void previewTitle();
     detectSelectedRange();
   });

@@ -16,6 +16,10 @@
 // @match        *://esjzone.cc/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM.getValue
+// @grant        GM.setValue
 // @grant        unsafeWindow
 // @connect      *
 // @run-at       document-idle
@@ -161,9 +165,10 @@
   var UPDATE_RETRY_INTERVAL = 15 * 60 * 1e3;
   function compareVersions(a, b) {
     const parse = (value) => {
-      const match = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(value);
+      const match = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta)\.(\d+))?$/.exec(value);
       if (!match) throw new Error("Invalid script version");
-      return [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4] ?? Infinity)];
+      const stage = match[4] === "alpha" ? 0 : match[4] === "beta" ? 1 : 2;
+      return [Number(match[1]), Number(match[2]), Number(match[3]), stage, Number(match[5] ?? 0)];
     };
     const current = parse(a);
     const latest = parse(b);
@@ -497,32 +502,75 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     engine: "site",
     idioms: false
   });
-  var unsavedPreferences;
-  function readPreferences() {
-    if (unsavedPreferences) return unsavedPreferences;
-    try {
-      const data = JSON.parse(localStorage.getItem(storageKey));
-      return {
-        embedSynopsis: data?.embedSynopsis !== false,
-        embedContents: data?.embedContents !== false,
-        exportMode: ["override", "auto"].includes(data?.exportMode) ? data.exportMode : defaultPreferences.exportMode,
-        script: ["simplified", "traditional"].includes(data?.script) ? data.script : defaultPreferences.script,
-        engine: data?.engine === "opencc" ? "opencc" : defaultPreferences.engine,
-        idioms: data?.idioms === true
-      };
-    } catch {
-      return defaultPreferences;
+  function userscriptStorage() {
+    if (typeof GM !== "undefined" && typeof GM?.getValue === "function" && typeof GM?.setValue === "function") {
+      return { read: () => GM.getValue(storageKey, null), write: (value) => GM.setValue(storageKey, value) };
+    }
+    if (typeof GM_getValue === "function" && typeof GM_setValue === "function") {
+      return { read: () => GM_getValue(storageKey, null), write: (value) => GM_setValue(storageKey, value) };
     }
   }
-  function savePreferences(preferences) {
+  var sharedStorage = userscriptStorage();
+  var unsavedPreferences;
+  var preferenceQueue = Promise.resolve();
+  function queuePreferenceAction(action) {
+    const result = preferenceQueue.then(action);
+    preferenceQueue = result.catch(() => {
+    });
+    return result;
+  }
+  function parsePreferences(value) {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(preferences));
-      unsavedPreferences = void 0;
-      return true;
+      const data = JSON.parse(value ?? "null");
+      if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+      return {
+        embedSynopsis: data.embedSynopsis !== false,
+        embedContents: data.embedContents !== false,
+        exportMode: ["override", "auto"].includes(data.exportMode) ? data.exportMode : defaultPreferences.exportMode,
+        script: ["simplified", "traditional"].includes(data.script) ? data.script : defaultPreferences.script,
+        engine: data.engine === "opencc" ? "opencc" : defaultPreferences.engine,
+        idioms: data.idioms === true
+      };
     } catch {
-      unsavedPreferences = preferences;
-      return false;
+      return null;
     }
+  }
+  function readLocalPreferences() {
+    try {
+      return parsePreferences(localStorage.getItem(storageKey));
+    } catch {
+      return null;
+    }
+  }
+  function readPreferences() {
+    return queuePreferenceAction(async () => {
+      if (unsavedPreferences) return unsavedPreferences;
+      if (sharedStorage) {
+        try {
+          const shared = parsePreferences(await sharedStorage.read());
+          if (shared) return shared;
+          const legacy = readLocalPreferences();
+          if (legacy) await sharedStorage.write(JSON.stringify(legacy));
+          return legacy ?? defaultPreferences;
+        } catch {
+        }
+      }
+      return readLocalPreferences() ?? defaultPreferences;
+    });
+  }
+  function savePreferences(preferences) {
+    return queuePreferenceAction(async () => {
+      try {
+        const value = JSON.stringify(preferences);
+        if (sharedStorage) await sharedStorage.write(value);
+        else localStorage.setItem(storageKey, value);
+        unsavedPreferences = void 0;
+        return sharedStorage ? "shared" : "local";
+      } catch {
+        unsavedPreferences = preferences;
+        return "temporary";
+      }
+    });
   }
 
   // src/ui/messages.js
@@ -581,9 +629,9 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     ...translations,
     exportSection: ["下載匯出", "下载导出"],
     embedSynopsis: ["嵌入簡介頁", "嵌入简介页"],
-    synopsisHint: ["在 EPUB 中加入書籍簡介，保留原有排版。", "在 EPUB 中加入书籍简介，保留原有排版。"],
+    synopsisHint: ["在 EPUB 中加入保留原排版的簡介頁。", "在 EPUB 中加入保留原排版的简介页。"],
     embedContents: ["嵌入目錄頁", "嵌入目录页"],
-    contentsHint: ["在 EPUB 正文前加入可跳轉的目錄頁。", "在 EPUB 正文前加入可跳转的目录页。"],
+    contentsHint: ["在 EPUB 中加入可跳轉的目錄頁。", "在 EPUB 中加入可跳转的目录页。"],
     exportPreferences: ["匯出偏好", "导出偏好"],
     defaultMode: ["預設", "默认"],
     overrideMode: ["覆寫", "覆盖"],
@@ -601,8 +649,12 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     faster: ["更快", "更快"],
     unavailable: ["暫未開放", "暂未开放"],
     updateSection: ["檢查更新", "检查更新"],
+    resetPreferences: ["恢復預設設定", "恢复默认设置"],
+    resetDone: ["已恢復預設設定。", "已恢复默认设置。"],
+    resetLocal: ["已恢復本站的預設設定。", "已恢复本站的默认设置。"],
     installed: ["目前版本", "当前版本"],
     viewUpdate: ["查看新版", "查看新版"],
+    saveLocal: ["此腳本管理器的偏好目前僅保存在本站。", "此脚本管理器的偏好目前仅保存在本站。"],
     saveFailed: ["無法儲存偏好，目前只在這個頁面生效。", "无法保存偏好，目前只在这个页面生效。"]
   };
   function modeOptions(name) {
@@ -617,41 +669,43 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
       <div class="card-body">
         <form id="esj-export-preferences">
-          <div class="esj-setting-options">
-            <label class="esj-setting-row">
-              <span><strong data-label="embedSynopsis"></strong><small data-label="synopsisHint"></small></span>
-              <input name="embedSynopsis" class="esj-setting-switch" type="checkbox" role="switch">
-            </label>
-            <label class="esj-setting-row">
-              <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
-              <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
-            </label>
-          </div>
-          <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
-            <legend data-label="exportPreferences"></legend>
-            <div class="esj-setting-modes">${modeOptions("exportMode")}</div>
-            <p class="esj-setting-hint" id="esj-export-mode-hint"></p>
-            <fieldset class="esj-setting-options" aria-label="" data-option-group>
-              <label class="esj-setting-row">
-                <span data-label="exportLanguage"></span>
-                <select class="form-control" name="script">
-                  <option value="original" data-label="original"></option>
-                  <option value="simplified" data-label="simplified"></option>
-                  <option value="traditional" data-label="traditional"></option>
-                </select>
+          <fieldset data-preference-fields disabled>
+            <div class="esj-setting-options">
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="embedSynopsis"></strong><small data-label="synopsisHint"></small></span>
+                <input name="embedSynopsis" class="esj-setting-switch" type="checkbox" role="switch">
               </label>
-              <label class="esj-setting-row">
-                <span data-label="engines"></span>
-                <select class="form-control" name="engine">
-                  <option value="site" data-label="siteEngine"></option>
-                  <option value="opencc">OpenCC</option>
-                  <option value="fanhuaji" data-label="fanhuajiEngine" disabled></option>
-                </select>
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
+                <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
               </label>
-              <label class="esj-setting-row" data-idioms-row>
-                <span data-label="convertIdioms"></span>
-                <input name="idioms" class="esj-setting-switch" type="checkbox" role="switch">
-              </label>
+            </div>
+            <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
+              <legend data-label="exportPreferences"></legend>
+              <div class="esj-setting-modes">${modeOptions("exportMode")}</div>
+              <p class="esj-setting-hint" id="esj-export-mode-hint"></p>
+              <fieldset class="esj-setting-options" aria-label="" data-option-group>
+                <label class="esj-setting-row">
+                  <span data-label="exportLanguage"></span>
+                  <select class="form-control" name="script">
+                    <option value="original" data-label="original"></option>
+                    <option value="simplified" data-label="simplified"></option>
+                    <option value="traditional" data-label="traditional"></option>
+                  </select>
+                </label>
+                <label class="esj-setting-row">
+                  <span data-label="engines"></span>
+                  <select class="form-control" name="engine">
+                    <option value="site" data-label="siteEngine"></option>
+                    <option value="opencc">OpenCC</option>
+                    <option value="fanhuaji" data-label="fanhuajiEngine" disabled></option>
+                  </select>
+                </label>
+                <label class="esj-setting-row" data-idioms-row>
+                  <span data-label="convertIdioms"></span>
+                  <input name="idioms" class="esj-setting-switch" type="checkbox" role="switch">
+                </label>
+              </fieldset>
             </fieldset>
           </fieldset>
           <p class="esj-setting-hint" role="status" data-save-status></p>
@@ -684,10 +738,14 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     <section class="card esj-settings-card" aria-labelledby="esj-updates-heading">
       <div class="card-header"><h2 class="h6" id="esj-updates-heading" data-label="updateSection"></h2></div>
       <div class="card-body">
-        <div class="esj-setting-row">
+        <div class="esj-setting-row esj-settings-maintenance">
           <span><span data-label="installed"></span> <strong>V${SCRIPT_VERSION}</strong></span>
-          <button class="btn btn-primary btn-sm" type="button" data-check-updates data-label="updateSection"></button>
+          <div class="esj-settings-actions">
+            <button class="btn btn-outline-secondary btn-sm" type="button" data-reset-preferences data-label="resetPreferences" disabled></button>
+            <button class="btn btn-primary btn-sm" type="button" data-check-updates data-label="updateSection"></button>
+          </div>
         </div>
+        <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
         <div class="esj-setting-hint" role="status" data-update-result hidden>
           <span data-update-status></span>
           <a target="_blank" rel="noopener noreferrer" data-update-link data-label="viewUpdate" hidden></a>
@@ -696,15 +754,21 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     </section>`;
     const form = container.querySelector("#esj-export-preferences");
     const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
+    const preferenceFields = form.querySelector("[data-preference-fields]");
     const modeHint = form.querySelector("#esj-export-mode-hint");
     const options = form.querySelector("[data-option-group]");
     const saveStatus = form.querySelector("[data-save-status]");
+    const resetStatus = container.querySelector("[data-reset-status]");
+    const resetButton = container.querySelector("[data-reset-preferences]");
     const checkButton = container.querySelector("[data-check-updates]");
     const updateResult = container.querySelector("[data-update-result]");
     const updateStatus = container.querySelector("[data-update-status]");
     const updateLink = container.querySelector("[data-update-link]");
     let languageIndex = 0;
-    let saveFailed = false;
+    let saveMessage;
+    let resetMessage;
+    let loadRevision = 0;
+    let saveRevision = 0;
     let updateMessage;
     function refreshExportOptions() {
       const original = script.value === "original";
@@ -712,10 +776,24 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       engine.disabled = original;
       idioms.closest("[data-idioms-row]").hidden = engine.value !== "opencc" || original;
       modeHint.textContent = labels[exportMode.value + "Hint"][languageIndex];
-      saveStatus.textContent = saveFailed ? labels.saveFailed[languageIndex] : "";
+    }
+    function refreshPreferenceStatus() {
+      saveStatus.textContent = labels[saveMessage]?.[languageIndex] ?? "";
+      resetStatus.textContent = labels[resetMessage]?.[languageIndex] ?? "";
+    }
+    async function persistPreferences(preferences, reset = false) {
+      const revision = ++saveRevision;
+      saveMessage = resetMessage = void 0;
+      refreshPreferenceStatus();
+      const result = await savePreferences(preferences);
+      if (revision !== saveRevision) return;
+      const message = result === "temporary" ? "saveFailed" : result === "local" ? "saveLocal" : void 0;
+      if (reset) resetMessage = result === "shared" ? "resetDone" : result === "local" ? "resetLocal" : message;
+      else saveMessage = message;
+      refreshPreferenceStatus();
     }
     form.addEventListener("change", () => {
-      saveFailed = !savePreferences({
+      void persistPreferences({
         embedSynopsis: embedSynopsis.checked,
         embedContents: embedContents.checked,
         exportMode: exportMode.value,
@@ -739,8 +817,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       checkButton.disabled = false;
       refreshUpdateResult();
     });
-    function loadPreferences() {
-      const preferences = readPreferences();
+    function applyPreferences(preferences) {
       embedSynopsis.checked = preferences.embedSynopsis;
       embedContents.checked = preferences.embedContents;
       exportMode.value = preferences.exportMode;
@@ -749,12 +826,25 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       idioms.checked = preferences.idioms;
       refreshExportOptions();
     }
+    resetButton.addEventListener("click", () => {
+      applyPreferences(defaultPreferences);
+      void persistPreferences(defaultPreferences, true);
+    });
+    async function loadPreferences() {
+      const revision = ++loadRevision;
+      preferenceFields.disabled = resetButton.disabled = true;
+      const preferences = await readPreferences();
+      if (revision !== loadRevision) return;
+      applyPreferences(preferences);
+      preferenceFields.disabled = resetButton.disabled = false;
+    }
     observeInterfaceLanguage(() => {
       languageIndex = readInterfaceLanguage() === "zh-Hans" ? 1 : 0;
       for (const node of container.querySelectorAll("[data-label]")) node.textContent = labels[node.dataset.label][languageIndex];
       options.setAttribute("aria-label", labels.exportPreferences[languageIndex]);
       container.querySelector("[data-reading-modes]").setAttribute("aria-label", labels.readingMode[languageIndex]);
       refreshExportOptions();
+      refreshPreferenceStatus();
       refreshUpdateResult();
     });
     return loadPreferences;
@@ -831,6 +921,9 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
     }
+    #${settingsPageId} .esj-embed-row { align-items: flex-end; }
+    #${settingsPageId} .esj-settings-maintenance { flex-wrap: wrap; }
+    #${settingsPageId} .esj-settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
     #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
@@ -897,7 +990,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         else link.removeAttribute("aria-current");
       }
       if (showSettings) {
-        loadPreferences();
+        void loadPreferences();
         previousTitle = document.title;
         document.title = heading.textContent + " - ESJ Zone";
         closeMobileMenu();
@@ -924,7 +1017,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       closeMobileMenu();
     });
     window.addEventListener("hashchange", showRoute);
-    window.addEventListener("pageshow", showRoute);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted && !page.hidden) void loadPreferences();
+      showRoute();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && !page.hidden) void loadPreferences();
+    });
     showRoute();
   }
 
@@ -2245,27 +2344,29 @@ ${navPoints}  </navMap>
       syncInterface();
       catalog = collectChapters();
       form.reset();
-      preferences = readPreferences();
       manualConversion = false;
-      applyConversionOptions(preferences.exportMode === "override" ? preferences : defaultPreferences);
+      applyConversionOptions(defaultPreferences);
       showBookDetails(getBookInfo());
       const total = catalog.chapters.length;
-      setStatus(total ? void 0 : () => text("noChapters"), !total);
+      const needsOriginal = total && activeSiteEncoding() !== "0";
+      fields.disabled = true;
+      setStatus(total ? needsOriginal ? () => text("loadingOriginal") : void 0 : () => text("noChapters"), !total);
       dialog.showModal();
       if (root.activeElement !== dialogTitle) dialogTitle.focus({ preventScroll: true });
-      if (total && activeSiteEncoding() !== "0") {
-        fields.disabled = true;
-        setStatus(() => text("loadingOriginal"));
-        const original = await readOriginalDetail();
-        if (!dialog.open || previewRequest !== request) return;
+      if (!total) return;
+      const [saved, original] = await Promise.all([readPreferences(), needsOriginal ? readOriginalDetail() : null]);
+      if (!dialog.open || previewRequest !== request) return;
+      preferences = saved;
+      applyConversionOptions(preferences.exportMode === "override" ? preferences : defaultPreferences);
+      if (needsOriginal) {
         const missing = !original || [...catalog.chapters, ...catalog.extras].some((chapter) => !original.chapters.has(chapter.url));
         if (original) {
           catalog = collectChapters(document, original.chapters);
           showBookDetails(original.book);
         }
-        fields.disabled = !catalog.chapters.length;
         setStatus(missing ? () => text("originalUnavailable") : void 0);
       }
+      fields.disabled = !catalog.chapters.length;
       if (preferences.exportMode === "override" && scriptOption.value !== "original") void previewTitle();
       detectSelectedRange();
     });

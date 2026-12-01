@@ -9,32 +9,72 @@ export const defaultPreferences = Object.freeze({
   idioms: false,
 });
 
-let unsavedPreferences;
-
-export function readPreferences() {
-  if (unsavedPreferences) return unsavedPreferences;
-  try {
-    const data = JSON.parse(localStorage.getItem(storageKey));
-    return {
-      embedSynopsis: data?.embedSynopsis !== false,
-      embedContents: data?.embedContents !== false,
-      exportMode: ['override', 'auto'].includes(data?.exportMode) ? data.exportMode : defaultPreferences.exportMode,
-      script: ['simplified', 'traditional'].includes(data?.script) ? data.script : defaultPreferences.script,
-      engine: data?.engine === 'opencc' ? 'opencc' : defaultPreferences.engine,
-      idioms: data?.idioms === true,
-    };
-  } catch {
-    return defaultPreferences;
+function userscriptStorage() {
+  if (typeof GM !== 'undefined' && typeof GM?.getValue === 'function' && typeof GM?.setValue === 'function') {
+    return { read: () => GM.getValue(storageKey, null), write: value => GM.setValue(storageKey, value) };
+  }
+  if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
+    return { read: () => GM_getValue(storageKey, null), write: value => GM_setValue(storageKey, value) };
   }
 }
 
-export function savePreferences(preferences) {
+const sharedStorage = userscriptStorage();
+let unsavedPreferences;
+let preferenceQueue = Promise.resolve();
+
+function queuePreferenceAction(action) {
+  const result = preferenceQueue.then(action);
+  preferenceQueue = result.catch(() => {});
+  return result;
+}
+
+function parsePreferences(value) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(preferences));
-    unsavedPreferences = undefined;
-    return true;
-  } catch {
-    unsavedPreferences = preferences;
-    return false;
-  }
+    const data = JSON.parse(value ?? 'null');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    return {
+      embedSynopsis: data.embedSynopsis !== false,
+      embedContents: data.embedContents !== false,
+      exportMode: ['override', 'auto'].includes(data.exportMode) ? data.exportMode : defaultPreferences.exportMode,
+      script: ['simplified', 'traditional'].includes(data.script) ? data.script : defaultPreferences.script,
+      engine: data.engine === 'opencc' ? 'opencc' : defaultPreferences.engine,
+      idioms: data.idioms === true,
+    };
+  } catch { return null; }
+}
+
+function readLocalPreferences() {
+  try { return parsePreferences(localStorage.getItem(storageKey)); } catch { return null; }
+}
+
+export function readPreferences() {
+  return queuePreferenceAction(async () => {
+    if (unsavedPreferences) return unsavedPreferences;
+    if (sharedStorage) {
+      try {
+        const shared = parsePreferences(await sharedStorage.read());
+        if (shared) return shared;
+        const legacy = readLocalPreferences();
+        // A mirror with no preferences should not claim the shared store before migration.
+        if (legacy) await sharedStorage.write(JSON.stringify(legacy));
+        return legacy ?? defaultPreferences;
+      } catch { /* Keep using site-local preferences if shared storage cannot be reached. */ }
+    }
+    return readLocalPreferences() ?? defaultPreferences;
+  });
+}
+
+export function savePreferences(preferences) {
+  return queuePreferenceAction(async () => {
+    try {
+      const value = JSON.stringify(preferences);
+      if (sharedStorage) await sharedStorage.write(value);
+      else localStorage.setItem(storageKey, value);
+      unsavedPreferences = undefined;
+      return sharedStorage ? 'shared' : 'local';
+    } catch {
+      unsavedPreferences = preferences;
+      return 'temporary';
+    }
+  });
 }
