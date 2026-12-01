@@ -55,7 +55,7 @@ export function mountSettingsControls(container, updates) {
       <div class="card-body">
         <form id="esj-export-preferences">
           <fieldset data-preference-fields disabled>
-            <div class="esj-setting-options">
+            <div class="esj-setting-options esj-embed-options">
               <label class="esj-setting-row esj-embed-row">
                 <span><strong data-label="embedSynopsis"></strong><small data-label="synopsisHint"></small></span>
                 <input name="embedSynopsis" class="esj-setting-switch" type="checkbox" role="switch">

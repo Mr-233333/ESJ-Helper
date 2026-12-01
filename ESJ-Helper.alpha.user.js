@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.3-alpha.4
+// @version      2.4.3-alpha.5
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -172,7 +172,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.3-alpha.4";
+  var SCRIPT_VERSION = "2.4.3-alpha.5";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -690,7 +690,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       <div class="card-body">
         <form id="esj-export-preferences">
           <fieldset data-preference-fields disabled>
-            <div class="esj-setting-options">
+            <div class="esj-setting-options esj-embed-options">
               <label class="esj-setting-row esj-embed-row">
                 <span><strong data-label="embedSynopsis"></strong><small data-label="synopsisHint"></small></span>
                 <input name="embedSynopsis" class="esj-setting-switch" type="checkbox" role="switch">
@@ -986,7 +986,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
-    #${settingsPageId} .esj-export-choices { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e1e7ec; }
+    #${settingsPageId} .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
     #${settingsPageId} .esj-export-choices legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }

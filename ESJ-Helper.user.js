@@ -690,7 +690,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       <div class="card-body">
         <form id="esj-export-preferences">
           <fieldset data-preference-fields disabled>
-            <div class="esj-setting-options">
+            <div class="esj-setting-options esj-embed-options">
               <label class="esj-setting-row esj-embed-row">
                 <span><strong data-label="embedSynopsis"></strong><small data-label="synopsisHint"></small></span>
                 <input name="embedSynopsis" class="esj-setting-switch" type="checkbox" role="switch">
@@ -986,7 +986,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
-    #${settingsPageId} .esj-export-choices { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e1e7ec; }
+    #${settingsPageId} .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
     #${settingsPageId} .esj-export-choices legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
