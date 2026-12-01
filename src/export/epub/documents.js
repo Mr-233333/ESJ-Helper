@@ -2,19 +2,22 @@ export const COVER_IMAGE = { id: 'cover-image', href: 'images/cover.jpg', type: 
 export const COVER_PAGE = { id: 'cover-page', href: 'cover.xhtml', title: '封面' };
 
 export const CONTENTS = { id: 'contents', href: 'contents.xhtml' };
+export const NAVIGATION = { id: 'navigation', href: 'navigation.xhtml' };
 
-export function contentsXhtml(navigation, title, language) {
+export function tocXhtml(navigation, title, language, { navigationDocument = false } = {}) {
   function list(items) {
     return '<ol>' + items.map(item =>
-      // 阅读器侧栏可以跳到目录页。书内列表不显示指向自身的条目。
-      `<li${item.id === CONTENTS.id ? ' hidden="hidden"' : ''}><a href="${escapeXml(item.href)}">${escapeXml(item.title)}</a>` +
+      `<li><a href="${escapeXml(item.href)}">${escapeXml(item.title)}</a>` +
       (item.children ? list(item.children) : '') + '</li>'
     ).join('') + '</ol>';
   }
+  const entries = navigationDocument ? navigation : navigation.filter(item => item.id !== CONTENTS.id);
+  const content = `<h1>${escapeXml(title)}</h1>${list(entries)}`;
+  const body = navigationDocument ? `<nav epub:type="toc">${content}</nav>` : content;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXml(language)}">
 <head><title>${escapeXml(title)}</title></head>
-<body><nav epub:type="toc"><h1>${escapeXml(title)}</h1>${list(navigation)}</nav></body>
+<body>${body}</body>
 </html>`;
 }
 
@@ -51,7 +54,8 @@ export function coverXhtml(bookTitle) {
 export function opfXml(uid, book, documents, images, hasCover) {
   const manifest = [
     '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
-    ...documents.map(c => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"${c.id === CONTENTS.id ? ' properties="nav"' : ''}/>`),
+    `<item id="${NAVIGATION.id}" href="${NAVIGATION.href}" media-type="application/xhtml+xml" properties="nav"/>`,
+    ...documents.map(c => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"/>`),
     ...images.map(im => `<item id="${im.id}" href="${im.href}" media-type="${im.type}"${im.id === COVER_IMAGE.id ? ' properties="cover-image"' : ''}/>`)
   ].join('\n    ');
   const spine = documents.map(c => `<itemref idref="${c.id}"/>`).join('\n    ');

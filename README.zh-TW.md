@@ -49,11 +49,6 @@
 
 ## 🖥️ 相容性
 
-<p align="center">
-  推薦使用 <strong>Apple&nbsp;Books</strong><br>
-  <img src="assets/badges/apple-books-recommended-compact.svg" width="140" height="41" alt="Apple Books">
-</p>
-
 | 作業系統 | 瀏覽器 | 腳本管理器 | 測試狀態 |
 | --- | --- | --- | --- |
 | Android | Via | 內建腳本管理器 | 🟢 |
