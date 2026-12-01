@@ -54,3 +54,19 @@ java -jar /path/to/epubcheck/epubcheck.jar "/path/to/export.epub"
 以零错误、零警告为通过标准。发现问题后，用修正后的候选脚本重新导出并复查。阅读器中的翻页、目录和跳转另按手动流程验收。
 
 迁移期间已在本地 Chromium 样例上下载 TXT、EPUB 并核对文件内容，同时对照了原版和 beta 的 OpenCC 加载失败、重试及页面桥接路径。更新检查使用模拟的远端版本数据。三种脚本管理器的实际安装、移动端文件保存和已登录站点仍由上述手动流程验收。
+
+## README 徽章
+
+`scripts/update-badges.mjs` 从 `src/userscript-header.txt` 的正式 `@version` 和 [Sleazy Fork JSON API](https://sleazyfork.org/zh-CN/scripts/606727.json) 的 `total_installs` 读取数据。运行 `npm ci` 安装锁定的 PNG 编解码依赖。Actions 使用 Node.js 24.11.1。
+
+```sh
+npm run badges:update
+npm run badges:update -- --output-dir /tmp/esj-badge-preview
+npm run badges:version
+```
+
+`scripts/badges/` 保存来自 `main` 提交 `c949189` 的 VERSION 和 INSTALLS 原图。数字图集按同一提交的 `assets/badges/license.png` 校准，使用 DejaVu Sans Bold 2.37、33 px 和原有字距。图集以灰度 PNG 固定数字的抗锯齿覆盖率，所以日常生成无需安装字体或调用系统字体渲染器。生成器会先重绘 LICENSE 的 `4.0` 验证像素，再核对结果的尺寸、透明度和数字区以外的 RGBA 像素。当前模板的 INSTALLS 数字区最多容纳两位。数字超出原有区域时，命令报错并保留原徽章。
+
+`dev` 上的 Actions 只在临时目录生成样例并输出 SHA-256。`main` 上会按日、手动触发或在徽章相关文件发生变化时重新读取数据，只提交像素确有变化的徽章 PNG。安装量接口暂时不可用时会重试一次，最终失败会在 Actions 中显示。版本徽章仍可更新。
+
+正式发布时，先更新 `src/userscript-header.txt`，再运行 `npm run build`。此命令同时生成 `ESJ-Helper.user.js` 和 `assets/badges/version.png`，版本徽章生成无需访问 Sleazy Fork。把脚本、版本徽章、两份 README 的版本说明与缓存参数、更新日志一并纳入发布提交。完成上述验收后再打正式标签和发布。Beta 构建使用 `npm run build:beta`。

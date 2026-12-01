@@ -1,0 +1,76 @@
+name: Update README badges
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main, dev]
+    paths:
+      - .github/workflows/readme-badges.yml
+      - assets/badges/license.png
+      - assets/badges/version.png
+      - assets/badges/installs.png
+      - package.json
+      - package-lock.json
+      - scripts/badges/**
+      - scripts/update-badges.mjs
+      - src/userscript-header.txt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readme-badges-${{ github.ref }}
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.11.1'
+          package-manager-cache: false
+      - run: npm ci
+      - name: Generate and verify badge samples
+        run: |
+          npm run badges:update -- --output-dir "$RUNNER_TEMP/readme-badges"
+          sha256sum "$RUNNER_TEMP/readme-badges/"*.png
+
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.11.1'
+          package-manager-cache: false
+      - run: npm ci
+      - name: Refresh version badge
+        run: npm run badges:version
+      - name: Refresh install count badge
+        id: installs
+        continue-on-error: true
+        run: node scripts/update-badges.mjs installs
+      - name: Commit only changed badge images
+        run: |
+          git add -- assets/badges/version.png assets/badges/installs.png
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Update README badge numbers'
+          git push origin HEAD:main
+      - name: Report an install count refresh failure
+        if: steps.installs.outcome == 'failure'
+        run: exit 1
