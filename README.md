@@ -25,6 +25,13 @@
 
 ## 📦 导出功能
 
+<p>
+  <img align="right" src="assets/badges/apple-books-recommended-compact.svg" width="220" height="64" alt="Apple Books">
+  推荐使用<br>
+  <strong>Apple Books</strong>
+</p>
+<br clear="all">
+
 | 功能 | 说明 |
 | --- | --- |
 | 章节范围 | 按目录顺序填写起止位置，两个数字相同即可导出单章。 |
@@ -32,16 +39,6 @@
 | 简繁转换 | 可转换书名、目录标题和正文，支持站内默认引擎和 OpenCC。界面语言跟随站点设置。 |
 | EPUB | 保留篇章和小章节层级，写入书籍信息，并嵌入成功下载的封面和插图。 |
 | TXT | 导出 UTF-8 纯文本，插图显示为文字占位。 |
-
-<table>
-  <tr>
-    <td>推荐使用</td>
-    <td rowspan="2"><img src="assets/badges/apple-books-recommended-compact.svg" width="220" height="64" alt="Apple Books"></td>
-  </tr>
-  <tr>
-    <td><strong>Apple Books</strong></td>
-  </tr>
-</table>
 
 ## 🔤 简繁转换
 
@@ -58,7 +55,11 @@
 
 ## 🖥️ 兼容性
 
-已在 Android Via 和 iPadOS Safari Userscripts 上使用，并通过桌面 Chrome 的页面和下载测试。
+| 操作系统 | 浏览器 | 脚本管理器 | 测试状态 |
+| --- | --- | --- | --- |
+| Android | Via | 内置脚本管理器 | 🟢 人工实测 |
+| iPadOS | Safari | Userscripts | 🟢 人工实测 |
+| Windows | Chrome | Tampermonkey | 🟡 AI 实测 |
 
 ## 🌐 网络与使用范围
 
