@@ -26,9 +26,9 @@
 ## 📦 导出功能
 
 <p>
-  <img align="right" src="assets/badges/apple-books-recommended-compact.svg" width="220" height="64" alt="Apple Books">
+  <img align="right" src="assets/badges/apple-books-recommended-compact.svg" width="150" height="44" alt="Apple Books">
   推荐使用<br>
-  <strong>Apple Books</strong>
+  <strong>Apple&nbsp;Books</strong>
 </p>
 <br clear="all">
 
