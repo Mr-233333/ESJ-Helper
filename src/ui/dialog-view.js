@@ -90,10 +90,19 @@ export function createDialogView(actions) {
       .esj-preview:empty, .esj-status:empty { display: none; }
       .esj-status { margin-top: 10px; }
       .esj-status[data-error] { color: #a43131; }
-      .esj-formats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+      .esj-formats { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+      .esj-more-settings {
+        display: grid; place-items: center; padding-inline: 4px;
+        color: inherit; font-size: 14px; text-decoration: none; white-space: nowrap;
+      }
+      .esj-more-settings[aria-disabled="true"] { opacity: .55; cursor: default; }
       .esj-formats button {
         height: 42px; padding: 0 8px; border: 1px solid #d6d6d6; border-radius: 9px;
-        background: #fff; color: #333; font-size: 14px; font-weight: 650; cursor: pointer;
+        background: #fff; color: #333; font-size: 14px; font-weight: 650; white-space: nowrap; cursor: pointer;
+      }
+      @media (max-width: 360px) {
+        .esj-formats { gap: 8px; }
+        .esj-formats button { padding-inline: 4px; }
       }
       .esj-formats .esj-epub { background: #46614f; border-color: #46614f; color: #fff; }
       .esj-formats button:hover:not(:disabled) { background: #f4f4f4; }
@@ -157,6 +166,7 @@ export function createDialogView(actions) {
             </div>
           </div>
           <div class="esj-formats">
+            <a class="esj-more-settings" data-text="moreSettings"></a>
             <button type="submit" value="txt" data-text="txt"></button>
             <button class="esj-epub" type="submit" value="epub" data-text="epub"></button>
           </div>
@@ -171,6 +181,7 @@ export function createDialogView(actions) {
   const form = dialog.querySelector('form');
   const fields = dialog.querySelector('fieldset');
   const close = dialog.querySelector('.esj-close');
+  const moreSettings = dialog.querySelector('.esj-more-settings');
   const titleInput = form.elements.namedItem('title');
   const authorInput = form.elements.namedItem('author');
   const rangeHint = dialog.querySelector('#esj-range-hint');
@@ -184,7 +195,7 @@ export function createDialogView(actions) {
   const idiomsOption = form.elements.namedItem('idioms');
   const originalOption = scriptOption.querySelector('[value="original"]');
   return {
-    trigger, triggerLabel, root, dialog, dialogTitle, form, fields, close,
+    trigger, triggerLabel, root, dialog, dialogTitle, form, fields, close, moreSettings,
     titleInput, authorInput, rangeHint, rangePreview, status, from, to,
     scriptOption, engineOptions, enginePanel, idiomsOption, originalOption
   };

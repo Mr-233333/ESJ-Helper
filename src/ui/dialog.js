@@ -1,4 +1,5 @@
 import { createDialogView } from './dialog-view.js';
+import { getSettingsUrl } from './settings-page.js';
 import { translations } from './messages.js';
 import { activeSiteEncoding, observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { collectChapters, getBookInfo, readOriginalDetail, selectChapters } from '../site/catalog.js';
@@ -14,7 +15,7 @@ const detectedLanguageCodes = { originalSimplified: 'zh-Hans', originalTradition
 
 export function mountDownloadDialog(actions) {
   const {
-    trigger, triggerLabel, root, dialog, dialogTitle, form, fields, close,
+    trigger, triggerLabel, root, dialog, dialogTitle, form, fields, close, moreSettings,
     titleInput, authorInput, rangeHint, rangePreview, status, from, to,
     scriptOption, engineOptions, enginePanel, idiomsOption, originalOption
   } = createDialogView(actions);
@@ -182,6 +183,14 @@ export function mountDownloadDialog(actions) {
   });
 
   close.addEventListener('click', () => dialog.close());
+  moreSettings.href = getSettingsUrl();
+  moreSettings.addEventListener('click', event => {
+    if (busy) {
+      event.preventDefault();
+      return;
+    }
+    if (!event.defaultPrevented && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) dialog.close();
+  });
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
@@ -240,6 +249,7 @@ export function mountDownloadDialog(actions) {
     previewRequest++;
     fields.disabled = true;
     close.disabled = true;
+    moreSettings.setAttribute('aria-disabled', 'true');
     setStatus(() => text('preparing'));
     try {
       let detected;
@@ -278,6 +288,7 @@ export function mountDownloadDialog(actions) {
     } finally {
       fields.disabled = false;
       close.disabled = false;
+      moreSettings.removeAttribute('aria-disabled');
       busy = false;
     }
   });

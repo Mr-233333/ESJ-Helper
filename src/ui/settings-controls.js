@@ -32,7 +32,7 @@ const labels = {
   resetWarning: ['這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定。', '这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置。'],
   resetLocalWarning: ['這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定。', '这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置。'],
   resetCancel: ['取消', '取消'],
-  resetConfirm: ['確認恢復', '确认恢复'],
+  resetConfirm: ['確認', '确认'],
   resetDone: ['已恢復預設設定。', '已恢复默认设置。'],
   resetLocal: ['已恢復本站的預設設定。', '已恢复本站的默认设置。'],
   installed: ['目前版本', '当前版本'],
@@ -134,8 +134,8 @@ export function mountSettingsControls(container, updates) {
       </div>
     </section>
     <div class="esj-reset-footer">
-      <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
       <button class="btn btn-danger btn-sm" type="button" aria-haspopup="dialog" data-reset-preferences data-label="resetPreferences" disabled></button>
+      <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
     </div>
     <dialog class="card esj-reset-dialog" aria-labelledby="esj-reset-title" aria-describedby="esj-reset-warning">
       <div class="card-header"><h2 class="h6" id="esj-reset-title" data-label="resetPreferences"></h2></div>

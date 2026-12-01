@@ -1,6 +1,7 @@
 export const translations = {
   download: ['下載', '下载'],
   close: ['關閉', '关闭'],
+  moreSettings: ['更多設定', '更多设置'],
   title: ['書名', '书名'],
   author: ['作者', '作者'],
   unknownAuthor: ['未標示', '未标注'],

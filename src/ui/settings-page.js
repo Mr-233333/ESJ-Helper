@@ -1,9 +1,14 @@
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
+import { SCRIPT_VERSION } from '../updates.js';
 import { mountSettingsControls } from './settings-controls.js';
 
 const settingsHash = '#esj-helper-settings-view';
 const settingsPageId = 'esj-helper-settings-page';
 const settingsOpen = 'esj-helper-settings-open';
+
+export function getSettingsUrl() {
+  return new URL(settingsHash, location.href).href;
+}
 
 function closeMobileMenu() {
   document.querySelector('body.offcanvas-open > .site-backdrop')?.click();
@@ -21,7 +26,7 @@ function addSettingsEntry(menu, mobile) {
   const item = document.createElement('li');
   const link = document.createElement('a');
   const span = document.createElement('span');
-  link.href = new URL(settingsHash, location.href).href;
+  link.href = getSettingsUrl();
   link.className = 'esj-helper-settings-link';
   if (mobile) {
     span.append(link);
@@ -43,6 +48,15 @@ export function mountSettingsPage(updates) {
     addSettingsEntry(document.querySelector('#mobile-menu .offcanvas-menu > ul.menu'), true),
     addSettingsEntry(document.querySelector('.navbar .site-menu > ul'), false),
   ].filter(Boolean);
+
+  const copyright = content.querySelector('.site-footer .footer-copyright');
+  if (copyright) {
+    const link = document.createElement('a');
+    link.className = 'esj-footer-settings-link';
+    link.href = getSettingsUrl();
+    link.textContent = `ESJ Helper V${SCRIPT_VERSION}`;
+    copyright.prepend(link, document.createElement('br'));
+  }
 
   const page = document.createElement('main');
   page.id = settingsPageId;
@@ -80,7 +94,8 @@ export function mountSettingsPage(updates) {
     }
     #${settingsPageId} .esj-embed-row { align-items: flex-end; }
     #${settingsPageId} .esj-reset-footer,
-    #${settingsPageId} .esj-reset-dialog form { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #${settingsPageId} .esj-reset-dialog form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+    #${settingsPageId} .esj-reset-dialog form { justify-content: flex-end; }
     #${settingsPageId} .esj-reset-footer .btn,
     #${settingsPageId} .esj-reset-dialog .btn { margin: 0; }
     #${settingsPageId} .esj-reset-dialog:not([open]) { display: none; }
@@ -122,6 +137,8 @@ export function mountSettingsPage(updates) {
     #${settingsPageId} .esj-setting-switch:checked::before { transform: translateX(16px); }
     #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
     #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
+    .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
+    .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
     .site-menu a.esj-helper-settings-link,
     .offcanvas-menu a.esj-helper-settings-link {
       text-transform: none;

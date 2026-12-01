@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.3-alpha.2
+// @version      2.4.3-alpha.3
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -158,7 +158,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.3-alpha.2";
+  var SCRIPT_VERSION = "2.4.3-alpha.3";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -578,6 +578,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   var translations = {
     download: ["下載", "下载"],
     close: ["關閉", "关闭"],
+    moreSettings: ["更多設定", "更多设置"],
     title: ["書名", "书名"],
     author: ["作者", "作者"],
     unknownAuthor: ["未標示", "未标注"],
@@ -654,7 +655,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     resetWarning: ["這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定。", "这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置。"],
     resetLocalWarning: ["這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定。", "这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置。"],
     resetCancel: ["取消", "取消"],
-    resetConfirm: ["確認恢復", "确认恢复"],
+    resetConfirm: ["確認", "确认"],
     resetDone: ["已恢復預設設定。", "已恢复默认设置。"],
     resetLocal: ["已恢復本站的預設設定。", "已恢复本站的默认设置。"],
     installed: ["目前版本", "当前版本"],
@@ -754,8 +755,8 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       </div>
     </section>
     <div class="esj-reset-footer">
-      <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
       <button class="btn btn-danger btn-sm" type="button" aria-haspopup="dialog" data-reset-preferences data-label="resetPreferences" disabled></button>
+      <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
     </div>
     <dialog class="card esj-reset-dialog" aria-labelledby="esj-reset-title" aria-describedby="esj-reset-warning">
       <div class="card-header"><h2 class="h6" id="esj-reset-title" data-label="resetPreferences"></h2></div>
@@ -877,6 +878,9 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   var settingsHash = "#esj-helper-settings-view";
   var settingsPageId = "esj-helper-settings-page";
   var settingsOpen = "esj-helper-settings-open";
+  function getSettingsUrl() {
+    return new URL(settingsHash, location.href).href;
+  }
   function closeMobileMenu() {
     document.querySelector("body.offcanvas-open > .site-backdrop")?.click();
   }
@@ -891,7 +895,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     const item = document.createElement("li");
     const link = document.createElement("a");
     const span = document.createElement("span");
-    link.href = new URL(settingsHash, location.href).href;
+    link.href = getSettingsUrl();
     link.className = "esj-helper-settings-link";
     if (mobile) {
       span.append(link);
@@ -911,6 +915,14 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       addSettingsEntry(document.querySelector("#mobile-menu .offcanvas-menu > ul.menu"), true),
       addSettingsEntry(document.querySelector(".navbar .site-menu > ul"), false)
     ].filter(Boolean);
+    const copyright = content.querySelector(".site-footer .footer-copyright");
+    if (copyright) {
+      const link = document.createElement("a");
+      link.className = "esj-footer-settings-link";
+      link.href = getSettingsUrl();
+      link.textContent = `ESJ Helper V${SCRIPT_VERSION}`;
+      copyright.prepend(link, document.createElement("br"));
+    }
     const page = document.createElement("main");
     page.id = settingsPageId;
     page.hidden = true;
@@ -946,7 +958,8 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     }
     #${settingsPageId} .esj-embed-row { align-items: flex-end; }
     #${settingsPageId} .esj-reset-footer,
-    #${settingsPageId} .esj-reset-dialog form { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    #${settingsPageId} .esj-reset-dialog form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+    #${settingsPageId} .esj-reset-dialog form { justify-content: flex-end; }
     #${settingsPageId} .esj-reset-footer .btn,
     #${settingsPageId} .esj-reset-dialog .btn { margin: 0; }
     #${settingsPageId} .esj-reset-dialog:not([open]) { display: none; }
@@ -988,6 +1001,8 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-switch:checked::before { transform: translateX(16px); }
     #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
     #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
+    .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
+    .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
     .site-menu a.esj-helper-settings-link,
     .offcanvas-menu a.esj-helper-settings-link {
       text-transform: none;
@@ -1149,10 +1164,19 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       .esj-preview:empty, .esj-status:empty { display: none; }
       .esj-status { margin-top: 10px; }
       .esj-status[data-error] { color: #a43131; }
-      .esj-formats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+      .esj-formats { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+      .esj-more-settings {
+        display: grid; place-items: center; padding-inline: 4px;
+        color: inherit; font-size: 14px; text-decoration: none; white-space: nowrap;
+      }
+      .esj-more-settings[aria-disabled="true"] { opacity: .55; cursor: default; }
       .esj-formats button {
         height: 42px; padding: 0 8px; border: 1px solid #d6d6d6; border-radius: 9px;
-        background: #fff; color: #333; font-size: 14px; font-weight: 650; cursor: pointer;
+        background: #fff; color: #333; font-size: 14px; font-weight: 650; white-space: nowrap; cursor: pointer;
+      }
+      @media (max-width: 360px) {
+        .esj-formats { gap: 8px; }
+        .esj-formats button { padding-inline: 4px; }
       }
       .esj-formats .esj-epub { background: #46614f; border-color: #46614f; color: #fff; }
       .esj-formats button:hover:not(:disabled) { background: #f4f4f4; }
@@ -1216,6 +1240,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
             </div>
           </div>
           <div class="esj-formats">
+            <a class="esj-more-settings" data-text="moreSettings"></a>
             <button type="submit" value="txt" data-text="txt"></button>
             <button class="esj-epub" type="submit" value="epub" data-text="epub"></button>
           </div>
@@ -1229,6 +1254,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     const form = dialog.querySelector("form");
     const fields = dialog.querySelector("fieldset");
     const close = dialog.querySelector(".esj-close");
+    const moreSettings = dialog.querySelector(".esj-more-settings");
     const titleInput = form.elements.namedItem("title");
     const authorInput = form.elements.namedItem("author");
     const rangeHint = dialog.querySelector("#esj-range-hint");
@@ -1250,6 +1276,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       form,
       fields,
       close,
+      moreSettings,
       titleInput,
       authorInput,
       rangeHint,
@@ -2242,6 +2269,7 @@ ${navPoints}  </navMap>
       form,
       fields,
       close,
+      moreSettings,
       titleInput,
       authorInput,
       rangeHint,
@@ -2403,6 +2431,14 @@ ${navPoints}  </navMap>
       detectSelectedRange();
     });
     close.addEventListener("click", () => dialog.close());
+    moreSettings.href = getSettingsUrl();
+    moreSettings.addEventListener("click", (event) => {
+      if (busy) {
+        event.preventDefault();
+        return;
+      }
+      if (!event.defaultPrevented && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) dialog.close();
+    });
     dialog.addEventListener("cancel", (event) => {
       if (busy) event.preventDefault();
     });
@@ -2460,6 +2496,7 @@ ${navPoints}  </navMap>
       previewRequest++;
       fields.disabled = true;
       close.disabled = true;
+      moreSettings.setAttribute("aria-disabled", "true");
       setStatus(() => text("preparing"));
       try {
         let detected;
@@ -2494,6 +2531,7 @@ ${navPoints}  </navMap>
       } finally {
         fields.disabled = false;
         close.disabled = false;
+        moreSettings.removeAttribute("aria-disabled");
         busy = false;
       }
     });
