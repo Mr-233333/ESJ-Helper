@@ -19,6 +19,7 @@ export function mountDownloadDialog(actions) {
     scriptOption, engineOptions, enginePanel, idiomsOption, originalOption
   } = createDialogView(actions);
   let catalog;
+  let bookSynopsis;
   let titleDraft;
   let lastPreviewedTitle;
   let previewRequest = 0;
@@ -117,6 +118,7 @@ export function mountDownloadDialog(actions) {
     fields.disabled = !total;
     titleInput.value = titleDraft = lastPreviewedTitle = book.title;
     authorInput.value = book.author;
+    bookSynopsis = book.synopsis;
     updateRangeHint();
   }
 
@@ -258,7 +260,11 @@ export function mountDownloadDialog(actions) {
         : exportBook.language;
       const info = txt
         ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress)
-        : await exportEpub(selection, exportBook, convert, setProgress, contentsLanguage, preferences.embedContents);
+        : await exportEpub(selection, exportBook, convert, setProgress, {
+          contentsLanguage,
+          embedContents: preferences.embedContents,
+          synopsis: preferences.embedSynopsis ? bookSynopsis : null,
+        });
       setStatus(() => [
         txt ? text('doneTxt') : text('doneEpub', info.images),
         !txt && text(info.coverStatus),

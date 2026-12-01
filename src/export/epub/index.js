@@ -2,15 +2,31 @@ import { fetchRaw, runPool } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
 import { sleep } from '../../platform/request.js';
 import { chapterHtml, parseHtml } from './chapter.js';
+import { prepareSynopsis } from './synopsis.js';
 import { downloadImage, prepareChapterImage, loadBookCover, MIME } from './images.js';
-import { CONTENTS, NAVIGATION, tocXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml } from './documents.js';
+import { CONTENTS, SYNOPSIS, NAVIGATION, tocXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml } from './documents.js';
 import { ZipWriter, utf8 } from './zip.js';
 
-export async function exportEpub(chapters, book, convert, setProgress, contentsLanguage, embedContents) {
+function resolveImages({ html, images }, imageAssets) {
+  if (!images?.length) return html;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const chapter = doc.body.firstElementChild;
+  chapter.querySelectorAll('img').forEach(img => {
+    const src = img.getAttribute('src') || '';
+    if (!src.startsWith('images/')) return;
+    const im = imageAssets.get(src.slice('images/'.length));
+    if (im) img.setAttribute('src', im.href);
+    else img.replaceWith('[图片下载失败]');
+  });
+  return chapterHtml(chapter);
+}
+
+export async function exportEpub(chapters, book, convert, setProgress, { contentsLanguage, embedContents, synopsis }) {
   const coverPromise = loadBookCover();
   const imgCounter = { n: 0 };
   const imgMap = {};   // url -> id
-  const allImages = []; // {url, id}
+  const introduction = prepareSynopsis(synopsis, imgCounter, imgMap, convert);
+  const allImages = [...(introduction?.images ?? [])]; // {url, id}
   let failedChapters = 0;
 
   // 1) 抓取所有章节正文 HTML（单章失败不中断，标记占位）
@@ -72,25 +88,18 @@ export async function exportEpub(chapters, book, convert, setProgress, contentsL
   const chapterItems = [];
   episodes.forEach((ep, i) => {
     const fname = 'chapter' + (i + 1) + '.xhtml';
-    let html = ep.html;
-    if (ep.images?.length) {
-      const doc = new DOMParser().parseFromString(html, 'text/html');
-      const chapter = doc.body.firstElementChild;
-      chapter.querySelectorAll('img').forEach(img => {
-        const src = img.getAttribute('src') || '';
-        if (!src.startsWith('images/')) return;
-        const im = imageAssets.get(src.slice('images/'.length));
-        if (im) img.setAttribute('src', im.href);
-        else img.replaceWith('[图片下载失败]');
-      });
-      html = chapterHtml(chapter);
-    }
-    zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.title, html)));
+    zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.title, resolveImages(ep, imageAssets))));
     chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
   });
 
   const documents = cover.data ? [COVER_PAGE] : [];
-  const contentsTitle = (await contentsLanguage) === 'zh-Hant' ? '目錄' : '目录';
+  const traditional = (await contentsLanguage) === 'zh-Hant';
+  const contentsTitle = traditional ? '目錄' : '目录';
+  if (introduction) {
+    const title = traditional ? '簡介' : '简介';
+    documents.push({ ...SYNOPSIS, title });
+    zip.add('OEBPS/' + SYNOPSIS.href, utf8.encode(chapterXhtml(title, resolveImages(introduction, imageAssets))));
+  }
   if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
   documents.push(...chapterItems);
   const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;

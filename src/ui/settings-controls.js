@@ -7,10 +7,12 @@ import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js
 const labels = {
   ...translations,
   exportSection: ['下載匯出', '下载导出'],
+  embedSynopsis: ['嵌入簡介頁', '嵌入简介页'],
+  synopsisHint: ['在 EPUB 中加入書籍簡介，保留原有排版。', '在 EPUB 中加入书籍简介，保留原有排版。'],
   embedContents: ['嵌入目錄頁', '嵌入目录页'],
   contentsHint: ['在 EPUB 正文前加入可跳轉的目錄頁。', '在 EPUB 正文前加入可跳转的目录页。'],
   exportPreferences: ['匯出偏好', '导出偏好'],
-  defaultMode: ['預設（不啟用）', '默认（不启用）'],
+  defaultMode: ['預設', '默认'],
   overrideMode: ['覆寫', '覆盖'],
   autoMode: ['自動偵測', '自动检测'],
   defaultHint: ['使用下載視窗的預設選項。', '使用下载窗口的默认选项。'],
@@ -32,7 +34,7 @@ const labels = {
 };
 
 function modeOptions(name) {
-  return ['default', 'override', 'auto'].map(mode => `<label>
+  return ['default', 'auto', 'override'].map(mode => `<label>
     <input name="${name}" type="radio" value="${mode}" ${mode === 'default' ? 'checked' : ''}>
     <span data-label="${mode}Mode"></span>
   </label>`).join('');
@@ -44,10 +46,16 @@ export function mountSettingsControls(container, updates) {
       <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
       <div class="card-body">
         <form id="esj-export-preferences">
-          <label class="esj-setting-row">
-            <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
-            <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
-          </label>
+          <div class="esj-setting-options">
+            <label class="esj-setting-row">
+              <span><strong data-label="embedSynopsis"></strong><small data-label="synopsisHint"></small></span>
+              <input name="embedSynopsis" class="esj-setting-switch" type="checkbox" role="switch">
+            </label>
+            <label class="esj-setting-row">
+              <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
+              <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
+            </label>
+          </div>
           <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
             <legend data-label="exportPreferences"></legend>
             <div class="esj-setting-modes">${modeOptions('exportMode')}</div>
@@ -117,7 +125,7 @@ export function mountSettingsControls(container, updates) {
     </section>`;
 
   const form = container.querySelector('#esj-export-preferences');
-  const { embedContents, exportMode, script, engine, idioms } = form.elements;
+  const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
   const modeHint = form.querySelector('#esj-export-mode-hint');
   const options = form.querySelector('[data-option-group]');
   const saveStatus = form.querySelector('[data-save-status]');
@@ -140,6 +148,7 @@ export function mountSettingsControls(container, updates) {
 
   form.addEventListener('change', () => {
     saveFailed = !savePreferences({
+      embedSynopsis: embedSynopsis.checked,
       embedContents: embedContents.checked,
       exportMode: exportMode.value,
       script: script.value,
@@ -167,6 +176,7 @@ export function mountSettingsControls(container, updates) {
 
   function loadPreferences() {
     const preferences = readPreferences();
+    embedSynopsis.checked = preferences.embedSynopsis;
     embedContents.checked = preferences.embedContents;
     exportMode.value = preferences.exportMode;
     script.value = preferences.script;

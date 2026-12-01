@@ -8,7 +8,7 @@ npm run build
 npm run build:beta
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。beta 构建生成 `ESJ-Helper.beta.user.js`，当前验收版本为 `2.4.3-beta.2`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建两份产物。两种构建都只写本地文件。构建时同时校验独立脚本语法和 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。beta 构建生成 `ESJ-Helper.beta.user.js`，当前验收版本为 `2.4.3-beta.3`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建两份产物。两种构建都只写本地文件。构建时同时校验独立脚本语法和 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
@@ -43,6 +43,7 @@ npm run build:beta
 2. 先选「不转换」，再选「简体中文」及 OpenCC。两种设置各导出 TXT 和 EPUB，核对三章正文齐全、顺序一致，且没有章节下载失败的占位。TXT 保持 UTF-8 BOM。
 3. 打开两份 EPUB，从阅读器侧栏跳到书内目录页。原文版的入口和页标题都是「目錄」，第四、第五话列在「《情債》」下。OpenCC 简体版使用「目录」，篇名和正文也为简体。核对两份 EPUB 都能跳到所选范围的首章和末章，并分别运行下方的 EPUBCheck。
 4. 关闭「嵌入目录页」后重复两种 EPUB 导出。核对阅读顺序和侧栏少了书内目录页，篇章与章节仍可跳转。对两份文件分别运行 EPUBCheck。
+5. 核对「嵌入简介页」默认开启，简介位于封面后、目录或正文前。比较原文和 OpenCC 简体简介的段落、换行、字号与颜色。关闭简介页后，包内和侧栏都应移除简介，目录页开关独立生效。对两种设置分别运行 EPUBCheck。
 
 云端 Chromium 使用这本书复测真实页面和章节下载。云端测试可用仅允许访问样本封面地址的跨域请求适配器，核对实际封面是否写入 EPUB。Tampermonkey、Via、Safari Userscripts 的实际注入与保存，以及跨域封面、插图和苹果图书的阅读表现，继续在相应的设备和阅读器上检查。需要登录的章节另用登录会话验收。
 

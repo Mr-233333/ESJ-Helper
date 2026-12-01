@@ -2,6 +2,7 @@ export const COVER_IMAGE = { id: 'cover-image', href: 'images/cover.jpg', type: 
 export const COVER_PAGE = { id: 'cover-page', href: 'cover.xhtml', title: '封面' };
 
 export const CONTENTS = { id: 'contents', href: 'contents.xhtml' };
+export const SYNOPSIS = { id: 'synopsis', href: 'synopsis.xhtml' };
 export const NAVIGATION = { id: 'navigation', href: 'navigation.xhtml' };
 
 export function tocXhtml(navigation, title, language, { navigationDocument = false } = {}) {

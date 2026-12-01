@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    esjzone-txt
-// @version      2.4.3-beta.2
+// @version      2.4.3-beta.3
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -154,7 +154,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.3-beta.2";
+  var SCRIPT_VERSION = "2.4.3-beta.3";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -490,6 +490,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   // src/preferences.js
   var storageKey = "esj-helper-preferences";
   var defaultPreferences = Object.freeze({
+    embedSynopsis: true,
     embedContents: true,
     exportMode: "default",
     script: "original",
@@ -502,6 +503,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     try {
       const data = JSON.parse(localStorage.getItem(storageKey));
       return {
+        embedSynopsis: data?.embedSynopsis !== false,
         embedContents: data?.embedContents !== false,
         exportMode: ["override", "auto"].includes(data?.exportMode) ? data.exportMode : defaultPreferences.exportMode,
         script: ["simplified", "traditional"].includes(data?.script) ? data.script : defaultPreferences.script,
@@ -578,10 +580,12 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   var labels = {
     ...translations,
     exportSection: ["下載匯出", "下载导出"],
+    embedSynopsis: ["嵌入簡介頁", "嵌入简介页"],
+    synopsisHint: ["在 EPUB 中加入書籍簡介，保留原有排版。", "在 EPUB 中加入书籍简介，保留原有排版。"],
     embedContents: ["嵌入目錄頁", "嵌入目录页"],
     contentsHint: ["在 EPUB 正文前加入可跳轉的目錄頁。", "在 EPUB 正文前加入可跳转的目录页。"],
     exportPreferences: ["匯出偏好", "导出偏好"],
-    defaultMode: ["預設（不啟用）", "默认（不启用）"],
+    defaultMode: ["預設", "默认"],
     overrideMode: ["覆寫", "覆盖"],
     autoMode: ["自動偵測", "自动检测"],
     defaultHint: ["使用下載視窗的預設選項。", "使用下载窗口的默认选项。"],
@@ -602,7 +606,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     saveFailed: ["無法儲存偏好，目前只在這個頁面生效。", "无法保存偏好，目前只在这个页面生效。"]
   };
   function modeOptions(name) {
-    return ["default", "override", "auto"].map((mode) => `<label>
+    return ["default", "auto", "override"].map((mode) => `<label>
     <input name="${name}" type="radio" value="${mode}" ${mode === "default" ? "checked" : ""}>
     <span data-label="${mode}Mode"></span>
   </label>`).join("");
@@ -613,10 +617,16 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
       <div class="card-body">
         <form id="esj-export-preferences">
-          <label class="esj-setting-row">
-            <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
-            <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
-          </label>
+          <div class="esj-setting-options">
+            <label class="esj-setting-row">
+              <span><strong data-label="embedSynopsis"></strong><small data-label="synopsisHint"></small></span>
+              <input name="embedSynopsis" class="esj-setting-switch" type="checkbox" role="switch">
+            </label>
+            <label class="esj-setting-row">
+              <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
+              <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
+            </label>
+          </div>
           <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
             <legend data-label="exportPreferences"></legend>
             <div class="esj-setting-modes">${modeOptions("exportMode")}</div>
@@ -685,7 +695,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       </div>
     </section>`;
     const form = container.querySelector("#esj-export-preferences");
-    const { embedContents, exportMode, script, engine, idioms } = form.elements;
+    const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
     const modeHint = form.querySelector("#esj-export-mode-hint");
     const options = form.querySelector("[data-option-group]");
     const saveStatus = form.querySelector("[data-save-status]");
@@ -706,6 +716,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     }
     form.addEventListener("change", () => {
       saveFailed = !savePreferences({
+        embedSynopsis: embedSynopsis.checked,
         embedContents: embedContents.checked,
         exportMode: exportMode.value,
         script: script.value,
@@ -730,6 +741,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     });
     function loadPreferences() {
       const preferences = readPreferences();
+      embedSynopsis.checked = preferences.embedSynopsis;
       embedContents.checked = preferences.embedContents;
       exportMode.value = preferences.exportMode;
       script.value = preferences.script;
@@ -827,7 +839,15 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
     #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
-    #${settingsPageId} .esj-setting-modes input { margin: 0; accent-color: #0da9ef; }
+    #${settingsPageId} .esj-setting-modes input {
+      -webkit-appearance: none; appearance: none; box-sizing: border-box; flex: 0 0 16px;
+      width: 16px; height: 16px; margin: 0; padding: 3px; border: 1px solid #75838e; border-radius: 50%;
+      background-color: transparent; background-clip: content-box;
+    }
+    #${settingsPageId} .esj-setting-modes input:checked { border-color: #087dab; background-color: #087dab; }
+    #${settingsPageId} .esj-setting-modes input:disabled { opacity: .45; }
+    #${settingsPageId} .esj-setting-modes input:disabled:checked { border-color: #75838e; background-color: #75838e; }
+    #${settingsPageId} .esj-setting-modes input:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
     #${settingsPageId} .esj-setting-hint { margin: 6px 0 12px; color: #677580; font-size: .875rem; }
     #${settingsPageId} .esj-setting-hint:empty { display: none; }
     #${settingsPageId} [data-update-result] { margin-bottom: 0; }
@@ -1122,7 +1142,8 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     const authorLabel = /^作者\s*[:：]\s*/;
     const authorRow = Array.from(page.querySelectorAll("ul.book-detail > li")).map((row) => row.textContent.replace(/\s+/g, " ").trim()).find((text) => authorLabel.test(text));
     const author = authorRow?.replace(authorLabel, "") || "";
-    return { title, author };
+    const synopsis = page.querySelector("#details .description");
+    return { title, author, synopsis };
   }
   function collectChapters(page = document, originals = /* @__PURE__ */ new Map()) {
     const chapters = [];
@@ -1501,7 +1522,10 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
   function parseHtml(html, imgCounter, imgMap, convert) {
     const doc = new DOMParser().parseFromString(html, "text/html");
     const el = doc.querySelector(".forum-content");
-    if (!el) return null;
+    return el ? prepareContent(el, imgCounter, imgMap, convert) : null;
+  }
+  function prepareContent(el, imgCounter, imgMap, convert, preserveImageStyle = false) {
+    const doc = el.ownerDocument;
     el.querySelectorAll("script,style").forEach((n) => n.remove());
     if (convert) convertChapterText(el, convert);
     const images = [];
@@ -1524,15 +1548,98 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       const illustration = doc.createElement("img");
       illustration.setAttribute("src", "images/" + id);
       illustration.setAttribute("alt", img.getAttribute("alt") ?? "");
+      if (preserveImageStyle) {
+        for (const attr of ["style", "width", "height"]) {
+          if (img.hasAttribute(attr)) illustration.setAttribute(attr, img.getAttribute(attr));
+        }
+      }
       source.replaceWith(illustration);
     });
     return { html: chapterHtml(el), images };
+  }
+
+  // src/export/epub/synopsis.js
+  var readingTags = new Set(`a b bdi bdo blockquote br cite code dd del div dl dt em figcaption figure
+  h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre q rp rt ruby s samp small span strong sub sup
+  table tbody td th thead tfoot tr u ul var wbr`.split(/\s+/));
+  var legacyTags = /* @__PURE__ */ new Map([["center", "div"], ["font", "span"], ["strike", "s"], ["tt", "span"]]);
+  var formattingProperties = `background-color color font-family font-size font-style font-variant font-weight
+  line-height letter-spacing word-spacing text-align text-indent text-transform text-decoration-line
+  text-decoration-style text-decoration-color white-space vertical-align margin-left margin-right
+  margin-top margin-bottom padding-left float width height max-width max-height list-style-type`.split(/\s+/);
+  var numericAttributes = { img: ["width", "height"], ol: ["start"], li: ["value"], th: ["rowspan", "colspan"], td: ["rowspan", "colspan"] };
+  function resolveUrl(value, protocols) {
+    if (!value?.trim()) return;
+    try {
+      const url = new URL(value, document.baseURI);
+      if (protocols.includes(url.protocol) && !url.username && !url.password) return url.href;
+    } catch {
+    }
+  }
+  function copyFormatting(source, target) {
+    const style = target.style;
+    const align = source.getAttribute("align");
+    if (source.localName === "center") style.textAlign = "center";
+    if (align) style.textAlign = align;
+    if (source.localName === "tt") style.fontFamily = "monospace";
+    if (source.localName === "font") {
+      const size = Number(source.getAttribute("size"));
+      if (size >= 1 && size <= 7 && Number.isInteger(size)) style.fontSize = `${[10, 13, 16, 18, 24, 32, 48][size - 1]}px`;
+      style.fontFamily = source.getAttribute("face") || "";
+      style.color = source.getAttribute("color") || "";
+    }
+    for (const property of formattingProperties) {
+      const value = source.style.getPropertyValue(property);
+      if (value && !/\b(?:url|var)\s*\(/i.test(value)) style.setProperty(property, value);
+    }
+  }
+  function appendReadingNode(source, parent) {
+    const doc = parent.ownerDocument;
+    if (source.nodeType === Node.TEXT_NODE) {
+      parent.append(doc.createTextNode(source.data));
+      return;
+    }
+    if (source.nodeType !== Node.ELEMENT_NODE || source.matches("script,style,noscript,template,iframe,object,svg,math,[hidden]")) return;
+    const tag = legacyTags.get(source.localName) ?? source.localName;
+    if (!readingTags.has(tag)) {
+      for (const child of source.childNodes) appendReadingNode(child, parent);
+      return;
+    }
+    const node = doc.createElement(tag);
+    copyFormatting(source, node);
+    for (const attr of ["lang", "dir"]) {
+      if (source.hasAttribute(attr)) node.setAttribute(attr, source.getAttribute(attr));
+    }
+    if (tag === "a") {
+      const href = resolveUrl(source.getAttribute("href"), ["http:", "https:", "mailto:"]);
+      if (href) node.setAttribute("href", href);
+    }
+    if (tag === "img") {
+      const src = ["data-original", "data-src", "src"].map((attr) => resolveUrl(source.getAttribute(attr), ["http:", "https:"])).find(Boolean);
+      if (!src) return;
+      node.setAttribute("src", src);
+      node.setAttribute("alt", source.getAttribute("alt") ?? "");
+    }
+    for (const attr of numericAttributes[tag] ?? []) {
+      const value = source.getAttribute(attr);
+      if (/^\d+$/.test(value)) node.setAttribute(attr, value);
+    }
+    for (const child of source.childNodes) appendReadingNode(child, node);
+    parent.append(node);
+  }
+  function prepareSynopsis(source, imgCounter, imgMap, convert) {
+    if (!source) return null;
+    const doc = document.implementation.createHTMLDocument();
+    appendReadingNode(source, doc.body);
+    if (!doc.body.textContent.replace(/[\s\u200b]/g, "") && !doc.body.querySelector("img")) return null;
+    return prepareContent(doc.body, imgCounter, imgMap, convert, true);
   }
 
   // src/export/epub/documents.js
   var COVER_IMAGE = { id: "cover-image", href: "images/cover.jpg", type: "image/jpeg" };
   var COVER_PAGE = { id: "cover-page", href: "cover.xhtml", title: "封面" };
   var CONTENTS = { id: "contents", href: "contents.xhtml" };
+  var SYNOPSIS = { id: "synopsis", href: "synopsis.xhtml" };
   var NAVIGATION = { id: "navigation", href: "navigation.xhtml" };
   function tocXhtml(navigation, title, language, { navigationDocument = false } = {}) {
     function list(items) {
@@ -1893,11 +2000,25 @@ ${navPoints}  </navMap>
   };
 
   // src/export/epub/index.js
-  async function exportEpub(chapters, book, convert, setProgress, contentsLanguage, embedContents) {
+  function resolveImages({ html, images }, imageAssets) {
+    if (!images?.length) return html;
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const chapter = doc.body.firstElementChild;
+    chapter.querySelectorAll("img").forEach((img) => {
+      const src = img.getAttribute("src") || "";
+      if (!src.startsWith("images/")) return;
+      const im = imageAssets.get(src.slice("images/".length));
+      if (im) img.setAttribute("src", im.href);
+      else img.replaceWith("[图片下载失败]");
+    });
+    return chapterHtml(chapter);
+  }
+  async function exportEpub(chapters, book, convert, setProgress, { contentsLanguage, embedContents, synopsis }) {
     const coverPromise = loadBookCover();
     const imgCounter = { n: 0 };
     const imgMap = {};
-    const allImages = [];
+    const introduction = prepareSynopsis(synopsis, imgCounter, imgMap, convert);
+    const allImages = [...introduction?.images ?? []];
     let failedChapters = 0;
     const episodes = await runPool(chapters, async (ch) => {
       const title = convert ? convert(ch.title) : ch.title;
@@ -1953,24 +2074,17 @@ ${navPoints}  </navMap>
     const chapterItems = [];
     episodes.forEach((ep, i) => {
       const fname = "chapter" + (i + 1) + ".xhtml";
-      let html = ep.html;
-      if (ep.images?.length) {
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        const chapter = doc.body.firstElementChild;
-        chapter.querySelectorAll("img").forEach((img) => {
-          const src = img.getAttribute("src") || "";
-          if (!src.startsWith("images/")) return;
-          const im = imageAssets.get(src.slice("images/".length));
-          if (im) img.setAttribute("src", im.href);
-          else img.replaceWith("[图片下载失败]");
-        });
-        html = chapterHtml(chapter);
-      }
-      zip.add("OEBPS/" + fname, utf8.encode(chapterXhtml(ep.title, html)));
+      zip.add("OEBPS/" + fname, utf8.encode(chapterXhtml(ep.title, resolveImages(ep, imageAssets))));
       chapterItems.push({ id: "chapter" + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
     });
     const documents = cover.data ? [COVER_PAGE] : [];
-    const contentsTitle = await contentsLanguage === "zh-Hant" ? "目錄" : "目录";
+    const traditional = await contentsLanguage === "zh-Hant";
+    const contentsTitle = traditional ? "目錄" : "目录";
+    if (introduction) {
+      const title = traditional ? "簡介" : "简介";
+      documents.push({ ...SYNOPSIS, title });
+      zip.add("OEBPS/" + SYNOPSIS.href, utf8.encode(chapterXhtml(title, resolveImages(introduction, imageAssets))));
+    }
     if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
     documents.push(...chapterItems);
     const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
@@ -2011,6 +2125,7 @@ ${navPoints}  </navMap>
       originalOption
     } = createDialogView(actions);
     let catalog;
+    let bookSynopsis;
     let titleDraft;
     let lastPreviewedTitle;
     let previewRequest = 0;
@@ -2096,6 +2211,7 @@ ${navPoints}  </navMap>
       fields.disabled = !total;
       titleInput.value = titleDraft = lastPreviewedTitle = book.title;
       authorInput.value = book.author;
+      bookSynopsis = book.synopsis;
       updateRangeHint();
     }
     function updateEngineControls() {
@@ -2229,7 +2345,11 @@ ${navPoints}  </navMap>
         const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? "txt" : "epub");
         const interfaceLanguage = locale;
         const contentsLanguage = !txt && script === "original" ? Promise.resolve(detected ?? detectRangeScript(range)).then((result) => detectedLanguageCodes[result] ?? interfaceLanguage) : exportBook.language;
-        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress) : await exportEpub(selection, exportBook, convert, setProgress, contentsLanguage, preferences.embedContents);
+        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress) : await exportEpub(selection, exportBook, convert, setProgress, {
+          contentsLanguage,
+          embedContents: preferences.embedContents,
+          synopsis: preferences.embedSynopsis ? bookSynopsis : null
+        });
         setStatus(() => [
           txt ? text("doneTxt") : text("doneEpub", info.images),
           !txt && text(info.coverStatus),

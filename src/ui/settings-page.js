@@ -86,7 +86,15 @@ export function mountSettingsPage(updates) {
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
     #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
-    #${settingsPageId} .esj-setting-modes input { margin: 0; accent-color: #0da9ef; }
+    #${settingsPageId} .esj-setting-modes input {
+      -webkit-appearance: none; appearance: none; box-sizing: border-box; flex: 0 0 16px;
+      width: 16px; height: 16px; margin: 0; padding: 3px; border: 1px solid #75838e; border-radius: 50%;
+      background-color: transparent; background-clip: content-box;
+    }
+    #${settingsPageId} .esj-setting-modes input:checked { border-color: #087dab; background-color: #087dab; }
+    #${settingsPageId} .esj-setting-modes input:disabled { opacity: .45; }
+    #${settingsPageId} .esj-setting-modes input:disabled:checked { border-color: #75838e; background-color: #75838e; }
+    #${settingsPageId} .esj-setting-modes input:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
     #${settingsPageId} .esj-setting-hint { margin: 6px 0 12px; color: #677580; font-size: .875rem; }
     #${settingsPageId} .esj-setting-hint:empty { display: none; }
     #${settingsPageId} [data-update-result] { margin-bottom: 0; }

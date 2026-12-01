@@ -14,7 +14,8 @@ export function getBookInfo(page = document) {
     .map(row => row.textContent.replace(/\s+/g, ' ').trim())
     .find(text => authorLabel.test(text));
   const author = authorRow?.replace(authorLabel, '') || '';
-  return { title, author };
+  const synopsis = page.querySelector('#details .description');
+  return { title, author, synopsis };
 }
 
 export function collectChapters(page = document, originals = new Map()) {

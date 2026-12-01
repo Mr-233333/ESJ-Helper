@@ -1,6 +1,7 @@
 const storageKey = 'esj-helper-preferences';
 
 export const defaultPreferences = Object.freeze({
+  embedSynopsis: true,
   embedContents: true,
   exportMode: 'default',
   script: 'original',
@@ -15,6 +16,7 @@ export function readPreferences() {
   try {
     const data = JSON.parse(localStorage.getItem(storageKey));
     return {
+      embedSynopsis: data?.embedSynopsis !== false,
       embedContents: data?.embedContents !== false,
       exportMode: ['override', 'auto'].includes(data?.exportMode) ? data.exportMode : defaultPreferences.exportMode,
       script: ['simplified', 'traditional'].includes(data?.script) ? data.script : defaultPreferences.script,

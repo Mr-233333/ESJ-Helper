@@ -154,7 +154,11 @@ function convertChapterText(element, convert) {
 export function parseHtml(html, imgCounter, imgMap, convert) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const el = doc.querySelector('.forum-content');
-  if (!el) return null;
+  return el ? prepareContent(el, imgCounter, imgMap, convert) : null;
+}
+
+export function prepareContent(el, imgCounter, imgMap, convert, preserveImageStyle = false) {
+  const doc = el.ownerDocument;
   el.querySelectorAll('script,style').forEach(n => n.remove());
   if (convert) convertChapterText(el, convert);
   const images = [];
@@ -170,6 +174,11 @@ export function parseHtml(html, imgCounter, imgMap, convert) {
     const illustration = doc.createElement('img');
     illustration.setAttribute('src', 'images/' + id);
     illustration.setAttribute('alt', img.getAttribute('alt') ?? '');
+    if (preserveImageStyle) {
+      for (const attr of ['style', 'width', 'height']) {
+        if (img.hasAttribute(attr)) illustration.setAttribute(attr, img.getAttribute(attr));
+      }
+    }
     source.replaceWith(illustration);
   });
   return { html: chapterHtml(el), images };
