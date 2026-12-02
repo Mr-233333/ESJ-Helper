@@ -4,6 +4,7 @@ import { chapterTextRuns, convertChapterText } from '../conversion/text.js';
 import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
 import { defaultPreferences, observePreferenceChanges, readPreferences } from '../preferences.js';
 import { activeSiteEncoding, observeInterfaceLanguage, readInterfaceLanguage } from './language.js';
+import { preparePageTextChanges, readNativeTextSources } from './page-text.js';
 
 const chapterBodySelector = '.offcanvas-wrapper .forum-content';
 const socialShortcut = '.discord, .qq, a[href*="discord.gg/"], a[href*="discord.com/invite/"], a[href*="qq.com/"], a[href^="mqqapi:"]';
@@ -22,14 +23,11 @@ function isNovelChapter() {
   return Boolean(bookId && book?.pathname === `/detail/${bookId}.html`);
 }
 
-async function fetchOriginalBody() {
+async function fetchOriginalPage() {
   const url = new URL(location.pathname + location.search, location.origin);
   return readResponse(url, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, async response => {
-    if (response.url && new URL(response.url).pathname !== url.pathname) throw new Error('Unexpected chapter URL');
-    const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-    const body = doc.querySelector(chapterBodySelector);
-    if (!body || body.querySelector('#oops')) throw new Error('Original chapter unavailable');
-    return body;
+    if (response.url && new URL(response.url).pathname !== url.pathname) throw new Error('Unexpected page URL');
+    return new DOMParser().parseFromString(await response.text(), 'text/html');
   });
 }
 
@@ -71,6 +69,7 @@ export function mountOnlineReading() {
   markSocialShortcuts();
 
   let preferences = defaultPreferences;
+  let originalPage;
   let originalBody;
   let readingKey;
   let revision = 0;
@@ -83,39 +82,59 @@ export function mountOnlineReading() {
     changes = [];
   }
 
+  function getOriginalPage() {
+    originalPage ||= fetchOriginalPage().catch(error => {
+      originalPage = undefined;
+      throw error;
+    });
+    return originalPage;
+  }
+
   function getOriginalBody() {
     originalBody ||= activeSiteEncoding() === '0'
       ? Promise.resolve(body.cloneNode(true))
-      : fetchOriginalBody().catch(error => {
+      : getOriginalPage().then(page => {
+        const original = page.querySelector(chapterBodySelector);
+        if (!original || original.querySelector('#oops')) throw new Error('Original chapter unavailable');
+        return original;
+      }).catch(error => {
         originalBody = undefined;
         throw error;
       });
     return originalBody;
   }
 
-  async function updateChapter() {
-    if (!body?.isConnected) return;
-    const { readingMode, readingScript, readingIdioms } = preferences;
+  async function updateReading() {
+    const { readingScope, readingMode, readingScript, readingIdioms } = preferences;
     const interfaceScript = readInterfaceLanguage() === 'zh-Hans' ? 'simplified' : 'traditional';
     const target = readingScript === 'interface' ? interfaceScript : readingScript;
-    const key = `${readingMode}:${target}:${interfaceScript}:${readingIdioms}`;
+    const key = `${readingScope}:${readingMode}:${target}:${interfaceScript}:${readingIdioms}`;
     if (readingKey === key) return;
     readingKey = key;
     const request = ++revision;
     restoreText();
-    if (readingMode === 'default') return;
+    if (readingScope === 'default' || (readingScope === 'chapter' && !body?.isConnected)) return;
 
     try {
-      const original = await getOriginalBody();
-      if (request !== revision) return;
-      if (readingMode === 'auto') {
-        const detected = await detectTextScript(original.textContent);
-        const otherScript = interfaceScript === 'simplified' ? 'originalTraditional' : 'originalSimplified';
-        if (request !== revision || detected !== otherScript) return;
+      if (readingScope === 'site') {
+        const [convert, sources] = await Promise.all([
+          getOpenCCConverter(target, readingIdioms),
+          readNativeTextSources(getOriginalPage, activeSiteEncoding()).catch(() => undefined)
+        ]);
+        if (request !== revision) return;
+        changes = preparePageTextChanges(document.body, convert, sources);
+      } else {
+        const original = await getOriginalBody();
+        if (request !== revision) return;
+        if (readingMode === 'auto') {
+          const detected = await detectTextScript(original.textContent);
+          const otherScript = interfaceScript === 'simplified' ? 'originalTraditional' : 'originalSimplified';
+          if (request !== revision || detected !== otherScript) return;
+        }
+        const convert = await getOpenCCConverter(target, readingIdioms);
+        if (request !== revision || !body.isConnected) return;
+        changes = prepareTextChanges(body, original, convert);
       }
-      const convert = await getOpenCCConverter(target, readingIdioms);
-      if (request !== revision || !body.isConnected) return;
-      changes = prepareTextChanges(body, original, convert);
       for (const { node, after } of changes) node.data = after;
     } catch (error) {
       if (request !== revision) return;
@@ -128,20 +147,18 @@ export function mountOnlineReading() {
     preferences = await readPreferences();
     document.body.classList.toggle('esj-hide-novel-comments', hasNovelComments && preferences.hideComments);
     document.body.classList.toggle('esj-hide-community-shortcuts', preferences.hideSocialIcons);
-    void updateChapter();
+    void updateReading();
   }
 
-  if (body) {
-    // 先还原助手改过的文字，让原生齿轮处理自己的正文。
-    document.querySelector('.customizer-text-switch')?.addEventListener('click', event => {
-      if (!event.target.closest?.('.trans[data-encode]') || preferences.readingMode === 'default') return;
-      revision++;
-      readingKey = undefined;
-      restoreText();
-      setTimeout(updateChapter, 0);
-    }, true);
-    observeInterfaceLanguage(updateChapter);
-  }
+  // 先还原助手改过的文字，让原生齿轮处理页面。
+  document.querySelector('.customizer-text-switch')?.addEventListener('click', event => {
+    if (!event.target.closest?.('.trans[data-encode]') || preferences.readingScope === 'default') return;
+    revision++;
+    readingKey = undefined;
+    restoreText();
+    setTimeout(updateReading, 0);
+  }, true);
+  observeInterfaceLanguage(updateReading);
   observePreferenceChanges(refreshPreferences);
   window.addEventListener('pageshow', refreshPreferences);
   document.addEventListener('visibilitychange', () => {

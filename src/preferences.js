@@ -9,7 +9,8 @@ export const defaultPreferences = Object.freeze({
   idioms: false,
   hideComments: false,
   hideSocialIcons: false,
-  readingMode: 'default',
+  readingScope: 'default',
+  readingMode: 'auto',
   readingScript: 'interface',
   readingIdioms: false,
 });
@@ -39,6 +40,7 @@ function parsePreferences(value) {
   try {
     const data = JSON.parse(value ?? 'null');
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    const legacyReading = data.readingScope === undefined && ['auto', 'override'].includes(data.readingMode);
     return {
       embedSynopsis: data.embedSynopsis !== false,
       embedContents: data.embedContents !== false,
@@ -48,7 +50,8 @@ function parsePreferences(value) {
       idioms: data.idioms === true,
       hideComments: data.hideComments === true,
       hideSocialIcons: data.hideSocialIcons === true,
-      readingMode: ['override', 'auto'].includes(data.readingMode) ? data.readingMode : defaultPreferences.readingMode,
+      readingScope: legacyReading ? 'chapter' : ['chapter', 'site'].includes(data.readingScope) ? data.readingScope : defaultPreferences.readingScope,
+      readingMode: data.readingMode === 'override' ? 'override' : 'auto',
       readingScript: ['simplified', 'traditional'].includes(data.readingScript) ? data.readingScript : defaultPreferences.readingScript,
       readingIdioms: data.readingIdioms === true,
     };

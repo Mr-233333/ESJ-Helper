@@ -517,7 +517,8 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     idioms: false,
     hideComments: false,
     hideSocialIcons: false,
-    readingMode: "default",
+    readingScope: "default",
+    readingMode: "auto",
     readingScript: "interface",
     readingIdioms: false
   });
@@ -544,6 +545,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     try {
       const data = JSON.parse(value ?? "null");
       if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+      const legacyReading = data.readingScope === void 0 && ["auto", "override"].includes(data.readingMode);
       return {
         embedSynopsis: data.embedSynopsis !== false,
         embedContents: data.embedContents !== false,
@@ -553,7 +555,8 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         idioms: data.idioms === true,
         hideComments: data.hideComments === true,
         hideSocialIcons: data.hideSocialIcons === true,
-        readingMode: ["override", "auto"].includes(data.readingMode) ? data.readingMode : defaultPreferences.readingMode,
+        readingScope: legacyReading ? "chapter" : ["chapter", "site"].includes(data.readingScope) ? data.readingScope : defaultPreferences.readingScope,
+        readingMode: data.readingMode === "override" ? "override" : "auto",
         readingScript: ["simplified", "traditional"].includes(data.readingScript) ? data.readingScript : defaultPreferences.readingScript,
         readingIdioms: data.readingIdioms === true
       };
@@ -662,28 +665,29 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     ...translations,
     exportSection: ["下載匯出", "下载导出"],
     embedSynopsis: ["嵌入簡介頁", "嵌入简介页"],
-    synopsisHint: ["在 EPUB 中加入保留原排版的簡介頁。", "在 EPUB 中加入保留原排版的简介页。"],
+    synopsisHint: ["在 EPUB 中加入保留原排版的簡介頁", "在 EPUB 中加入保留原排版的简介页"],
     embedContents: ["嵌入目錄頁", "嵌入目录页"],
-    contentsHint: ["在 EPUB 中加入可跳轉的目錄頁。", "在 EPUB 中加入可跳转的目录页。"],
+    contentsHint: ["在 EPUB 中加入可跳轉的目錄頁", "在 EPUB 中加入可跳转的目录页"],
     exportPreferences: ["匯出偏好", "导出偏好"],
     defaultMode: ["預設", "默认"],
     overrideMode: ["覆寫", "覆盖"],
     autoMode: ["自動偵測", "自动检测"],
-    defaultHint: ["使用下載視窗的預設選項。", "使用下载窗口的默认选项。"],
-    overrideHint: ["每次開啟下載視窗時套用下方選項。", "每次打开下载窗口时应用下方选项。"],
-    autoHint: ["原文的簡繁與網站目前的語言不同時，套用下方選項。", "原文的简繁与网站当前的语言不同时，应用下方选项。"],
+    defaultHint: ["使用下載視窗的預設選項", "使用下载窗口的默认选项"],
+    overrideHint: ["每次開啟下載視窗時套用下方選項", "每次打开下载窗口时应用下方选项"],
+    autoHint: ["原文的簡繁與網站目前的語言不同時，套用下方選項", "原文的简繁与网站当前的语言不同时，应用下方选项"],
     exportLanguage: ["匯出語言", "导出语言"],
     readingSection: ["線上閱讀", "在线阅读"],
-    readingMode: ["閱讀轉換模式", "阅读转换模式"],
+    readingMode: ["簡繁轉換", "简繁转换"],
+    chapterMode: ["僅正文", "仅正文"],
+    siteMode: ["轉換全站", "转换全站"],
     hideComments: ["隱藏留言區", "屏蔽评论区"],
-    hideCommentsHint: ["隱藏小說詳情頁與章節頁的留言和回應表單。", "隐藏小说详情页和章节页的评论及回复表单。"],
-    hideSocialIcons: ["隱藏 Discord／QQ 圖示", "屏蔽 Discord／QQ 图标"],
-    hideSocialIconsHint: ["隱藏網站頂欄的 Discord 與 QQ 入口。", "隐藏网站顶栏的 Discord 和 QQ 入口。"],
+    hideCommentsHint: ["隱藏小說詳情頁與章節頁的留言和回應", "隐藏小说详情页和章节页的评论及回复"],
+    hideSocialIcons: ["隱藏社群圖示", "屏蔽社群图标"],
+    hideSocialIconsHint: ["隱藏網站頂欄的 Discord 與 QQ 入口", "隐藏网站顶栏的 Discord 和 QQ 入口"],
     readingLanguage: ["閱讀語言", "阅读语言"],
     followSite: ["跟隨網站", "跟随网站"],
-    readingDefaultHint: ["使用網站原有的簡繁轉換。", "使用网站原有的简繁转换。"],
-    readingAutoHint: ["章節原文與網站目前的簡繁不同時，用 OpenCC 轉換正文。", "章节原文与网站当前的简繁不同时，用 OpenCC 转换正文。"],
-    readingOverrideHint: ["用 OpenCC 將每章正文轉為下方設定的語言。", "用 OpenCC 将每章正文转为下方设置的语言。"],
+    readingAutoHint: ["章節原文與網站目前的簡繁不同時，用 OpenCC 轉換正文", "章节原文与网站当前的简繁不同时，用 OpenCC 转换正文"],
+    readingOverrideHint: ["用 OpenCC 將每章正文轉為下方設定的語言", "用 OpenCC 将每章正文转为下方设置的语言"],
     networkSection: ["網路效能", "网络性能"],
     speed: ["下載速度", "下载速度"],
     economy: ["省資源", "省资源"],
@@ -692,20 +696,20 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     unavailable: ["暫未開放", "暂未开放"],
     updateSection: ["檢查更新", "检查更新"],
     resetPreferences: ["恢復預設設定", "恢复默认设置"],
-    resetWarning: ["這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定。", "这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置。"],
-    resetLocalWarning: ["這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定。", "这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置。"],
+    resetWarning: ["這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定", "这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置"],
+    resetLocalWarning: ["這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定", "这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置"],
     resetCancel: ["取消", "取消"],
     resetConfirm: ["確認", "确认"],
-    resetDone: ["已恢復預設設定。", "已恢复默认设置。"],
-    resetLocal: ["已恢復本站的預設設定。", "已恢复本站的默认设置。"],
+    resetDone: ["已恢復預設設定", "已恢复默认设置"],
+    resetLocal: ["已恢復本站的預設設定", "已恢复本站的默认设置"],
     installed: ["目前版本", "当前版本"],
     viewUpdate: ["查看新版", "查看新版"],
-    saveLocal: ["此腳本管理器的偏好目前僅保存在本站。", "此脚本管理器的偏好目前仅保存在本站。"],
-    saveFailed: ["無法儲存偏好，目前只在這個頁面生效。", "无法保存偏好，目前只在这个页面生效。"]
+    saveLocal: ["此腳本管理器的偏好目前僅保存在本站", "此脚本管理器的偏好目前仅保存在本站"],
+    saveFailed: ["無法儲存偏好，目前只在這個頁面生效", "无法保存偏好，目前只在这个页面生效"]
   };
-  function modeOptions(name) {
-    return ["default", "auto", "override"].map((mode) => `<label>
-    <input name="${name}" type="radio" value="${mode}" ${mode === "default" ? "checked" : ""}>
+  function modeOptions(name, modes = ["default", "auto", "override"]) {
+    return modes.map((mode, index) => `<label>
+    <input name="${name}" type="radio" value="${mode}" ${index === 0 ? "checked" : ""}>
     <span data-label="${mode}Mode"></span>
   </label>`).join("");
   }
@@ -773,11 +777,14 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
                 <input name="hideSocialIcons" class="esj-setting-switch" type="checkbox" role="switch">
               </label>
             </div>
-            <fieldset class="esj-reading-choices" aria-describedby="esj-reading-mode-hint">
+            <fieldset class="esj-reading-choices">
               <legend data-label="readingMode"></legend>
-              <div class="esj-setting-modes">${modeOptions("readingMode")}</div>
-              <p class="esj-setting-hint" id="esj-reading-mode-hint"></p>
-              <fieldset class="esj-setting-options" data-reading-options>
+              <div class="esj-setting-modes">${modeOptions("readingScope", ["default", "chapter", "site"])}</div>
+              <div class="esj-reading-details" data-reading-modes hidden>
+                <div class="esj-setting-modes">${modeOptions("readingMode", ["auto", "override"])}</div>
+                <p class="esj-setting-hint" id="esj-reading-mode-hint"></p>
+              </div>
+              <fieldset class="esj-setting-options esj-reading-details" data-reading-options hidden>
                 <label class="esj-setting-row">
                   <span data-label="readingLanguage"></span>
                   <select class="form-control" name="readingScript">
@@ -841,11 +848,12 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     const form = container.querySelector("#esj-export-preferences");
     const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
     const readingForm = container.querySelector("#esj-reading-preferences");
-    const { hideComments, hideSocialIcons, readingMode, readingScript, readingIdioms } = readingForm.elements;
+    const { hideComments, hideSocialIcons, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
     const preferenceFields = container.querySelectorAll("[data-preference-fields]");
     const modeHint = form.querySelector("#esj-export-mode-hint");
     const options = form.querySelector("[data-option-group]");
     const readingHint = readingForm.querySelector("#esj-reading-mode-hint");
+    const readingModes = readingForm.querySelector("[data-reading-modes]");
     const readingOptions = readingForm.querySelector("[data-reading-options]");
     let saveStatus = form.querySelector("[data-save-status]");
     const resetStatus = container.querySelector("[data-reset-status]");
@@ -867,12 +875,9 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       engine.disabled = original;
       idioms.closest("[data-idioms-row]").hidden = engine.value !== "opencc" || original;
       modeHint.textContent = labels[exportMode.value + "Hint"][languageIndex];
-      readingOptions.disabled = readingMode.value === "default";
-      readingHint.textContent = labels[{
-        default: "readingDefaultHint",
-        auto: "readingAutoHint",
-        override: "readingOverrideHint"
-      }[readingMode.value]][languageIndex];
+      readingModes.hidden = readingScope.value !== "chapter";
+      readingOptions.hidden = readingScope.value === "default";
+      readingHint.textContent = labels[readingMode.value === "override" ? "readingOverrideHint" : "readingAutoHint"][languageIndex];
     }
     function refreshPreferenceStatus() {
       saveStatus.textContent = labels[saveMessage]?.[languageIndex] ?? "";
@@ -901,6 +906,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         idioms: idioms.checked,
         hideComments: hideComments.checked,
         hideSocialIcons: hideSocialIcons.checked,
+        readingScope: readingScope.value,
         readingMode: readingMode.value,
         readingScript: readingScript.value,
         readingIdioms: readingIdioms.checked
@@ -910,7 +916,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     form.addEventListener("change", saveForm);
     readingForm.addEventListener("change", saveForm);
     function refreshUpdateResult() {
-      updateStatus.textContent = updateMessage?.message[languageIndex] ?? "";
+      updateStatus.textContent = updateMessage?.message[languageIndex]?.replace(/。/g, "") ?? "";
       updateLink.href = updatePageUrl(languageIndex === 1);
       updateLink.hidden = updateMessage?.available !== true;
       updateResult.hidden = !updateMessage;
@@ -932,6 +938,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       idioms.checked = preferences.idioms;
       hideComments.checked = preferences.hideComments;
       hideSocialIcons.checked = preferences.hideSocialIcons;
+      readingScope.value = preferences.readingScope;
       readingMode.value = preferences.readingMode;
       readingScript.value = preferences.readingScript;
       readingIdioms.checked = preferences.readingIdioms;
@@ -1089,6 +1096,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
     #${settingsPageId} .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
     #${settingsPageId} :is(.esj-export-choices, .esj-reading-choices) legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
+    #${settingsPageId} .esj-reading-details { margin-top: 12px; }
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
     #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
@@ -1703,30 +1711,28 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     anchors.push([endBefore, endAfter], [before.length, after.length]);
     return anchors;
   }
-  function convertInlineText(nodes, convert) {
-    if (!nodes.length) return;
-    if (nodes.length === 1) {
-      nodes[0].data = convert(nodes[0].data);
-      return;
-    }
-    const parts = nodes.map((node) => Array.from(convert(node.data)));
+  function convertTextRun(text, convert) {
+    if (text.length === 1) return [convert(text[0])];
+    const parts = text.map((value) => Array.from(convert(value)));
     const before = parts.flat();
-    const after = Array.from(convert(nodes.map((node) => node.data).join("")));
+    const after = Array.from(convert(text.join("")));
     const anchors = before.length === after.length ? [[0, 0], [before.length, after.length]] : alignConvertedText(before, after);
     let inputOffset = 0, outputOffset = 0, anchor = 0;
-    for (const [index, node] of nodes.entries()) {
-      inputOffset += parts[index].length;
+    return parts.map((part, index) => {
+      inputOffset += part.length;
       while (anchor + 1 < anchors.length - 1 && inputOffset >= anchors[anchor + 1][0]) anchor++;
       const [left, leftOut] = anchors[anchor];
       const [right, rightOut] = anchors[anchor + 1];
-      const boundary = index === nodes.length - 1 || right === left ? rightOut : leftOut + Math.round((inputOffset - left) * (rightOut - leftOut) / (right - left));
-      node.data = after.slice(outputOffset, boundary).join("");
+      const boundary = index === text.length - 1 || right === left ? rightOut : leftOut + Math.round((inputOffset - left) * (rightOut - leftOut) / (right - left));
+      const converted = after.slice(outputOffset, boundary).join("");
       outputOffset = boundary;
-    }
+      return converted;
+    });
   }
-  function chapterTextRuns(element) {
+  function chapterTextRuns(element, extraExcluded) {
     const inline = "a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr";
-    const excluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
+    const baseExcluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
+    const excluded2 = extraExcluded ? `${baseExcluded},${extraExcluded}` : baseExcluded;
     const runs = [];
     let nodes = [];
     function flush() {
@@ -1738,7 +1744,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         if (node.nodeType === Node.TEXT_NODE) {
           nodes.push(node);
         } else if (node.nodeType === Node.ELEMENT_NODE) {
-          if (node.matches(excluded)) {
+          if (node.matches(excluded2)) {
             flush();
           } else if (node.matches(inline)) {
             visit(node);
@@ -1750,12 +1756,17 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         }
       }
     }
-    if (!element.matches(excluded)) visit(element);
+    if (!element.matches(excluded2)) visit(element);
     flush();
     return runs;
   }
   function convertChapterText(element, convert) {
-    for (const nodes of chapterTextRuns(element)) convertInlineText(nodes, convert);
+    for (const nodes of chapterTextRuns(element)) {
+      const values = convertTextRun(nodes.map((node) => node.data), convert);
+      nodes.forEach((node, index) => {
+        node.data = values[index];
+      });
+    }
   }
 
   // src/export/epub/chapter.js
@@ -2673,6 +2684,49 @@ ${navPoints}  </navMap>
     });
   }
 
+  // src/site/page-text.js
+  var excluded = [
+    "input",
+    "textarea",
+    '[contenteditable]:not([contenteditable="false"])',
+    "noscript",
+    "#esj-helper-settings",
+    "#esj-helper-settings-page",
+    "#esj-download-panel",
+    "#esj-download-trigger",
+    ".esj-helper-settings-link",
+    ".esj-footer-settings-link"
+  ].join(",");
+  var hasChinese = /\p{Script=Han}/u;
+  async function readNativeTextSources(readPage, encoding) {
+    if (encoding !== "1" && encoding !== "2") return;
+    const [page, tables] = await Promise.all([readPage(), getConversionTables()]);
+    const table = encoding === "1" ? tables.simplified : tables.traditional;
+    const sources = /* @__PURE__ */ new Map();
+    for (const nodes of chapterTextRuns(page.body, excluded)) {
+      const text = nodes.map((node) => node.data);
+      if (!text.some((value) => hasChinese.test(value))) continue;
+      const display = text.map((value) => Array.from(value, (char) => table.get(char) ?? char).join(""));
+      const key = JSON.stringify(display);
+      if (!sources.has(key)) sources.set(key, text);
+      else if (JSON.stringify(sources.get(key)) !== JSON.stringify(text)) sources.set(key, null);
+    }
+    return sources;
+  }
+  function preparePageTextChanges(body, convert, sources) {
+    const changes = [];
+    for (const nodes of chapterTextRuns(body, excluded)) {
+      const text = nodes.map((node) => node.data);
+      if (!text.some((value) => hasChinese.test(value))) continue;
+      const original = sources?.get(JSON.stringify(text)) ?? text;
+      const values = convertTextRun(original, convert);
+      for (const [index, node] of nodes.entries()) {
+        if (node.data !== values[index]) changes.push({ node, before: node.data, after: values[index] });
+      }
+    }
+    return changes;
+  }
+
   // src/site/reading.js
   var chapterBodySelector = ".offcanvas-wrapper .forum-content";
   var socialShortcut = '.discord, .qq, a[href*="discord.gg/"], a[href*="discord.com/invite/"], a[href*="qq.com/"], a[href^="mqqapi:"]';
@@ -2688,14 +2742,11 @@ ${navPoints}  </navMap>
     const book = document.querySelector(".offcanvas-wrapper .entry-navigation a.view-all[href]");
     return Boolean(bookId && book?.pathname === `/detail/${bookId}.html`);
   }
-  async function fetchOriginalBody() {
+  async function fetchOriginalPage() {
     const url = new URL(location.pathname + location.search, location.origin);
     return readResponse(url, { credentials: "same-origin" }, SAMPLE_TIMEOUT, async (response) => {
-      if (response.url && new URL(response.url).pathname !== url.pathname) throw new Error("Unexpected chapter URL");
-      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-      const body = doc.querySelector(chapterBodySelector);
-      if (!body || body.querySelector("#oops")) throw new Error("Original chapter unavailable");
-      return body;
+      if (response.url && new URL(response.url).pathname !== url.pathname) throw new Error("Unexpected page URL");
+      return new DOMParser().parseFromString(await response.text(), "text/html");
     });
   }
   function prepareTextChanges(body, original, convert) {
@@ -2733,6 +2784,7 @@ ${navPoints}  </navMap>
     document.head.append(css);
     markSocialShortcuts();
     let preferences = defaultPreferences;
+    let originalPage;
     let originalBody;
     let readingKey;
     let revision = 0;
@@ -2743,35 +2795,54 @@ ${navPoints}  </navMap>
       }
       changes = [];
     }
+    function getOriginalPage() {
+      originalPage || (originalPage = fetchOriginalPage().catch((error) => {
+        originalPage = void 0;
+        throw error;
+      }));
+      return originalPage;
+    }
     function getOriginalBody() {
-      originalBody || (originalBody = activeSiteEncoding() === "0" ? Promise.resolve(body.cloneNode(true)) : fetchOriginalBody().catch((error) => {
+      originalBody || (originalBody = activeSiteEncoding() === "0" ? Promise.resolve(body.cloneNode(true)) : getOriginalPage().then((page) => {
+        const original = page.querySelector(chapterBodySelector);
+        if (!original || original.querySelector("#oops")) throw new Error("Original chapter unavailable");
+        return original;
+      }).catch((error) => {
         originalBody = void 0;
         throw error;
       }));
       return originalBody;
     }
-    async function updateChapter() {
-      if (!body?.isConnected) return;
-      const { readingMode, readingScript, readingIdioms } = preferences;
+    async function updateReading() {
+      const { readingScope, readingMode, readingScript, readingIdioms } = preferences;
       const interfaceScript = readInterfaceLanguage() === "zh-Hans" ? "simplified" : "traditional";
       const target = readingScript === "interface" ? interfaceScript : readingScript;
-      const key = `${readingMode}:${target}:${interfaceScript}:${readingIdioms}`;
+      const key = `${readingScope}:${readingMode}:${target}:${interfaceScript}:${readingIdioms}`;
       if (readingKey === key) return;
       readingKey = key;
       const request = ++revision;
       restoreText();
-      if (readingMode === "default") return;
+      if (readingScope === "default" || readingScope === "chapter" && !body?.isConnected) return;
       try {
-        const original = await getOriginalBody();
-        if (request !== revision) return;
-        if (readingMode === "auto") {
-          const detected = await detectTextScript(original.textContent);
-          const otherScript = interfaceScript === "simplified" ? "originalTraditional" : "originalSimplified";
-          if (request !== revision || detected !== otherScript) return;
+        if (readingScope === "site") {
+          const [convert, sources] = await Promise.all([
+            getOpenCCConverter(target, readingIdioms),
+            readNativeTextSources(getOriginalPage, activeSiteEncoding()).catch(() => void 0)
+          ]);
+          if (request !== revision) return;
+          changes = preparePageTextChanges(document.body, convert, sources);
+        } else {
+          const original = await getOriginalBody();
+          if (request !== revision) return;
+          if (readingMode === "auto") {
+            const detected = await detectTextScript(original.textContent);
+            const otherScript = interfaceScript === "simplified" ? "originalTraditional" : "originalSimplified";
+            if (request !== revision || detected !== otherScript) return;
+          }
+          const convert = await getOpenCCConverter(target, readingIdioms);
+          if (request !== revision || !body.isConnected) return;
+          changes = prepareTextChanges(body, original, convert);
         }
-        const convert = await getOpenCCConverter(target, readingIdioms);
-        if (request !== revision || !body.isConnected) return;
-        changes = prepareTextChanges(body, original, convert);
         for (const { node, after } of changes) node.data = after;
       } catch (error) {
         if (request !== revision) return;
@@ -2783,18 +2854,16 @@ ${navPoints}  </navMap>
       preferences = await readPreferences();
       document.body.classList.toggle("esj-hide-novel-comments", hasNovelComments && preferences.hideComments);
       document.body.classList.toggle("esj-hide-community-shortcuts", preferences.hideSocialIcons);
-      void updateChapter();
+      void updateReading();
     }
-    if (body) {
-      document.querySelector(".customizer-text-switch")?.addEventListener("click", (event) => {
-        if (!event.target.closest?.(".trans[data-encode]") || preferences.readingMode === "default") return;
-        revision++;
-        readingKey = void 0;
-        restoreText();
-        setTimeout(updateChapter, 0);
-      }, true);
-      observeInterfaceLanguage(updateChapter);
-    }
+    document.querySelector(".customizer-text-switch")?.addEventListener("click", (event) => {
+      if (!event.target.closest?.(".trans[data-encode]") || preferences.readingScope === "default") return;
+      revision++;
+      readingKey = void 0;
+      restoreText();
+      setTimeout(updateReading, 0);
+    }, true);
+    observeInterfaceLanguage(updateReading);
     observePreferenceChanges(refreshPreferences);
     window.addEventListener("pageshow", refreshPreferences);
     document.addEventListener("visibilitychange", () => {

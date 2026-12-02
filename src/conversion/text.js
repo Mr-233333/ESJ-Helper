@@ -36,33 +36,31 @@ function alignConvertedText(before, after) {
   return anchors;
 }
 
-function convertInlineText(nodes, convert) {
-  if (!nodes.length) return;
-  if (nodes.length === 1) {
-    nodes[0].data = convert(nodes[0].data);
-    return;
-  }
-  const parts = nodes.map(node => Array.from(convert(node.data)));
+export function convertTextRun(text, convert) {
+  if (text.length === 1) return [convert(text[0])];
+  const parts = text.map(value => Array.from(convert(value)));
   const before = parts.flat();
-  const after = Array.from(convert(nodes.map(node => node.data).join('')));
+  const after = Array.from(convert(text.join('')));
   const anchors = before.length === after.length ? [[0, 0], [before.length, after.length]] : alignConvertedText(before, after);
   let inputOffset = 0, outputOffset = 0, anchor = 0;
-  for (const [index, node] of nodes.entries()) {
-    inputOffset += parts[index].length;
+  return parts.map((part, index) => {
+    inputOffset += part.length;
     while (anchor + 1 < anchors.length - 1 && inputOffset >= anchors[anchor + 1][0]) anchor++;
     const [left, leftOut] = anchors[anchor];
     const [right, rightOut] = anchors[anchor + 1];
-    const boundary = index === nodes.length - 1 || right === left
+    const boundary = index === text.length - 1 || right === left
       ? rightOut
       : leftOut + Math.round((inputOffset - left) * (rightOut - leftOut) / (right - left));
-    node.data = after.slice(outputOffset, boundary).join('');
+    const converted = after.slice(outputOffset, boundary).join('');
     outputOffset = boundary;
-  }
+    return converted;
+  });
 }
 
-export function chapterTextRuns(element) {
+export function chapterTextRuns(element, extraExcluded) {
   const inline = 'a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr';
-  const excluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
+  const baseExcluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
+  const excluded = extraExcluded ? `${baseExcluded},${extraExcluded}` : baseExcluded;
   const runs = [];
   let nodes = [];
   function flush() {
@@ -92,5 +90,8 @@ export function chapterTextRuns(element) {
 }
 
 export function convertChapterText(element, convert) {
-  for (const nodes of chapterTextRuns(element)) convertInlineText(nodes, convert);
+  for (const nodes of chapterTextRuns(element)) {
+    const values = convertTextRun(nodes.map(node => node.data), convert);
+    nodes.forEach((node, index) => { node.data = values[index]; });
+  }
 }
