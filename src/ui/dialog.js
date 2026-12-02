@@ -34,6 +34,11 @@ export function mountDownloadDialog(actions) {
   let statusMessage = () => '';
   const runChapterTask = createTaskPool(() => preferences.chapterConcurrency);
 
+  function confirmLeavingDuringExport(event) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+
   function text(key, ...values) {
     return translations[key][locale === 'zh-Hans' ? 1 : 0].replace(/\{(\d+)\}/g, (_, index) => values[index]);
   }
@@ -253,6 +258,7 @@ export function mountDownloadDialog(actions) {
     close.disabled = true;
     moreSettings.setAttribute('aria-disabled', 'true');
     setStatus(() => text('preparing'));
+    window.addEventListener('beforeunload', confirmLeavingDuringExport);
     try {
       let detected;
       if (preferences.exportMode === 'auto' && !manualConversion) {
@@ -290,6 +296,7 @@ export function mountDownloadDialog(actions) {
     } catch (error) {
       setStatus(() => text('exportError', error.message), true);
     } finally {
+      window.removeEventListener('beforeunload', confirmLeavingDuringExport);
       fields.disabled = false;
       close.disabled = false;
       moreSettings.removeAttribute('aria-disabled');

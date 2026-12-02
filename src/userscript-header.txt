@@ -23,6 +23,7 @@
 // @grant        unsafeWindow
 // @connect      *
 // @run-at       document-idle
+// @noframes
 // ==/UserScript==
 
 /*

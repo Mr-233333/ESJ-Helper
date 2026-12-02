@@ -5,6 +5,8 @@ import { translations } from './messages.js';
 import { getSettingsUrl } from './settings-page.js';
 import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js';
 
+const panelFont = '"Maven Pro", Helvetica, Arial, sans-serif';
+
 export function mountSettingsFooter(updates) {
   const panel = document.querySelector('.customizer .customizer-body');
   const toggle = panel?.parentElement.querySelector('.customizer-toggle');
@@ -51,7 +53,10 @@ export function mountSettingsFooter(updates) {
   const readingHint = document.createElement('p');
   readingHint.className = 'esj-customizer-reading-hint';
   readingHint.hidden = true;
-  const readingHintText = readingHint.attachShadow({ mode: 'open' });
+  const readingHintText = document.createElement('span');
+  // Shadow DOM shields selectors, but text still inherits the host's font.
+  readingHintText.style.fontFamily = panelFont;
+  readingHint.attachShadow({ mode: 'open' }).append(readingHintText);
   languageSwitch?.after(readingHint);
 
   const footer = document.createElement('div');
@@ -60,6 +65,7 @@ export function mountSettingsFooter(updates) {
   root.innerHTML = `
       <style>
         :host { display: block; color: #e0e6ec; font: inherit; }
+        .version, .actions, .result { font-family: ${panelFont}; }
         p { margin: 0; font-size: 13px; line-height: 1.5; }
         .version { border-top: 1px solid rgba(255,255,255,.16); padding-top: 12px; font-weight: 600; }
         .actions {

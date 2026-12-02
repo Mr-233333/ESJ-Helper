@@ -15,9 +15,15 @@ export function tocXhtml(navigation, title, language, { navigationDocument = fal
   const entries = navigationDocument ? navigation : navigation.filter(item => item.id !== CONTENTS.id);
   const content = `<h1>${escapeXml(title)}</h1>${list(entries)}`;
   const body = navigationDocument ? `<nav epub:type="toc">${content}</nav>` : content;
+  // Apple Books can clip list markers positioned outside the page content.
+  const style = navigationDocument ? '' : `
+<style type="text/css">
+  ol { list-style-position: inside; padding-left: 0; }
+  ol ol { padding-left: 1.5em; }
+</style>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXml(language)}">
-<head><title>${escapeXml(title)}</title></head>
+<head><title>${escapeXml(title)}</title>${style}</head>
 <body>${body}</body>
 </html>`;
 }

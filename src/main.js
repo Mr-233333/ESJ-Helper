@@ -8,6 +8,8 @@ import { mountOnlineReading } from './site/reading.js';
 import { createPageTitle } from './site/page-title.js';
 
 function main() {
+  // Some userscript managers ignore @noframes.
+  if (window.self !== window.top) return;
   restoreSiteLanguage();
   const updates = createUpdateChecker();
   const pageTitle = createPageTitle();
