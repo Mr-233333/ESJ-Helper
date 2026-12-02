@@ -110,8 +110,6 @@ export function mountSettingsPage(updates, pageTitle) {
     #${settingsPageId} .esj-settings-card + .esj-settings-card { margin-top: 16px; }
     #${settingsPageId} .card-body { padding: 1rem 1.25rem; }
     #${settingsPageId} .esj-settings-card fieldset { min-width: 0; }
-    #${settingsPageId} .esj-settings-unavailable .card-header h2,
-    #${settingsPageId} .esj-settings-unavailable .card-body,
     #${settingsPageId} .esj-setting-options:disabled { color: #677580; }
     #${settingsPageId} .esj-setting-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;

@@ -1,6 +1,7 @@
-import { fetchRaw, runPool } from '../../site/chapters.js';
+import { fetchRaw } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
 import { sleep } from '../../platform/request.js';
+import { createTaskPool, runPool } from '../../platform/task-pool.js';
 import { chapterHtml, parseHtml } from './chapter.js';
 import { prepareSynopsis } from './synopsis.js';
 import { downloadImage, prepareChapterImage, loadBookCover, MIME } from './images.js';
@@ -21,8 +22,11 @@ function resolveImages({ html, images }, imageAssets) {
   return chapterHtml(chapter);
 }
 
-export async function exportEpub(chapters, book, convert, setProgress, { contentsLanguage, embedContents, synopsis }) {
-  const coverPromise = loadBookCover();
+export async function exportEpub(chapters, book, convert, setProgress, {
+  contentsLanguage, embedContents, synopsis, runChapterTask, imageConcurrency
+}) {
+  const runImageTask = createTaskPool(() => imageConcurrency);
+  const coverPromise = runImageTask(loadBookCover);
   const imgCounter = { n: 0 };
   const imgMap = {};   // url -> id
   const introduction = prepareSynopsis(synopsis, imgCounter, imgMap, convert);
@@ -30,7 +34,7 @@ export async function exportEpub(chapters, book, convert, setProgress, { content
   let failedChapters = 0;
 
   // 1) 抓取所有章节正文 HTML（单章失败不中断，标记占位）
-  const episodes = await runPool(chapters, async (ch) => {
+  const episodes = await runPool(chapters, runChapterTask, async (ch) => {
     const title = convert ? convert(ch.title) : ch.title;
     try {
       const html = await fetchRaw(ch);
@@ -49,20 +53,19 @@ export async function exportEpub(chapters, book, convert, setProgress, { content
   const uniqueImages = [];
   const seen = new Set();
   allImages.forEach(im => { if (!seen.has(im.url)) { seen.add(im.url); uniqueImages.push(im); } });
-  const imageAssets = new Map();
-  let imgDone = 0;
-  if (uniqueImages.length) setProgress(0, uniqueImages.length, 'images');
-  for (const im of uniqueImages) {
+  const downloadedImages = await runPool(uniqueImages, runImageTask, async im => {
     try {
       const { blob, extension } = await prepareChapterImage(await downloadImage(im.url), im.url);
       const href = `images/${im.id}.${extension}`;
-      imageAssets.set(im.id, { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) });
+      return { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) };
     } catch (e) {
       // 保留正文，打包时用失败提示替换这张插图。
     }
-    imgDone++;
-    setProgress(imgDone, uniqueImages.length, 'images');
-  }
+  }, (done, total) => {
+    if (total) setProgress(done, total, 'images');
+  });
+  const imgItems = downloadedImages.filter(Boolean);
+  const imageAssets = new Map(imgItems.map(im => [im.id, im]));
 
   setProgress(0, 0, 'cover');
   const cover = await coverPromise;
@@ -81,7 +84,6 @@ export async function exportEpub(chapters, book, convert, setProgress, { content
   }
 
   // 图片
-  const imgItems = Array.from(imageAssets.values());
   imgItems.forEach(im => zip.add('OEBPS/' + im.href, im.data));
 
   // 章节

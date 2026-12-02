@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    https://github.com/Mr-233333/ESJ-Helper
-// @version      2.5.1-alpha.4
+// @version      2.5.1-alpha.5
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -172,7 +172,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.5.1-alpha.4";
+  var SCRIPT_VERSION = "2.5.1-alpha.5";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -398,6 +398,7 @@
 
   // src/preferences.js
   var storageKey = "esj-helper-preferences";
+  var maxDownloadConcurrency = 6;
   var defaultPreferences = Object.freeze({
     embedSynopsis: true,
     embedContents: true,
@@ -410,7 +411,9 @@
     readingScope: "default",
     readingMode: "auto",
     readingScript: "simplified",
-    readingIdioms: false
+    readingIdioms: false,
+    chapterConcurrency: 3,
+    imageConcurrency: 1
   });
   function userscriptStorage() {
     if (typeof GM !== "undefined" && typeof GM?.getValue === "function" && typeof GM?.setValue === "function") {
@@ -431,6 +434,9 @@
     });
     return result;
   }
+  function readConcurrency(value, fallback) {
+    return Number.isInteger(value) && value >= 1 && value <= maxDownloadConcurrency ? value : fallback;
+  }
   function parsePreferences(value) {
     try {
       const data = JSON.parse(value ?? "null");
@@ -448,7 +454,9 @@
         readingScope: legacyReading ? "chapter" : ["chapter", "site"].includes(data.readingScope) ? data.readingScope : defaultPreferences.readingScope,
         readingMode: data.readingMode === "override" ? "override" : "auto",
         readingScript: ["simplified", "traditional"].includes(data.readingScript) ? data.readingScript : defaultPreferences.readingScript,
-        readingIdioms: data.readingIdioms === true
+        readingIdioms: data.readingIdioms === true,
+        chapterConcurrency: readConcurrency(data.chapterConcurrency, defaultPreferences.chapterConcurrency),
+        imageConcurrency: readConcurrency(data.imageConcurrency, defaultPreferences.imageConcurrency)
       };
     } catch {
       return null;
@@ -549,11 +557,10 @@
     readingAutoHint: ["辨識章節原文的簡繁，與閱讀語言不同時用 OpenCC 轉換", "识别章节原文的简繁，与阅读语言不同时用 OpenCC 转换"],
     readingOverrideHint: ["用 OpenCC 將每章正文轉為下方設定的語言", "用 OpenCC 将每章正文转为下方设置的语言"],
     networkSection: ["網路效能", "网络性能"],
-    speed: ["下載速度", "下载速度"],
-    economy: ["省資源", "省资源"],
-    standard: ["預設", "默认"],
-    faster: ["更快", "更快"],
-    unavailable: ["暫未開放", "暂未开放"],
+    chapterConcurrency: ["章節並發數", "章节并发数"],
+    chapterConcurrencyHint: ["匯出 TXT 或 EPUB 時同時下載的章節數", "导出 TXT 或 EPUB 时同时下载的章节数"],
+    imageConcurrency: ["圖片並發數", "图片并发数"],
+    imageConcurrencyHint: ["匯出 EPUB 時同時下載的封面及插圖數", "导出 EPUB 时同时下载的封面和插图数"],
     updateSection: ["檢查更新", "检查更新"],
     resetPreferences: ["恢復預設設定", "恢复默认设置"],
     resetWarning: ["這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定", "这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置"],
@@ -574,6 +581,10 @@
   </label>`).join("");
   }
   function mountSettingsControls(container, updates) {
+    const concurrencyOptions = Array.from({ length: maxDownloadConcurrency }, (_, index) => {
+      const value = index + 1;
+      return `<option value="${value}">${value}</option>`;
+    }).join("");
     container.innerHTML = `
     <section class="card esj-settings-card" aria-labelledby="esj-export-heading">
       <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
@@ -664,18 +675,22 @@
         </form>
       </div>
     </section>
-    <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-network-heading">
+    <section class="card esj-settings-card" aria-labelledby="esj-network-heading">
       <div class="card-header"><h2 class="h6" id="esj-network-heading" data-label="networkSection"></h2></div>
       <div class="card-body">
-        <label class="esj-setting-row">
-          <span data-label="speed"></span>
-          <select class="form-control" disabled>
-            <option data-label="economy"></option>
-            <option data-label="standard" selected></option>
-            <option data-label="faster"></option>
-          </select>
-        </label>
-        <p class="esj-setting-hint mb-0" data-label="unavailable"></p>
+        <form id="esj-network-preferences">
+          <fieldset class="esj-setting-options" data-preference-fields disabled>
+            <label class="esj-setting-row">
+              <span><strong data-label="chapterConcurrency"></strong><small data-label="chapterConcurrencyHint"></small></span>
+              <select class="form-control" name="chapterConcurrency">${concurrencyOptions}</select>
+            </label>
+            <label class="esj-setting-row">
+              <span><strong data-label="imageConcurrency"></strong><small data-label="imageConcurrencyHint"></small></span>
+              <select class="form-control" name="imageConcurrency">${concurrencyOptions}</select>
+            </label>
+          </fieldset>
+          <p class="esj-setting-hint" role="status" data-save-status></p>
+        </form>
       </div>
     </section>
     <section class="card esj-settings-card" aria-labelledby="esj-updates-heading">
@@ -709,6 +724,8 @@
     const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
     const readingForm = container.querySelector("#esj-reading-preferences");
     const { hideComments, hideSocialIcons, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
+    const networkForm = container.querySelector("#esj-network-preferences");
+    const { chapterConcurrency, imageConcurrency } = networkForm.elements;
     const preferenceFields = container.querySelectorAll("[data-preference-fields]");
     const modeHint = form.querySelector("#esj-export-mode-hint");
     const options = form.querySelector("[data-option-group]");
@@ -771,12 +788,15 @@
         readingScope: readingScope.value,
         readingMode: readingMode.value,
         readingScript: readingScript.value,
-        readingIdioms: readingIdioms.checked
+        readingIdioms: readingIdioms.checked,
+        chapterConcurrency: Number(chapterConcurrency.value),
+        imageConcurrency: Number(imageConcurrency.value)
       });
       refreshOptions();
     }
     form.addEventListener("change", saveForm);
     readingForm.addEventListener("change", saveForm);
+    networkForm.addEventListener("change", saveForm);
     function refreshUpdateResult() {
       updateStatus.textContent = updateMessage?.message[languageIndex]?.replace(/。/g, "") ?? "";
       updateLink.href = updatePageUrl(languageIndex === 1);
@@ -804,6 +824,8 @@
       readingMode.value = preferences.readingMode;
       readingScript.value = preferences.readingScript;
       readingIdioms.checked = preferences.readingIdioms;
+      chapterConcurrency.value = preferences.chapterConcurrency;
+      imageConcurrency.value = preferences.imageConcurrency;
       refreshOptions();
     }
     resetButton.addEventListener("click", () => {
@@ -935,8 +957,6 @@
     #${settingsPageId} .esj-settings-card + .esj-settings-card { margin-top: 16px; }
     #${settingsPageId} .card-body { padding: 1rem 1.25rem; }
     #${settingsPageId} .esj-settings-card fieldset { min-width: 0; }
-    #${settingsPageId} .esj-settings-unavailable .card-header h2,
-    #${settingsPageId} .esj-settings-unavailable .card-body,
     #${settingsPageId} .esj-setting-options:disabled { color: #677580; }
     #${settingsPageId} .esj-setting-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
@@ -1596,13 +1616,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     }
   }
   var chapterScriptSamples = /* @__PURE__ */ new Map();
-  async function detectOriginalScript(chapters) {
+  async function detectOriginalScript(chapters, runChapterTask) {
     try {
       const tables = await getConversionTables();
       const results = await Promise.all(chapters.map(({ url }) => {
         if (new URL(url).origin !== location.origin) return "originalUnknown";
         if (!chapterScriptSamples.has(url)) {
-          const sample = readResponse(url, { credentials: "same-origin" }, SAMPLE_TIMEOUT, (response) => response.text()).then((html) => classifyChapterScript(html, tables)).catch(() => {
+          const sample = runChapterTask(() => readResponse(url, { credentials: "same-origin" }, SAMPLE_TIMEOUT, (response) => response.text())).then((html) => classifyChapterScript(html, tables)).catch(() => {
             chapterScriptSamples.delete(url);
             return "originalUnknown";
           });
@@ -1617,8 +1637,41 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     }
   }
 
+  // src/platform/task-pool.js
+  function createTaskPool(getConcurrency) {
+    const pending = [];
+    let active = 0;
+    function startNext() {
+      while (pending.length && active < getConcurrency()) {
+        active++;
+        pending.shift()();
+      }
+    }
+    return (task) => new Promise((resolve, reject) => {
+      pending.push(async () => {
+        try {
+          resolve(await task());
+        } catch (error) {
+          reject(error);
+        } finally {
+          active--;
+          startNext();
+        }
+      });
+      startNext();
+    });
+  }
+  function runPool(items, runTask, worker, onProgress) {
+    let done = 0;
+    onProgress(done, items.length);
+    return Promise.all(items.map((item) => runTask(async () => {
+      const result = await worker(item);
+      onProgress(++done, items.length);
+      return result;
+    })));
+  }
+
   // src/site/chapters.js
-  var CONCURRENCY = 3;
   var RETRY = 3;
   async function fetchRaw(ch) {
     for (let i = 0; i < RETRY; i++) {
@@ -1629,23 +1682,6 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         await sleep(1500 * (i + 1));
       }
     }
-  }
-  async function runPool(chapters, worker, onProgress) {
-    const results = new Array(chapters.length);
-    let idx = 0, done = 0;
-    onProgress(0, chapters.length);
-    async function wt() {
-      while (true) {
-        const cur = idx++;
-        if (cur >= chapters.length) return;
-        results[cur] = await worker(chapters[cur]);
-        done++;
-        onProgress(done, chapters.length);
-      }
-    }
-    const n = Math.min(CONCURRENCY, chapters.length);
-    await Promise.all(Array.from({ length: n }, () => wt()));
-    return results;
   }
 
   // src/platform/download.js
@@ -1676,7 +1712,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     });
     return chunks.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
   }
-  async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress) {
+  async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask) {
     const head = [
       book.title,
       ...book.author ? ["作者：" + book.author] : [],
@@ -1685,7 +1721,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       "".padEnd(40, "=")
     ].join("\n");
     let failedChapters = 0;
-    const parts = await runPool(chapters, async (ch) => {
+    const parts = await runPool(chapters, runChapterTask, async (ch) => {
       const title = convert ? convert(ch.title) : ch.title;
       try {
         const html = await fetchRaw(ch);
@@ -2343,14 +2379,21 @@ ${navPoints}  </navMap>
     });
     return chapterHtml(chapter);
   }
-  async function exportEpub(chapters, book, convert, setProgress, { contentsLanguage, embedContents, synopsis }) {
-    const coverPromise = loadBookCover();
+  async function exportEpub(chapters, book, convert, setProgress, {
+    contentsLanguage,
+    embedContents,
+    synopsis,
+    runChapterTask,
+    imageConcurrency
+  }) {
+    const runImageTask = createTaskPool(() => imageConcurrency);
+    const coverPromise = runImageTask(loadBookCover);
     const imgCounter = { n: 0 };
     const imgMap = {};
     const introduction = prepareSynopsis(synopsis, imgCounter, imgMap, convert);
     const allImages = [...introduction?.images ?? []];
     let failedChapters = 0;
-    const episodes = await runPool(chapters, async (ch) => {
+    const episodes = await runPool(chapters, runChapterTask, async (ch) => {
       const title = convert ? convert(ch.title) : ch.title;
       try {
         const html = await fetchRaw(ch);
@@ -2374,19 +2417,18 @@ ${navPoints}  </navMap>
         uniqueImages.push(im);
       }
     });
-    const imageAssets = /* @__PURE__ */ new Map();
-    let imgDone = 0;
-    if (uniqueImages.length) setProgress(0, uniqueImages.length, "images");
-    for (const im of uniqueImages) {
+    const downloadedImages = await runPool(uniqueImages, runImageTask, async (im) => {
       try {
         const { blob: blob2, extension } = await prepareChapterImage(await downloadImage(im.url), im.url);
         const href = `images/${im.id}.${extension}`;
-        imageAssets.set(im.id, { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob2.arrayBuffer()) });
+        return { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob2.arrayBuffer()) };
       } catch (e) {
       }
-      imgDone++;
-      setProgress(imgDone, uniqueImages.length, "images");
-    }
+    }, (done, total) => {
+      if (total) setProgress(done, total, "images");
+    });
+    const imgItems = downloadedImages.filter(Boolean);
+    const imageAssets = new Map(imgItems.map((im) => [im.id, im]));
     setProgress(0, 0, "cover");
     const cover = await coverPromise;
     setProgress(0, 0, "packing");
@@ -2399,7 +2441,6 @@ ${navPoints}  </navMap>
       zip.add("OEBPS/" + COVER_IMAGE.href, cover.data);
       zip.add("OEBPS/" + COVER_PAGE.href, utf8.encode(coverXhtml(book.title)));
     }
-    const imgItems = Array.from(imageAssets.values());
     imgItems.forEach((im) => zip.add("OEBPS/" + im.href, im.data));
     const chapterItems = [];
     episodes.forEach((ep, i) => {
@@ -2462,11 +2503,12 @@ ${navPoints}  </navMap>
     let previewRequest = 0;
     let detectionRequest = 0;
     let detectionTimer;
-    let preferences;
+    let preferences = defaultPreferences;
     let manualConversion;
     let busy = false;
     let locale;
     let statusMessage = () => "";
+    const runChapterTask = createTaskPool(() => preferences.chapterConcurrency);
     function text(key, ...values) {
       return translations[key][locale === "zh-Hans" ? 1 : 0].replace(/\{(\d+)\}/g, (_, index) => values[index]);
     }
@@ -2516,7 +2558,7 @@ ${navPoints}  </navMap>
     }
     function detectRangeScript({ start, end }) {
       const indices = /* @__PURE__ */ new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
-      return detectOriginalScript(Array.from(indices, (index) => catalog.chapters[index]));
+      return detectOriginalScript(Array.from(indices, (index) => catalog.chapters[index]), runChapterTask);
     }
     function detectSelectedRange() {
       clearTimeout(detectionTimer);
@@ -2687,10 +2729,12 @@ ${navPoints}  </navMap>
         const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? "txt" : "epub");
         const interfaceLanguage = locale;
         const contentsLanguage = !txt && script === "original" ? Promise.resolve(detected ?? detectRangeScript(range)).then((result) => detectedLanguageCodes[result] ?? interfaceLanguage) : exportBook.language;
-        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress) : await exportEpub(selection, exportBook, convert, setProgress, {
+        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask) : await exportEpub(selection, exportBook, convert, setProgress, {
           contentsLanguage,
           embedContents: preferences.embedContents,
-          synopsis: preferences.embedSynopsis ? bookSynopsis : null
+          synopsis: preferences.embedSynopsis ? bookSynopsis : null,
+          runChapterTask,
+          imageConcurrency: preferences.imageConcurrency
         });
         setStatus(() => [
           txt ? text("doneTxt") : text("doneEpub", info.images),

@@ -1,5 +1,6 @@
-import { fetchRaw, runPool } from '../site/chapters.js';
+import { fetchRaw } from '../site/chapters.js';
 import { downloadFile } from '../platform/download.js';
+import { runPool } from '../platform/task-pool.js';
 
 // 提取纯文本（TXT 用）
 function parseText(html) {
@@ -17,13 +18,13 @@ function parseText(html) {
   return chunks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress) {
+export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask) {
   const head = [book.title,
     ...(book.author ? ['作者：' + book.author] : []),
     '共 ' + realCount + ' 章' + (pinnedCount ? '，附录 ' + pinnedCount + ' 个（图片/公告）' : ''),
     '来源：' + location.href, ''.padEnd(40, '=')].join('\n');
   let failedChapters = 0;
-  const parts = await runPool(chapters, async (ch) => {
+  const parts = await runPool(chapters, runChapterTask, async (ch) => {
     const title = convert ? convert(ch.title) : ch.title;
     try {
       const html = await fetchRaw(ch);

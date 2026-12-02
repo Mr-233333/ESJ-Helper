@@ -1,4 +1,4 @@
-import { defaultPreferences, hasSharedPreferenceStorage, readPreferences, savePreferences } from '../preferences.js';
+import { defaultPreferences, hasSharedPreferenceStorage, maxDownloadConcurrency, readPreferences, savePreferences } from '../preferences.js';
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { SCRIPT_VERSION } from '../updates.js';
 import { translations } from './messages.js';
@@ -34,11 +34,10 @@ const labels = {
   readingAutoHint: ['辨識章節原文的簡繁，與閱讀語言不同時用 OpenCC 轉換', '识别章节原文的简繁，与阅读语言不同时用 OpenCC 转换'],
   readingOverrideHint: ['用 OpenCC 將每章正文轉為下方設定的語言', '用 OpenCC 将每章正文转为下方设置的语言'],
   networkSection: ['網路效能', '网络性能'],
-  speed: ['下載速度', '下载速度'],
-  economy: ['省資源', '省资源'],
-  standard: ['預設', '默认'],
-  faster: ['更快', '更快'],
-  unavailable: ['暫未開放', '暂未开放'],
+  chapterConcurrency: ['章節並發數', '章节并发数'],
+  chapterConcurrencyHint: ['匯出 TXT 或 EPUB 時同時下載的章節數', '导出 TXT 或 EPUB 时同时下载的章节数'],
+  imageConcurrency: ['圖片並發數', '图片并发数'],
+  imageConcurrencyHint: ['匯出 EPUB 時同時下載的封面及插圖數', '导出 EPUB 时同时下载的封面和插图数'],
   updateSection: ['檢查更新', '检查更新'],
   resetPreferences: ['恢復預設設定', '恢复默认设置'],
   resetWarning: ['這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定', '这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置'],
@@ -61,6 +60,11 @@ function modeOptions(name, modes = ['default', 'auto', 'override']) {
 }
 
 export function mountSettingsControls(container, updates) {
+  const concurrencyOptions = Array.from({ length: maxDownloadConcurrency }, (_, index) => {
+    const value = index + 1;
+    return `<option value="${value}">${value}</option>`;
+  }).join('');
+
   container.innerHTML = `
     <section class="card esj-settings-card" aria-labelledby="esj-export-heading">
       <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
@@ -151,18 +155,22 @@ export function mountSettingsControls(container, updates) {
         </form>
       </div>
     </section>
-    <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-network-heading">
+    <section class="card esj-settings-card" aria-labelledby="esj-network-heading">
       <div class="card-header"><h2 class="h6" id="esj-network-heading" data-label="networkSection"></h2></div>
       <div class="card-body">
-        <label class="esj-setting-row">
-          <span data-label="speed"></span>
-          <select class="form-control" disabled>
-            <option data-label="economy"></option>
-            <option data-label="standard" selected></option>
-            <option data-label="faster"></option>
-          </select>
-        </label>
-        <p class="esj-setting-hint mb-0" data-label="unavailable"></p>
+        <form id="esj-network-preferences">
+          <fieldset class="esj-setting-options" data-preference-fields disabled>
+            <label class="esj-setting-row">
+              <span><strong data-label="chapterConcurrency"></strong><small data-label="chapterConcurrencyHint"></small></span>
+              <select class="form-control" name="chapterConcurrency">${concurrencyOptions}</select>
+            </label>
+            <label class="esj-setting-row">
+              <span><strong data-label="imageConcurrency"></strong><small data-label="imageConcurrencyHint"></small></span>
+              <select class="form-control" name="imageConcurrency">${concurrencyOptions}</select>
+            </label>
+          </fieldset>
+          <p class="esj-setting-hint" role="status" data-save-status></p>
+        </form>
       </div>
     </section>
     <section class="card esj-settings-card" aria-labelledby="esj-updates-heading">
@@ -197,6 +205,8 @@ export function mountSettingsControls(container, updates) {
   const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
   const readingForm = container.querySelector('#esj-reading-preferences');
   const { hideComments, hideSocialIcons, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
+  const networkForm = container.querySelector('#esj-network-preferences');
+  const { chapterConcurrency, imageConcurrency } = networkForm.elements;
   const preferenceFields = container.querySelectorAll('[data-preference-fields]');
   const modeHint = form.querySelector('#esj-export-mode-hint');
   const options = form.querySelector('[data-option-group]');
@@ -264,11 +274,14 @@ export function mountSettingsControls(container, updates) {
       readingMode: readingMode.value,
       readingScript: readingScript.value,
       readingIdioms: readingIdioms.checked,
+      chapterConcurrency: Number(chapterConcurrency.value),
+      imageConcurrency: Number(imageConcurrency.value),
     });
     refreshOptions();
   }
   form.addEventListener('change', saveForm);
   readingForm.addEventListener('change', saveForm);
+  networkForm.addEventListener('change', saveForm);
 
   function refreshUpdateResult() {
     updateStatus.textContent = updateMessage?.message[languageIndex]?.replace(/。/g, '') ?? '';
@@ -299,6 +312,8 @@ export function mountSettingsControls(container, updates) {
     readingMode.value = preferences.readingMode;
     readingScript.value = preferences.readingScript;
     readingIdioms.checked = preferences.readingIdioms;
+    chapterConcurrency.value = preferences.chapterConcurrency;
+    imageConcurrency.value = preferences.imageConcurrency;
     refreshOptions();
   }
 

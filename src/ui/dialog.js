@@ -7,6 +7,7 @@ import { getConverter } from '../conversion/converter.js';
 import { isOpenCCLoaded } from '../conversion/opencc.js';
 import { detectOriginalScript } from '../conversion/detect.js';
 import { defaultPreferences, readPreferences } from '../preferences.js';
+import { createTaskPool } from '../platform/task-pool.js';
 import { exportTxt } from '../export/txt.js';
 import { exportEpub } from '../export/epub/index.js';
 
@@ -26,11 +27,12 @@ export function mountDownloadDialog(actions) {
   let previewRequest = 0;
   let detectionRequest = 0;
   let detectionTimer;
-  let preferences;
+  let preferences = defaultPreferences;
   let manualConversion;
   let busy = false;
   let locale;
   let statusMessage = () => '';
+  const runChapterTask = createTaskPool(() => preferences.chapterConcurrency);
 
   function text(key, ...values) {
     return translations[key][locale === 'zh-Hans' ? 1 : 0].replace(/\{(\d+)\}/g, (_, index) => values[index]);
@@ -90,7 +92,7 @@ export function mountDownloadDialog(actions) {
   function detectRangeScript({ start, end }) {
     // 只抽取选区的首章、中间一章和末章。
     const indices = new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
-    return detectOriginalScript(Array.from(indices, index => catalog.chapters[index]));
+    return detectOriginalScript(Array.from(indices, index => catalog.chapters[index]), runChapterTask);
   }
 
   function detectSelectedRange() {
@@ -271,11 +273,13 @@ export function mountDownloadDialog(actions) {
         ? Promise.resolve(detected ?? detectRangeScript(range)).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
         : exportBook.language;
       const info = txt
-        ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress)
+        ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask)
         : await exportEpub(selection, exportBook, convert, setProgress, {
           contentsLanguage,
           embedContents: preferences.embedContents,
           synopsis: preferences.embedSynopsis ? bookSynopsis : null,
+          runChapterTask,
+          imageConcurrency: preferences.imageConcurrency,
         });
       setStatus(() => [
         txt ? text('doneTxt') : text('doneEpub', info.images),

@@ -38,13 +38,13 @@ export async function detectTextScript(text) {
 
 const chapterScriptSamples = new Map();
 
-export async function detectOriginalScript(chapters) {
+export async function detectOriginalScript(chapters, runChapterTask) {
   try {
     const tables = await getConversionTables();
     const results = await Promise.all(chapters.map(({ url }) => {
       if (new URL(url).origin !== location.origin) return 'originalUnknown';
       if (!chapterScriptSamples.has(url)) {
-        const sample = readResponse(url, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, response => response.text())
+        const sample = runChapterTask(() => readResponse(url, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, response => response.text()))
           .then(html => classifyChapterScript(html, tables))
           .catch(() => {
             chapterScriptSamples.delete(url);

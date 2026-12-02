@@ -1,5 +1,7 @@
 const storageKey = 'esj-helper-preferences';
 
+export const maxDownloadConcurrency = 6;
+
 export const defaultPreferences = Object.freeze({
   embedSynopsis: true,
   embedContents: true,
@@ -13,6 +15,8 @@ export const defaultPreferences = Object.freeze({
   readingMode: 'auto',
   readingScript: 'simplified',
   readingIdioms: false,
+  chapterConcurrency: 3,
+  imageConcurrency: 1,
 });
 
 function userscriptStorage() {
@@ -36,6 +40,10 @@ function queuePreferenceAction(action) {
   return result;
 }
 
+function readConcurrency(value, fallback) {
+  return Number.isInteger(value) && value >= 1 && value <= maxDownloadConcurrency ? value : fallback;
+}
+
 function parsePreferences(value) {
   try {
     const data = JSON.parse(value ?? 'null');
@@ -54,6 +62,8 @@ function parsePreferences(value) {
       readingMode: data.readingMode === 'override' ? 'override' : 'auto',
       readingScript: ['simplified', 'traditional'].includes(data.readingScript) ? data.readingScript : defaultPreferences.readingScript,
       readingIdioms: data.readingIdioms === true,
+      chapterConcurrency: readConcurrency(data.chapterConcurrency, defaultPreferences.chapterConcurrency),
+      imageConcurrency: readConcurrency(data.imageConcurrency, defaultPreferences.imageConcurrency),
     };
   } catch { return null; }
 }
