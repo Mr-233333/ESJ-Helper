@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    https://github.com/Mr-233333/ESJ-Helper
-// @version      2.5.1-alpha.5
+// @version      2.5.1-alpha.6
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -172,7 +172,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.5.1-alpha.5";
+  var SCRIPT_VERSION = "2.5.1-alpha.6";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -398,7 +398,10 @@
 
   // src/preferences.js
   var storageKey = "esj-helper-preferences";
-  var maxDownloadConcurrency = 6;
+  var downloadConcurrencyTiers = {
+    chapterConcurrency: [2, 4, 6],
+    imageConcurrency: [1, 3, 4]
+  };
   var defaultPreferences = Object.freeze({
     embedSynopsis: true,
     embedContents: true,
@@ -412,8 +415,8 @@
     readingMode: "auto",
     readingScript: "simplified",
     readingIdioms: false,
-    chapterConcurrency: 3,
-    imageConcurrency: 1
+    chapterConcurrency: downloadConcurrencyTiers.chapterConcurrency[1],
+    imageConcurrency: downloadConcurrencyTiers.imageConcurrency[1]
   });
   function userscriptStorage() {
     if (typeof GM !== "undefined" && typeof GM?.getValue === "function" && typeof GM?.setValue === "function") {
@@ -434,8 +437,10 @@
     });
     return result;
   }
-  function readConcurrency(value, fallback) {
-    return Number.isInteger(value) && value >= 1 && value <= maxDownloadConcurrency ? value : fallback;
+  function readConcurrency(value, name) {
+    const fallback = defaultPreferences[name];
+    if (!Number.isInteger(value) || value < 1 || value > 6) return fallback;
+    return downloadConcurrencyTiers[name].reduce((nearest, tier) => Math.abs(tier - value) < Math.abs(nearest - value) ? tier : nearest, fallback);
   }
   function parsePreferences(value) {
     try {
@@ -455,8 +460,8 @@
         readingMode: data.readingMode === "override" ? "override" : "auto",
         readingScript: ["simplified", "traditional"].includes(data.readingScript) ? data.readingScript : defaultPreferences.readingScript,
         readingIdioms: data.readingIdioms === true,
-        chapterConcurrency: readConcurrency(data.chapterConcurrency, defaultPreferences.chapterConcurrency),
-        imageConcurrency: readConcurrency(data.imageConcurrency, defaultPreferences.imageConcurrency)
+        chapterConcurrency: readConcurrency(data.chapterConcurrency, "chapterConcurrency"),
+        imageConcurrency: readConcurrency(data.imageConcurrency, "imageConcurrency")
       };
     } catch {
       return null;
@@ -580,11 +585,10 @@
     <span data-label="${mode}Mode"></span>
   </label>`).join("");
   }
+  function concurrencyOptions(name) {
+    return downloadConcurrencyTiers[name].map((value) => `<option value="${value}">${value}</option>`).join("");
+  }
   function mountSettingsControls(container, updates) {
-    const concurrencyOptions = Array.from({ length: maxDownloadConcurrency }, (_, index) => {
-      const value = index + 1;
-      return `<option value="${value}">${value}</option>`;
-    }).join("");
     container.innerHTML = `
     <section class="card esj-settings-card" aria-labelledby="esj-export-heading">
       <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
@@ -682,11 +686,11 @@
           <fieldset class="esj-setting-options" data-preference-fields disabled>
             <label class="esj-setting-row">
               <span><strong data-label="chapterConcurrency"></strong><small data-label="chapterConcurrencyHint"></small></span>
-              <select class="form-control" name="chapterConcurrency">${concurrencyOptions}</select>
+              <select class="form-control" name="chapterConcurrency">${concurrencyOptions("chapterConcurrency")}</select>
             </label>
             <label class="esj-setting-row">
               <span><strong data-label="imageConcurrency"></strong><small data-label="imageConcurrencyHint"></small></span>
-              <select class="form-control" name="imageConcurrency">${concurrencyOptions}</select>
+              <select class="form-control" name="imageConcurrency">${concurrencyOptions("imageConcurrency")}</select>
             </label>
           </fieldset>
           <p class="esj-setting-hint" role="status" data-save-status></p>
@@ -852,6 +856,10 @@
     observeInterfaceLanguage(() => {
       languageIndex = readInterfaceLanguage() === "zh-Hans" ? 1 : 0;
       for (const node of container.querySelectorAll("[data-label]")) node.textContent = labels[node.dataset.label][languageIndex];
+      for (const select of [chapterConcurrency, imageConcurrency]) {
+        const recommended = select.options[1];
+        recommended.textContent = `${recommended.value}（${labels.defaultMode[languageIndex]}）`;
+      }
       options.setAttribute("aria-label", labels.exportPreferences[languageIndex]);
       refreshOptions();
       refreshPreferenceStatus();

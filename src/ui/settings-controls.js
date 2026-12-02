@@ -1,4 +1,4 @@
-import { defaultPreferences, hasSharedPreferenceStorage, maxDownloadConcurrency, readPreferences, savePreferences } from '../preferences.js';
+import { defaultPreferences, downloadConcurrencyTiers, hasSharedPreferenceStorage, readPreferences, savePreferences } from '../preferences.js';
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { SCRIPT_VERSION } from '../updates.js';
 import { translations } from './messages.js';
@@ -59,12 +59,11 @@ function modeOptions(name, modes = ['default', 'auto', 'override']) {
   </label>`).join('');
 }
 
-export function mountSettingsControls(container, updates) {
-  const concurrencyOptions = Array.from({ length: maxDownloadConcurrency }, (_, index) => {
-    const value = index + 1;
-    return `<option value="${value}">${value}</option>`;
-  }).join('');
+function concurrencyOptions(name) {
+  return downloadConcurrencyTiers[name].map(value => `<option value="${value}">${value}</option>`).join('');
+}
 
+export function mountSettingsControls(container, updates) {
   container.innerHTML = `
     <section class="card esj-settings-card" aria-labelledby="esj-export-heading">
       <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
@@ -162,11 +161,11 @@ export function mountSettingsControls(container, updates) {
           <fieldset class="esj-setting-options" data-preference-fields disabled>
             <label class="esj-setting-row">
               <span><strong data-label="chapterConcurrency"></strong><small data-label="chapterConcurrencyHint"></small></span>
-              <select class="form-control" name="chapterConcurrency">${concurrencyOptions}</select>
+              <select class="form-control" name="chapterConcurrency">${concurrencyOptions('chapterConcurrency')}</select>
             </label>
             <label class="esj-setting-row">
               <span><strong data-label="imageConcurrency"></strong><small data-label="imageConcurrencyHint"></small></span>
-              <select class="form-control" name="imageConcurrency">${concurrencyOptions}</select>
+              <select class="form-control" name="imageConcurrency">${concurrencyOptions('imageConcurrency')}</select>
             </label>
           </fieldset>
           <p class="esj-setting-hint" role="status" data-save-status></p>
@@ -344,6 +343,10 @@ export function mountSettingsControls(container, updates) {
   observeInterfaceLanguage(() => {
     languageIndex = readInterfaceLanguage() === 'zh-Hans' ? 1 : 0;
     for (const node of container.querySelectorAll('[data-label]')) node.textContent = labels[node.dataset.label][languageIndex];
+    for (const select of [chapterConcurrency, imageConcurrency]) {
+      const recommended = select.options[1];
+      recommended.textContent = `${recommended.value}（${labels.defaultMode[languageIndex]}）`;
+    }
     options.setAttribute('aria-label', labels.exportPreferences[languageIndex]);
     refreshOptions();
     refreshPreferenceStatus();
