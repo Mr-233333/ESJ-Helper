@@ -6,10 +6,12 @@ import { createUpdateChecker } from './updates.js';
 import { restoreSiteLanguage } from './site/language.js';
 import { mountOnlineReading } from './site/reading.js';
 import { createPageTitle } from './site/page-title.js';
+import { mountUiTypography } from './ui/typography.js';
 
 function main() {
   // Some userscript managers ignore @noframes.
   if (window.self !== window.top) return;
+  mountUiTypography();
   restoreSiteLanguage();
   const updates = createUpdateChecker();
   const pageTitle = createPageTitle();

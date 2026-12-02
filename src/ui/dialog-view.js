@@ -1,3 +1,5 @@
+import { uiFontFamily } from './typography.js';
+
 export function createDialogView(actions) {
   const triggerStyle = document.createElement('style');
   triggerStyle.textContent = `
@@ -30,7 +32,8 @@ export function createDialogView(actions) {
         position: fixed; inset: 0; width: min(420px, calc(100% - 28px));
         max-height: calc(100% - 28px); max-height: calc(100dvh - 28px);
         margin: auto; padding: clamp(16px, 5vw, 24px); border: 1px solid #e3e3e3; border-radius: 16px;
-        background: #fff; color: #242424; font: inherit; line-height: 1.45; color-scheme: light;
+        background: #fff; color: #242424; font: inherit; font-family: ${uiFontFamily};
+        line-height: 1.45; color-scheme: light;
         box-shadow: 0 16px 48px rgb(0 0 0 / 16%); overflow: auto; overscroll-behavior: contain;
       }
       dialog::backdrop { background: rgb(0 0 0 / 30%); }
