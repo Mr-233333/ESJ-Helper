@@ -20,7 +20,7 @@ npm run build:alpha
 
 ## 安装与手动对照
 
-在测试环境中打开 Alpha 安装链接。脚本保留正式版的名称和命名空间，管理器可能提示替换已装版本。每次只启用一个版本。Safari Userscripts 按文件名保存脚本偏好，换版本时覆盖同名文件可以延续偏好。切回基准时重新安装标签中的脚本。[安装当前 dev Alpha](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
+在测试环境中打开 Alpha 安装链接。2.5.0 起使用 GitHub 仓库地址作为命名空间。安装前核对候选脚本的名称和命名空间，管理器可能把旧标识和新标识识别为两份脚本。每次只启用一个版本。Safari Userscripts 4.x 按文件名保存脚本偏好，换版本时覆盖同名文件可以延续偏好。切回基准时重新安装标签中的脚本。[安装当前 dev Alpha](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
 
 在桌面 Tampermonkey、Android Via 和 iPadOS Safari Userscripts 上，用同一本书、同一选区分别检查基准与候选版本。记录设备、管理器版本、镜像、预期与实际结果。
 

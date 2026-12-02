@@ -2,7 +2,7 @@
 // @name         ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
-// @namespace    esjzone-txt
+// @namespace    https://github.com/Mr-233333/ESJ-Helper
 // @version      2.5.0
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
