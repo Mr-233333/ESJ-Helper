@@ -5,13 +5,15 @@ import { loadOpenCC } from './conversion/opencc.js';
 import { createUpdateChecker } from './updates.js';
 import { restoreSiteLanguage } from './site/language.js';
 import { mountOnlineReading } from './site/reading.js';
+import { createPageTitle } from './site/page-title.js';
 
 function main() {
   restoreSiteLanguage();
   const updates = createUpdateChecker();
+  const pageTitle = createPageTitle();
   mountSettingsFooter(updates);
-  mountSettingsPage(updates);
-  mountOnlineReading();
+  mountSettingsPage(updates, pageTitle);
+  mountOnlineReading(pageTitle);
   if (!location.pathname.startsWith('/detail/')) return;
 
   const actions = document.querySelector('.book-detail .sp-buttons');

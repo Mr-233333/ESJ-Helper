@@ -3,7 +3,7 @@ import { getOpenCCConverter } from '../conversion/opencc.js';
 import { chapterTextRuns, convertChapterText } from '../conversion/text.js';
 import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
 import { defaultPreferences, observePreferenceChanges, readPreferences } from '../preferences.js';
-import { activeSiteEncoding, observeInterfaceLanguage, readInterfaceLanguage } from './language.js';
+import { activeSiteEncoding, observeInterfaceLanguage } from './language.js';
 import { preparePageTextChanges, readNativeTextSources } from './page-text.js';
 
 const chapterBodySelector = '.offcanvas-wrapper .forum-content';
@@ -32,8 +32,8 @@ async function fetchOriginalPage() {
 }
 
 function prepareTextChanges(body, original, convert) {
-  const translated = original.cloneNode(true);
-  convertChapterText(translated, convert);
+  const translated = convert ? original.cloneNode(true) : original;
+  if (convert) convertChapterText(translated, convert);
   const liveRuns = chapterTextRuns(body);
   const outputRuns = chapterTextRuns(translated);
   if (liveRuns.length !== outputRuns.length) throw new Error('Chapter text structure changed');
@@ -51,7 +51,7 @@ function prepareTextChanges(body, original, convert) {
   return changes;
 }
 
-export function mountOnlineReading() {
+export function mountOnlineReading(pageTitle) {
   const isChapter = isNovelChapter();
   const chapter = isChapter ? document.querySelector(chapterBodySelector) : null;
   const body = chapter?.querySelector('#oops') ? null : chapter;
@@ -106,32 +106,35 @@ export function mountOnlineReading() {
 
   async function updateReading() {
     const { readingScope, readingMode, readingScript, readingIdioms } = preferences;
-    const interfaceScript = readInterfaceLanguage() === 'zh-Hans' ? 'simplified' : 'traditional';
-    const target = readingScript === 'interface' ? interfaceScript : readingScript;
-    const key = `${readingScope}:${readingMode}:${target}:${interfaceScript}:${readingIdioms}`;
+    const encoding = activeSiteEncoding();
+    const key = `${readingScope}:${readingMode}:${readingScript}:${encoding}:${readingIdioms}`;
     if (readingKey === key) return;
     readingKey = key;
     const request = ++revision;
     restoreText();
+    if (readingScope !== 'site') pageTitle.setConverter(undefined);
     if (readingScope === 'default' || (readingScope === 'chapter' && !body?.isConnected)) return;
 
     try {
       if (readingScope === 'site') {
         const [convert, sources] = await Promise.all([
-          getOpenCCConverter(target, readingIdioms),
-          readNativeTextSources(getOriginalPage, activeSiteEncoding()).catch(() => undefined)
+          getOpenCCConverter(readingScript, readingIdioms),
+          readNativeTextSources(getOriginalPage, encoding).catch(() => undefined)
         ]);
         if (request !== revision) return;
         changes = preparePageTextChanges(document.body, convert, sources);
+        pageTitle.setConverter(convert);
       } else {
         const original = await getOriginalBody();
         if (request !== revision) return;
+        let needsConversion = true;
         if (readingMode === 'auto') {
           const detected = await detectTextScript(original.textContent);
-          const otherScript = interfaceScript === 'simplified' ? 'originalTraditional' : 'originalSimplified';
-          if (request !== revision || detected !== otherScript) return;
+          if (request !== revision || !['originalSimplified', 'originalTraditional'].includes(detected)) return;
+          const originalScript = detected === 'originalSimplified' ? 'simplified' : 'traditional';
+          needsConversion = originalScript !== readingScript;
         }
-        const convert = await getOpenCCConverter(target, readingIdioms);
+        const convert = needsConversion ? await getOpenCCConverter(readingScript, readingIdioms) : null;
         if (request !== revision || !body.isConnected) return;
         changes = prepareTextChanges(body, original, convert);
       }
@@ -139,6 +142,7 @@ export function mountOnlineReading() {
     } catch (error) {
       if (request !== revision) return;
       readingKey = undefined;
+      pageTitle.setConverter(undefined);
       console.warn('ESJ Helper: online reading conversion unavailable', error);
     }
   }

@@ -11,7 +11,7 @@ export const defaultPreferences = Object.freeze({
   hideSocialIcons: false,
   readingScope: 'default',
   readingMode: 'auto',
-  readingScript: 'interface',
+  readingScript: 'simplified',
   readingIdioms: false,
 });
 

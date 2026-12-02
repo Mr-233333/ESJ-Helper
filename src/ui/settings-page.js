@@ -65,7 +65,7 @@ function mountResponsiveNavigation(menu) {
   update();
 }
 
-export function mountSettingsPage(updates) {
+export function mountSettingsPage(updates, pageTitle) {
   const content = document.querySelector('body > .offcanvas-wrapper');
   if (!content || document.getElementById(settingsPageId)) return;
 
@@ -176,7 +176,6 @@ export function mountSettingsPage(updates) {
 
   const heading = page.querySelector('h1');
   const { loadPreferences, closeResetDialog } = mountSettingsControls(page.querySelector('.esj-settings-panels'), updates);
-  let previousTitle;
 
   observeInterfaceLanguage(() => {
     const language = readInterfaceLanguage();
@@ -187,7 +186,7 @@ export function mountSettingsPage(updates) {
       link.lang = language;
       label.textContent = heading.textContent;
     }
-    if (!page.hidden) document.title = heading.textContent + ' - ESJ Zone';
+    if (!page.hidden) pageTitle.setViewTitle(heading.textContent + ' - ESJ Zone');
   });
 
   if (mobileMenu && desktopMenu) mountResponsiveNavigation(desktopMenu);
@@ -207,13 +206,12 @@ export function mountSettingsPage(updates) {
     }
     if (showSettings) {
       void loadPreferences();
-      previousTitle = document.title;
-      document.title = heading.textContent + ' - ESJ Zone';
+      pageTitle.setViewTitle(heading.textContent + ' - ESJ Zone');
       closeMobileMenu();
       window.scrollTo(0, 0);
       heading.focus({ preventScroll: true });
     } else {
-      document.title = previousTitle;
+      pageTitle.setViewTitle(undefined);
     }
   }
 
