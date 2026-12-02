@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    https://github.com/Mr-233333/ESJ-Helper
-// @version      2.5.1-beta.2
+// @version      2.5.2-beta.1
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -23,6 +23,7 @@
 // @grant        unsafeWindow
 // @connect      *
 // @run-at       document-idle
+// @noframes
 // ==/UserScript==
 
 /*
@@ -64,532 +65,10 @@
 
 (function () {
 'use strict';
-(() => {
-  // src/site/language.js
-  var siteLanguageControls = document.querySelector(".customizer-text-switch");
-  function restoreSiteLanguage() {
-    if (!siteLanguageControls) return;
-    const site = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
-    const prefix = `${site.targetEncodingCookie || "targetEncodingwwwesjzonecc2"}=`;
-    const cookies = document.cookie.split(/;\s*/);
-    const index = cookies.findIndex((cookie) => cookie.startsWith(prefix));
-    const saved = cookies[index]?.slice(prefix.length);
-    const choice = saved === "2" ? "1" : saved === "1" ? "2" : void 0;
-    if (!choice || index > 0 && activeSiteEncoding() === choice) return;
-    const control = siteLanguageControls.querySelector(`.trans[data-encode="${choice}"]`);
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    click.preventDefault();
-    control?.dispatchEvent(click);
-  }
-  function activeSiteEncoding() {
-    return siteLanguageControls?.querySelector(".trans.active[data-encode]")?.dataset.encode;
-  }
-  function readInterfaceLanguage() {
-    const active = activeSiteEncoding();
-    if (active !== void 0) return active === "1" ? "zh-Hans" : "zh-Hant";
-    const site = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
-    const encoding = Number(site.targetEncoding);
-    if (encoding === 1 || encoding === 2) return encoding === 2 ? "zh-Hans" : "zh-Hant";
-    return /^zh-(?:Hans|CN|SG)(?:-|$)/i.test(document.documentElement.lang) ? "zh-Hans" : "zh-Hant";
-  }
-  function observeInterfaceLanguage(refresh) {
-    if (siteLanguageControls) {
-      new MutationObserver(refresh).observe(siteLanguageControls, {
-        subtree: true,
-        childList: true,
-        attributes: true,
-        attributeFilter: ["class", "data-encode"]
-      });
-    }
-    window.addEventListener("pageshow", refresh);
-    refresh();
-  }
-
-  // src/platform/request.js
-  var CHAPTER_TIMEOUT = 2e4;
-  var SAMPLE_TIMEOUT = 6e3;
-  function sleep(ms) {
-    return new Promise((r) => setTimeout(r, ms));
-  }
-  async function readResponse(url, options, timeout, readBody) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    try {
-      const response = await fetch(url, { ...options, signal: controller.signal });
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      return await readBody(response);
-    } catch (error) {
-      if (controller.signal.aborted) throw new Error("请求超时");
-      throw error;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  function requestExternalImage(url, timeout) {
-    const sendRequest = typeof GM_xmlhttpRequest === "function" ? GM_xmlhttpRequest : typeof GM !== "undefined" && typeof GM.xmlHttpRequest === "function" ? GM.xmlHttpRequest.bind(GM) : null;
-    if (!sendRequest) return Promise.reject(new Error("脚本管理器不支持跨域图片请求"));
-    return new Promise((resolve, reject) => {
-      let request;
-      const timer = setTimeout(() => {
-        reject(new Error("图片请求超时"));
-        request?.abort?.();
-      }, timeout);
-      function fail(error) {
-        clearTimeout(timer);
-        reject(error);
-      }
-      function loaded(response) {
-        if (response.status < 200 || response.status >= 300) {
-          fail(new Error("图片请求失败：HTTP " + response.status));
-          return;
-        }
-        const image = response.response;
-        const mediaType = image?.type?.split(";")[0].trim();
-        if (!image?.size || mediaType && !mediaType.startsWith("image/") && mediaType !== "application/octet-stream") {
-          fail(new Error("图床未返回图片数据"));
-          return;
-        }
-        clearTimeout(timer);
-        resolve(image);
-      }
-      try {
-        request = sendRequest({
-          method: "GET",
-          url,
-          anonymous: true,
-          timeout,
-          responseType: "blob",
-          onload: loaded,
-          onerror: () => fail(new Error("图片请求失败")),
-          ontimeout: () => fail(new Error("图片请求超时")),
-          onabort: () => fail(new Error("图片请求已取消"))
-        });
-        if (typeof request?.then === "function") request.then(loaded, fail);
-      } catch (error) {
-        fail(error);
-      }
-    });
-  }
-
-  // src/updates.js
-  var SCRIPT_VERSION = "2.5.1-beta.2";
-  var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
-  var UPDATE_CACHE_KEY = "esj-helper-release-check";
-  var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
-  var UPDATE_RETRY_INTERVAL = 15 * 60 * 1e3;
-  function compareVersions(a, b) {
-    const parse = (value) => {
-      const match = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta)\.(\d+))?$/.exec(value);
-      if (!match) throw new Error("Invalid script version");
-      const stage = match[4] === "alpha" ? 0 : match[4] === "beta" ? 1 : 2;
-      return [Number(match[1]), Number(match[2]), Number(match[3]), stage, Number(match[5] ?? 0)];
-    };
-    const current = parse(a);
-    const latest = parse(b);
-    const index = current.findIndex((component, i) => component !== latest[i]);
-    return index === -1 ? 0 : Math.sign(current[index] - latest[index]);
-  }
-  function readUpdateCache() {
-    try {
-      const cached = JSON.parse(localStorage.getItem(UPDATE_CACHE_KEY));
-      if (cached && Number.isFinite(cached.nextCheck)) {
-        if (cached.version !== null) compareVersions(SCRIPT_VERSION, cached.version);
-        return cached;
-      }
-    } catch {
-    }
-    return { version: null, nextCheck: 0 };
-  }
-  function createUpdateChecker() {
-    let updateState = readUpdateCache();
-    let updateRequest;
-    const listeners = /* @__PURE__ */ new Set();
-    function notify() {
-      for (const listener of listeners) listener();
-    }
-    function saveUpdateCheck(version, interval) {
-      updateState = { version, nextCheck: Date.now() + interval };
-      notify();
-      try {
-        localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(updateState));
-      } catch {
-      }
-    }
-    async function fetchPublishedVersion() {
-      const source = await readResponse(RELEASE_META_URL, {
-        cache: "no-store",
-        credentials: "omit",
-        referrerPolicy: "no-referrer"
-      }, SAMPLE_TIMEOUT, (response) => response.text());
-      const version = /^\/\/ @version\s+([^\s]+)\s*$/m.exec(source)?.[1];
-      const comparison = compareVersions(SCRIPT_VERSION, version);
-      return { version, comparison };
-    }
-    function checkPublishedVersion() {
-      updateRequest || (updateRequest = fetchPublishedVersion().then((release) => {
-        saveUpdateCheck(release.version, UPDATE_CHECK_INTERVAL);
-        return release;
-      }, (error) => {
-        saveUpdateCheck(updateState.version, UPDATE_RETRY_INTERVAL);
-        throw error;
-      }).finally(() => {
-        updateRequest = void 0;
-      }));
-      return updateRequest;
-    }
-    function autoCheckUpdate() {
-      const cached = readUpdateCache();
-      if (cached.nextCheck > updateState.nextCheck) updateState = cached;
-      notify();
-      if (!document.hidden && Date.now() >= updateState.nextCheck) checkPublishedVersion().catch(() => {
-      });
-    }
-    function hasUpdate() {
-      return !!updateState.version && compareVersions(SCRIPT_VERSION, updateState.version) < 0;
-    }
-    return { checkPublishedVersion, autoCheckUpdate, hasUpdate, subscribe: (listener) => listeners.add(listener) };
-  }
-
-  // src/conversion/opencc.js
-  var OPENCC_URL = "https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js";
-  var OPENCC_INTEGRITY = "sha384-cKTJQkVHLwFA1XQATuNYZWw3nqczFzkXaVXvA0RLP8DmLDj33hR0ec2v4BNkJeFN";
-  var OPENCC_TIMEOUT = 12e3;
-  var openCCConverters = /* @__PURE__ */ new Map();
-  var openCCLibrary;
-  var openCCLoad;
-  function openCCPageBridge() {
-    const library = window.OpenCC;
-    if (typeof library?.Converter !== "function") return;
-    const bridge = document.currentScript;
-    const converters = /* @__PURE__ */ new Map();
-    bridge.addEventListener("esj-opencc-convert", () => {
-      const { from, to, input } = bridge.dataset;
-      const key = from + ":" + to;
-      if (!converters.has(key)) converters.set(key, library.Converter({ from, to }));
-      bridge.dataset.output = converters.get(key)(input);
-    });
-    bridge.dataset.ready = "";
-  }
-  function getBridgedOpenCC() {
-    const bridge = document.createElement("script");
-    bridge.textContent = `(${openCCPageBridge.toString()})();`;
-    document.head.appendChild(bridge);
-    bridge.remove();
-    if (!bridge.hasAttribute("data-ready")) throw new Error("OpenCC unavailable");
-    return {
-      Converter: ({ from, to }) => (input) => {
-        Object.assign(bridge.dataset, { from, to, input });
-        try {
-          bridge.dispatchEvent(new Event("esj-opencc-convert"));
-          if (!bridge.hasAttribute("data-output")) throw new Error("OpenCC conversion failed");
-          return bridge.dataset.output;
-        } finally {
-          delete bridge.dataset.input;
-          delete bridge.dataset.output;
-        }
-      }
-    };
-  }
-  function loadOpenCC() {
-    openCCLoad || (openCCLoad = new Promise((resolve, reject) => {
-      const script = document.createElement("script");
-      const finish = (error, library) => {
-        clearTimeout(timer);
-        script.onload = script.onerror = null;
-        script.remove();
-        if (error) reject(error);
-        else resolve(library);
-      };
-      const timer = setTimeout(() => finish(new Error("OpenCC load timed out")), OPENCC_TIMEOUT);
-      script.onload = () => {
-        try {
-          const page = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
-          const library = page.OpenCC;
-          finish(null, typeof library?.Converter === "function" ? library : getBridgedOpenCC());
-        } catch (error) {
-          finish(error);
-        }
-      };
-      script.onerror = () => finish(new Error("OpenCC load failed"));
-      script.async = true;
-      script.crossOrigin = "anonymous";
-      script.referrerPolicy = "no-referrer";
-      script.integrity = OPENCC_INTEGRITY;
-      try {
-        script.src = OPENCC_URL;
-        document.head.appendChild(script);
-      } catch (error) {
-        finish(error);
-      }
-    }).then((library) => {
-      openCCLibrary = library;
-      return library;
-    }).catch((error) => {
-      openCCLoad = void 0;
-      throw error;
-    }));
-    return openCCLoad;
-  }
-  async function getOpenCCConverter(mode, idioms) {
-    const library = await loadOpenCC();
-    const key = mode + ":" + idioms;
-    if (!openCCConverters.has(key)) {
-      const taiwan = idioms ? "twp" : "tw";
-      const options = mode === "simplified" ? { from: taiwan, to: "cn" } : { from: "cn", to: taiwan };
-      openCCConverters.set(key, library.Converter(options));
-    }
-    return openCCConverters.get(key);
-  }
-  function isOpenCCLoaded() {
-    return Boolean(openCCLibrary);
-  }
-
-  // src/ui/messages.js
-  var translations = {
-    download: ["下載", "下载"],
-    close: ["關閉", "关闭"],
-    moreSettings: ["更多設定", "更多设置"],
-    title: ["書名", "书名"],
-    author: ["作者", "作者"],
-    unknownAuthor: ["未標示", "未标注"],
-    missingTitle: ["請輸入書名。", "请输入书名。"],
-    chapters: ["章節", "章节"],
-    start: ["起始章節", "起始章节"],
-    end: ["結束章節", "结束章节"],
-    script: ["簡繁轉換", "简繁转换"],
-    original: ["不轉換", "不转换"],
-    originalPending: ["不轉換（偵測中…）", "不转换（检测中…）"],
-    originalSimplified: ["不轉換（簡體）", "不转换（简体）"],
-    originalTraditional: ["不轉換（繁體）", "不转换（繁体）"],
-    originalMixed: ["不轉換（簡繁混排）", "不转换（简繁混排）"],
-    originalUnknown: ["不轉換（未能判斷）", "不转换（未能判断）"],
-    simplified: ["簡體中文", "简体中文"],
-    traditional: ["繁體中文", "繁体中文"],
-    engines: ["轉換引擎", "转换引擎"],
-    siteEngine: ["預設轉換引擎", "默认转换引擎"],
-    fanhuajiEngine: ["繁化姬（實驗性選項，未實作）", "繁化姬（实验性选项，未实现）"],
-    convertIdioms: ["轉換慣用語", "转换惯用语"],
-    txt: ["匯出 TXT", "导出 TXT"],
-    epub: ["匯出 EPUB", "导出 EPUB"],
-    range: ["共 {0} 章，按目前目錄順序編號。", "共 {0} 章，按当前目录顺序编号。"],
-    extras: ["另含 {0} 項附錄。", "另含 {0} 项附录。"],
-    invalidRange: ["請輸入 1 至 {0} 的整數，起始章節不能大於結束章節。", "请输入 1 至 {0} 的整数，起始章节不能大于结束章节。"],
-    noChapters: ["找不到章節，請先登入後重試。", "找不到章节，请先登录后重试。"],
-    loadingOriginal: ["正在讀取原始書名與目錄…", "正在读取原始书名和目录…"],
-    originalUnavailable: ["部分原始標題無法取得，將使用目前網頁標題。", "部分原始标题无法获取，将使用当前网页标题。"],
-    noConverter: ["暫時無法使用站內簡繁轉換，請重新整理頁面後再試。", "暂时无法使用站内简繁转换，请刷新页面后再试。"],
-    loadingOpenCC: ["正在載入 OpenCC…", "正在加载 OpenCC…"],
-    detectingPreferences: ["正在偵測原文簡繁…", "正在检测原文简繁…"],
-    noOpenCC: ["無法載入 OpenCC，請重試匯出或改用預設轉換引擎。", "无法加载 OpenCC，请重试导出或改用默认转换引擎。"],
-    preparing: ["準備下載…", "准备下载…"],
-    chapterProgress: ["正在下載章節（已處理 {0} / {1}）", "正在下载章节（已处理 {0} / {1}）"],
-    images: ["正在下載插圖（已處理 {0} / {1}）", "正在下载插图（已处理 {0} / {1}）"],
-    cover: ["正在處理封面…", "正在处理封面…"],
-    packing: ["正在打包 EPUB…", "正在打包 EPUB…"],
-    doneTxt: ["TXT 已匯出。", "TXT 已导出。"],
-    doneEpub: ["EPUB 已匯出，含 {0} 張正文圖片。", "EPUB 已导出，含 {0} 张正文图片。"],
-    failedChapters: ["有 {0} 章下載失敗，已在檔案內標註。", "有 {0} 章下载失败，已在文件内标注。"],
-    failedImages: ["有 {0} 張插圖未能下載，已在正文標註。", "有 {0} 张插图未能下载，已在正文标注。"],
-    coverIncluded: ["已嵌入封面。", "已嵌入封面。"],
-    coverFailed: ["封面下載失敗。", "封面下载失败。"],
-    coverMissing: ["詳情頁未找到封面。", "详情页未找到封面。"],
-    exportError: ["匯出失敗：{0}", "导出失败：{0}"]
-  };
-
-  // src/preferences.js
-  var storageKey = "esj-helper-preferences";
-  var downloadConcurrencyTiers = {
-    chapterConcurrency: [2, 4, 6],
-    imageConcurrency: [1, 3, 4]
-  };
-  var defaultPreferences = Object.freeze({
-    embedSynopsis: true,
-    embedContents: true,
-    exportMode: "default",
-    script: "original",
-    engine: "site",
-    idioms: false,
-    hideComments: false,
-    hideSocialIcons: false,
-    readingScope: "default",
-    readingMode: "auto",
-    readingScript: "simplified",
-    readingIdioms: false,
-    chapterConcurrency: downloadConcurrencyTiers.chapterConcurrency[1],
-    imageConcurrency: downloadConcurrencyTiers.imageConcurrency[1]
-  });
-  function userscriptStorage() {
-    if (typeof GM !== "undefined" && typeof GM?.getValue === "function" && typeof GM?.setValue === "function") {
-      return { read: () => GM.getValue(storageKey, null), write: (value) => GM.setValue(storageKey, value) };
-    }
-    if (typeof GM_getValue === "function" && typeof GM_setValue === "function") {
-      return { read: () => GM_getValue(storageKey, null), write: (value) => GM_setValue(storageKey, value) };
-    }
-  }
-  var sharedStorage = userscriptStorage();
-  var preferenceChanges = new EventTarget();
-  var hasSharedPreferenceStorage = Boolean(sharedStorage);
-  var unsavedPreferences;
-  var preferenceQueue = Promise.resolve();
-  function queuePreferenceAction(action) {
-    const result = preferenceQueue.then(action);
-    preferenceQueue = result.catch(() => {
-    });
-    return result;
-  }
-  function readConcurrency(value, name) {
-    const fallback = defaultPreferences[name];
-    if (!Number.isInteger(value) || value < 1 || value > 6) return fallback;
-    return downloadConcurrencyTiers[name].reduce((nearest, tier) => Math.abs(tier - value) < Math.abs(nearest - value) ? tier : nearest, fallback);
-  }
-  function parsePreferences(value) {
-    try {
-      const data = JSON.parse(value ?? "null");
-      if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-      const legacyReading = data.readingScope === void 0 && ["auto", "override"].includes(data.readingMode);
-      return {
-        embedSynopsis: data.embedSynopsis !== false,
-        embedContents: data.embedContents !== false,
-        exportMode: ["override", "auto"].includes(data.exportMode) ? data.exportMode : defaultPreferences.exportMode,
-        script: ["simplified", "traditional"].includes(data.script) ? data.script : defaultPreferences.script,
-        engine: data.engine === "opencc" ? "opencc" : defaultPreferences.engine,
-        idioms: data.idioms === true,
-        hideComments: data.hideComments === true,
-        hideSocialIcons: data.hideSocialIcons === true,
-        readingScope: legacyReading ? "chapter" : ["chapter", "site"].includes(data.readingScope) ? data.readingScope : defaultPreferences.readingScope,
-        readingMode: data.readingMode === "override" ? "override" : "auto",
-        readingScript: ["simplified", "traditional"].includes(data.readingScript) ? data.readingScript : defaultPreferences.readingScript,
-        readingIdioms: data.readingIdioms === true,
-        chapterConcurrency: readConcurrency(data.chapterConcurrency, "chapterConcurrency"),
-        imageConcurrency: readConcurrency(data.imageConcurrency, "imageConcurrency")
-      };
-    } catch {
-      return null;
-    }
-  }
-  function readLocalPreferences() {
-    try {
-      return parsePreferences(localStorage.getItem(storageKey));
-    } catch {
-      return null;
-    }
-  }
-  function readPreferences() {
-    return queuePreferenceAction(async () => {
-      if (unsavedPreferences) return unsavedPreferences;
-      if (sharedStorage) {
-        try {
-          const shared = parsePreferences(await sharedStorage.read());
-          if (shared) return shared;
-          const legacy = readLocalPreferences();
-          if (legacy) await sharedStorage.write(JSON.stringify(legacy));
-          return legacy ?? defaultPreferences;
-        } catch {
-        }
-      }
-      return readLocalPreferences() ?? defaultPreferences;
-    });
-  }
-  function savePreferences(preferences) {
-    return queuePreferenceAction(async () => {
-      try {
-        const value = JSON.stringify(preferences);
-        if (sharedStorage) await sharedStorage.write(value);
-        else localStorage.setItem(storageKey, value);
-        unsavedPreferences = void 0;
-        return sharedStorage ? "shared" : "local";
-      } catch {
-        unsavedPreferences = preferences;
-        return "temporary";
-      }
-    }).then((status) => {
-      preferenceChanges.dispatchEvent(new Event("change"));
-      return status;
-    });
-  }
-  function observePreferenceChanges(refresh) {
-    preferenceChanges.addEventListener("change", refresh);
-  }
-
-  // src/ui/update-status.js
-  var updatePending = ["正在檢查更新…", "正在检查更新…"];
-  function updatePageUrl(simplified) {
-    return `https://sleazyfork.org/${simplified ? "zh-CN" : "zh-TW"}/scripts/606727`;
-  }
-  async function checkForUpdate(updates) {
-    try {
-      const { version, comparison } = await updates.checkPublishedVersion();
-      if (comparison < 0) {
-        return { message: [`發現新版本 V${version}。`, `发现新版本 V${version}。`], available: true };
-      }
-      if (comparison > 0) {
-        return { message: [`最新發佈版為 V${version}，目前版本較新。`, `最新发布版为 V${version}，当前版本较新。`] };
-      }
-      return { message: ["目前已是最新版本。", "当前已是最新版本。"] };
-    } catch {
-      return { message: ["無法檢查更新，請稍後重試。", "无法检查更新，请稍后重试。"] };
-    }
-  }
-
-  // src/ui/settings-controls.js
-  var labels = {
-    ...translations,
-    exportSection: ["下載匯出", "下载导出"],
-    embedSynopsis: ["嵌入簡介頁", "嵌入简介页"],
-    synopsisHint: ["在 EPUB 中加入保留原排版的簡介頁", "在 EPUB 中加入保留原排版的简介页"],
-    embedContents: ["嵌入目錄頁", "嵌入目录页"],
-    contentsHint: ["在 EPUB 中加入可跳轉的目錄頁", "在 EPUB 中加入可跳转的目录页"],
-    exportPreferences: ["匯出偏好", "导出偏好"],
-    defaultMode: ["預設", "默认"],
-    overrideMode: ["覆寫", "覆盖"],
-    autoMode: ["自動偵測", "自动检测"],
-    defaultHint: ["使用下載視窗的預設選項", "使用下载窗口的默认选项"],
-    overrideHint: ["每次開啟下載視窗時套用下方選項", "每次打开下载窗口时应用下方选项"],
-    autoHint: ["原文的簡繁與網站目前的語言不同時，套用下方選項", "原文的简繁与网站当前的语言不同时，应用下方选项"],
-    exportLanguage: ["匯出語言", "导出语言"],
-    readingSection: ["線上閱讀", "在线阅读"],
-    readingMode: ["簡繁轉換", "简繁转换"],
-    chapterMode: ["僅正文", "仅正文"],
-    siteMode: ["全站覆寫", "全站覆盖"],
-    defaultScopeHint: ["沿用網站原有的簡繁設定", "沿用网站原有的简繁设置"],
-    chapterScopeHint: ["只轉換小說章節正文", "只转换小说章节正文"],
-    siteScopeHint: ["轉換網頁文字與瀏覽器分頁標題", "转换网页文字和浏览器标签页标题"],
-    hideComments: ["隱藏留言區", "屏蔽评论区"],
-    hideCommentsHint: ["隱藏小說詳情頁與章節頁的留言和回應", "隐藏小说详情页和章节页的评论及回复"],
-    hideSocialIcons: ["隱藏社群圖示", "屏蔽社群图标"],
-    hideSocialIconsHint: ["隱藏網站頂欄的 Discord 與 QQ 入口", "隐藏网站顶栏的 Discord 和 QQ 入口"],
-    readingLanguage: ["閱讀語言", "阅读语言"],
-    readingAutoHint: ["辨識章節原文的簡繁，與閱讀語言不同時用 OpenCC 轉換", "识别章节原文的简繁，与阅读语言不同时用 OpenCC 转换"],
-    readingOverrideHint: ["用 OpenCC 將每章正文轉為下方設定的語言", "用 OpenCC 将每章正文转为下方设置的语言"],
-    networkSection: ["網路效能", "网络性能"],
-    chapterConcurrency: ["章節並發數", "章节并发数"],
-    chapterConcurrencyHint: ["匯出 TXT 或 EPUB 時同時下載的章節數", "导出 TXT 或 EPUB 时同时下载的章节数"],
-    imageConcurrency: ["圖片並發數", "图片并发数"],
-    imageConcurrencyHint: ["匯出 EPUB 時同時下載的封面及插圖數", "导出 EPUB 时同时下载的封面和插图数"],
-    updateSection: ["檢查更新", "检查更新"],
-    resetPreferences: ["恢復預設設定", "恢复默认设置"],
-    resetWarning: ["這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定", "这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置"],
-    resetLocalWarning: ["這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定", "这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置"],
-    resetCancel: ["取消", "取消"],
-    resetConfirm: ["確認", "确认"],
-    resetDone: ["已恢復預設設定", "已恢复默认设置"],
-    resetLocal: ["已恢復本站的預設設定", "已恢复本站的默认设置"],
-    installed: ["目前版本", "当前版本"],
-    viewUpdate: ["查看新版", "查看新版"],
-    saveLocal: ["此腳本管理器的偏好目前僅保存在本站", "此脚本管理器的偏好目前仅保存在本站"],
-    saveFailed: ["無法儲存偏好，目前只在這個頁面生效", "无法保存偏好，目前只在这个页面生效"]
-  };
-  function modeOptions(name, modes = ["default", "auto", "override"]) {
-    return modes.map((mode, index) => `<label>
-    <input name="${name}" type="radio" value="${mode}" ${index === 0 ? "checked" : ""}>
-    <span data-label="${mode}Mode"></span>
-  </label>`).join("");
-  }
-  function concurrencyOptions(name) {
-    return downloadConcurrencyTiers[name].map((value) => `<option value="${value}">${value}</option>`).join("");
-  }
-  function mountSettingsControls(container, updates) {
-    container.innerHTML = `
+(()=>{var Me=document.querySelector(".customizer-text-switch");function ht(){if(!Me)return;let t=`${(typeof unsafeWindow>"u"?window:unsafeWindow).targetEncodingCookie||"targetEncodingwwwesjzonecc2"}=`,n=document.cookie.split(/;\s*/),r=n.findIndex(c=>c.startsWith(t)),o=n[r]?.slice(t.length),i=o==="2"?"1":o==="1"?"2":void 0;if(!i||r>0&&ce()===i)return;let a=Me.querySelector(`.trans[data-encode="${i}"]`),s=new MouseEvent("click",{bubbles:!0,cancelable:!0});s.preventDefault(),a?.dispatchEvent(s)}function ce(){return Me?.querySelector(".trans.active[data-encode]")?.dataset.encode}function re(){let e=ce();if(e!==void 0)return e==="1"?"zh-Hans":"zh-Hant";let n=Number((typeof unsafeWindow>"u"?window:unsafeWindow).targetEncoding);return n===1||n===2?n===2?"zh-Hans":"zh-Hant":/^zh-(?:Hans|CN|SG)(?:-|$)/i.test(document.documentElement.lang)?"zh-Hans":"zh-Hant"}function Y(e){Me&&new MutationObserver(e).observe(Me,{subtree:!0,childList:!0,attributes:!0,attributeFilter:["class","data-encode"]}),window.addEventListener("pageshow",e),e()}function Le(e){return new Promise(t=>setTimeout(t,e))}async function _(e,t,n,r){let o=new AbortController,i=setTimeout(()=>o.abort(),n);try{let a=await fetch(e,{...t,signal:o.signal});if(!a.ok)throw new Error("HTTP "+a.status);return await r(a)}catch(a){throw o.signal.aborted?new Error("请求超时"):a}finally{clearTimeout(i)}}function We(e,t){let n=typeof GM_xmlhttpRequest=="function"?GM_xmlhttpRequest:typeof GM<"u"&&typeof GM.xmlHttpRequest=="function"?GM.xmlHttpRequest.bind(GM):null;return n?new Promise((r,o)=>{let i,a=setTimeout(()=>{o(new Error("图片请求超时")),i?.abort?.()},t);function s(l){clearTimeout(a),o(l)}function c(l){if(l.status<200||l.status>=300){s(new Error("图片请求失败：HTTP "+l.status));return}let d=l.response,u=d?.type?.split(";")[0].trim();if(!d?.size||u&&!u.startsWith("image/")&&u!=="application/octet-stream"){s(new Error("图床未返回图片数据"));return}clearTimeout(a),r(d)}try{i=n({method:"GET",url:e,anonymous:!0,timeout:t,responseType:"blob",onload:c,onerror:()=>s(new Error("图片请求失败")),ontimeout:()=>s(new Error("图片请求超时")),onabort:()=>s(new Error("图片请求已取消"))}),typeof i?.then=="function"&&i.then(c,s)}catch(l){s(l)}}):Promise.reject(new Error("脚本管理器不支持跨域图片请求"))}var te="2.5.2-beta.1",$n="https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js",xt="esj-helper-release-check",In=360*60*1e3,An=900*1e3;function Ke(e,t){let n=a=>{let s=/^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta)\.(\d+))?$/.exec(a);if(!s)throw new Error("Invalid script version");let c=s[4]==="alpha"?0:s[4]==="beta"?1:2;return[Number(s[1]),Number(s[2]),Number(s[3]),c,Number(s[5]??0)]},r=n(e),o=n(t),i=r.findIndex((a,s)=>a!==o[s]);return i===-1?0:Math.sign(r[i]-o[i])}function bt(){try{let e=JSON.parse(localStorage.getItem(xt));if(e&&Number.isFinite(e.nextCheck))return e.version!==null&&Ke(te,e.version),e}catch{}return{version:null,nextCheck:0}}function yt(){let e=bt(),t,n=new Set;function r(){for(let l of n)l()}function o(l,d){e={version:l,nextCheck:Date.now()+d},r();try{localStorage.setItem(xt,JSON.stringify(e))}catch{}}async function i(){let l=await _($n,{cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer"},6e3,g=>g.text()),d=/^\/\/ @version\s+([^\s]+)\s*$/m.exec(l)?.[1],u=Ke(te,d);return{version:d,comparison:u}}function a(){return t||(t=i().then(l=>(o(l.version,In),l),l=>{throw o(e.version,An),l}).finally(()=>{t=void 0})),t}function s(){let l=bt();l.nextCheck>e.nextCheck&&(e=l),r(),!document.hidden&&Date.now()>=e.nextCheck&&a().catch(()=>{})}function c(){return!!e.version&&Ke(te,e.version)<0}return{checkPublishedVersion:a,autoCheckUpdate:s,hasUpdate:c,subscribe:l=>n.add(l)}}var Ln="https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js",qn="sha384-cKTJQkVHLwFA1XQATuNYZWw3nqczFzkXaVXvA0RLP8DmLDj33hR0ec2v4BNkJeFN";var Ye=new Map,wt,Qe;function Nn(){let e=window.OpenCC;if(typeof e?.Converter!="function")return;let t=document.currentScript,n=new Map;t.addEventListener("esj-opencc-convert",()=>{let{from:r,to:o,input:i}=t.dataset,a=r+":"+o;n.has(a)||n.set(a,e.Converter({from:r,to:o})),t.dataset.output=n.get(a)(i)}),t.dataset.ready=""}function Un(){let e=document.createElement("script");if(e.textContent=`(${Nn.toString()})();`,document.head.appendChild(e),e.remove(),!e.hasAttribute("data-ready"))throw new Error("OpenCC unavailable");return{Converter:({from:t,to:n})=>r=>{Object.assign(e.dataset,{from:t,to:n,input:r});try{if(e.dispatchEvent(new Event("esj-opencc-convert")),!e.hasAttribute("data-output"))throw new Error("OpenCC conversion failed");return e.dataset.output}finally{delete e.dataset.input,delete e.dataset.output}}}}function Oe(){return Qe||(Qe=new Promise((e,t)=>{let n=document.createElement("script"),r=(i,a)=>{clearTimeout(o),n.onload=n.onerror=null,n.remove(),i?t(i):e(a)},o=setTimeout(()=>r(new Error("OpenCC load timed out")),12e3);n.onload=()=>{try{let a=(typeof unsafeWindow>"u"?window:unsafeWindow).OpenCC;r(null,typeof a?.Converter=="function"?a:Un())}catch(i){r(i)}},n.onerror=()=>r(new Error("OpenCC load failed")),n.async=!0,n.crossOrigin="anonymous",n.referrerPolicy="no-referrer",n.integrity=qn;try{n.src=Ln,document.head.appendChild(n)}catch(i){r(i)}}).then(e=>(wt=e,e)).catch(e=>{throw Qe=void 0,e})),Qe}async function $e(e,t){let n=await Oe(),r=e+":"+t;if(!Ye.has(r)){let o=t?"twp":"tw",i=e==="simplified"?{from:o,to:"cn"}:{from:"cn",to:o};Ye.set(r,n.Converter(i))}return Ye.get(r)}function vt(){return!!wt}var he={download:["下載","下载"],close:["關閉","关闭"],moreSettings:["更多設定","更多设置"],title:["書名","书名"],author:["作者","作者"],unknownAuthor:["未標示","未标注"],missingTitle:["請輸入書名。","请输入书名。"],chapters:["章節","章节"],start:["起始章節","起始章节"],end:["結束章節","结束章节"],script:["簡繁轉換","简繁转换"],original:["不轉換","不转换"],originalPending:["不轉換（偵測中…）","不转换（检测中…）"],originalSimplified:["不轉換（簡體）","不转换（简体）"],originalTraditional:["不轉換（繁體）","不转换（繁体）"],originalMixed:["不轉換（簡繁混排）","不转换（简繁混排）"],originalUnknown:["不轉換（未能判斷）","不转换（未能判断）"],simplified:["簡體中文","简体中文"],traditional:["繁體中文","繁体中文"],engines:["轉換引擎","转换引擎"],siteEngine:["預設轉換引擎","默认转换引擎"],fanhuajiEngine:["繁化姬（實驗性選項，未實作）","繁化姬（实验性选项，未实现）"],convertIdioms:["轉換慣用語","转换惯用语"],txt:["匯出 TXT","导出 TXT"],epub:["匯出 EPUB","导出 EPUB"],range:["共 {0} 章，按目前目錄順序編號。","共 {0} 章，按当前目录顺序编号。"],extras:["另含 {0} 項附錄。","另含 {0} 项附录。"],invalidRange:["請輸入 1 至 {0} 的整數，起始章節不能大於結束章節。","请输入 1 至 {0} 的整数，起始章节不能大于结束章节。"],noChapters:["找不到章節，請先登入後重試。","找不到章节，请先登录后重试。"],loadingOriginal:["正在讀取原始書名與目錄…","正在读取原始书名和目录…"],originalUnavailable:["部分原始標題無法取得，將使用目前網頁標題。","部分原始标题无法获取，将使用当前网页标题。"],noConverter:["暫時無法使用站內簡繁轉換，請重新整理頁面後再試。","暂时无法使用站内简繁转换，请刷新页面后再试。"],loadingOpenCC:["正在載入 OpenCC…","正在加载 OpenCC…"],detectingPreferences:["正在偵測原文簡繁…","正在检测原文简繁…"],noOpenCC:["無法載入 OpenCC，請重試匯出或改用預設轉換引擎。","无法加载 OpenCC，请重试导出或改用默认转换引擎。"],preparing:["準備下載…","准备下载…"],chapterProgress:["正在下載章節（已處理 {0} / {1}）","正在下载章节（已处理 {0} / {1}）"],images:["正在下載插圖（已處理 {0} / {1}）","正在下载插图（已处理 {0} / {1}）"],cover:["正在處理封面…","正在处理封面…"],packing:["正在打包 EPUB…","正在打包 EPUB…"],doneTxt:["TXT 已匯出。","TXT 已导出。"],doneEpub:["EPUB 已匯出，含 {0} 張正文圖片。","EPUB 已导出，含 {0} 张正文图片。"],failedChapters:["有 {0} 章下載失敗，已在檔案內標註。","有 {0} 章下载失败，已在文件内标注。"],failedImages:["有 {0} 張插圖未能下載，已在正文標註。","有 {0} 张插图未能下载，已在正文标注。"],coverIncluded:["已嵌入封面。","已嵌入封面。"],coverFailed:["封面下載失敗。","封面下载失败。"],coverMissing:["詳情頁未找到封面。","详情页未找到封面。"],exportError:["匯出失敗：{0}","导出失败：{0}"]};var be="esj-helper-preferences",Ie={chapterConcurrency:[2,4,6],imageConcurrency:[1,3,4]},R=Object.freeze({embedSynopsis:!0,embedContents:!0,exportMode:"default",script:"original",engine:"site",idioms:!1,hideComments:!1,hideSocialIcons:!1,readingScope:"default",readingMode:"auto",readingScript:"simplified",readingIdioms:!1,chapterConcurrency:Ie.chapterConcurrency[1],imageConcurrency:Ie.imageConcurrency[1]});function Rn(){if(typeof GM<"u"&&typeof GM?.getValue=="function"&&typeof GM?.setValue=="function")return{read:()=>GM.getValue(be,null),write:e=>GM.setValue(be,e)};if(typeof GM_getValue=="function"&&typeof GM_setValue=="function")return{read:()=>GM_getValue(be,null),write:e=>GM_setValue(be,e)}}var de=Rn(),Et=new EventTarget,kt=!!de,qe,jt=Promise.resolve();function Tt(e){let t=jt.then(e);return jt=t.catch(()=>{}),t}function Ct(e,t){let n=R[t];return!Number.isInteger(e)||e<1||e>6?n:Ie[t].reduce((r,o)=>Math.abs(o-e)<Math.abs(r-e)?o:r,n)}function Pt(e){try{let t=JSON.parse(e??"null");if(!t||typeof t!="object"||Array.isArray(t))return null;let n=t.readingScope===void 0&&["auto","override"].includes(t.readingMode);return{embedSynopsis:t.embedSynopsis!==!1,embedContents:t.embedContents!==!1,exportMode:["override","auto"].includes(t.exportMode)?t.exportMode:R.exportMode,script:["simplified","traditional"].includes(t.script)?t.script:R.script,engine:t.engine==="opencc"?"opencc":R.engine,idioms:t.idioms===!0,hideComments:t.hideComments===!0,hideSocialIcons:t.hideSocialIcons===!0,readingScope:n?"chapter":["chapter","site"].includes(t.readingScope)?t.readingScope:R.readingScope,readingMode:t.readingMode==="override"?"override":"auto",readingScript:["simplified","traditional"].includes(t.readingScript)?t.readingScript:R.readingScript,readingIdioms:t.readingIdioms===!0,chapterConcurrency:Ct(t.chapterConcurrency,"chapterConcurrency"),imageConcurrency:Ct(t.imageConcurrency,"imageConcurrency")}}catch{return null}}function St(){try{return Pt(localStorage.getItem(be))}catch{return null}}function xe(){return Tt(async()=>{if(qe)return qe;if(de)try{let e=Pt(await de.read());if(e)return e;let t=St();return t&&await de.write(JSON.stringify(t)),t??R}catch{}return St()??R})}function Mt(e){return Tt(async()=>{try{let t=JSON.stringify(e);return de?await de.write(t):localStorage.setItem(be,t),qe=void 0,de?"shared":"local"}catch{return qe=e,"temporary"}}).then(t=>(Et.dispatchEvent(new Event("change")),t))}function Ot(e){Et.addEventListener("change",e)}var Ne=["正在檢查更新…","正在检查更新…"];function Ue(e){return`https://sleazyfork.org/${e?"zh-CN":"zh-TW"}/scripts/606727`}async function Re(e){try{let{version:t,comparison:n}=await e.checkPublishedVersion();return n<0?{message:[`發現新版本 V${t}。`,`发现新版本 V${t}。`],available:!0}:n>0?{message:[`最新發佈版為 V${t}，目前版本較新。`,`最新发布版为 V${t}，当前版本较新。`]}:{message:["目前已是最新版本。","当前已是最新版本。"]}}catch{return{message:["無法檢查更新，請稍後重試。","无法检查更新，请稍后重试。"]}}}var ie={...he,exportSection:["下載匯出","下载导出"],embedSynopsis:["嵌入簡介頁","嵌入简介页"],synopsisHint:["在 EPUB 中加入保留原排版的簡介頁","在 EPUB 中加入保留原排版的简介页"],embedContents:["嵌入目錄頁","嵌入目录页"],contentsHint:["在 EPUB 中加入可跳轉的目錄頁","在 EPUB 中加入可跳转的目录页"],exportPreferences:["匯出偏好","导出偏好"],defaultMode:["預設","默认"],overrideMode:["覆寫","覆盖"],autoMode:["自動偵測","自动检测"],defaultHint:["使用下載視窗的預設選項","使用下载窗口的默认选项"],overrideHint:["每次開啟下載視窗時套用下方選項","每次打开下载窗口时应用下方选项"],autoHint:["原文的簡繁與網站目前的語言不同時，套用下方選項","原文的简繁与网站当前的语言不同时，应用下方选项"],exportLanguage:["匯出語言","导出语言"],readingSection:["線上閱讀","在线阅读"],readingMode:["簡繁轉換","简繁转换"],chapterMode:["僅正文","仅正文"],siteMode:["全站覆寫","全站覆盖"],defaultScopeHint:["沿用網站原有的簡繁設定","沿用网站原有的简繁设置"],chapterScopeHint:["只轉換小說章節正文","只转换小说章节正文"],siteScopeHint:["轉換網頁文字與瀏覽器分頁標題","转换网页文字和浏览器标签页标题"],hideComments:["隱藏留言區","屏蔽评论区"],hideCommentsHint:["隱藏小說詳情頁與章節頁的留言和回應","隐藏小说详情页和章节页的评论及回复"],hideSocialIcons:["隱藏社群圖示","屏蔽社群图标"],hideSocialIconsHint:["隱藏網站頂欄的 Discord 與 QQ 入口","隐藏网站顶栏的 Discord 和 QQ 入口"],readingLanguage:["閱讀語言","阅读语言"],readingAutoHint:["辨識章節原文的簡繁，與閱讀語言不同時用 OpenCC 轉換","识别章节原文的简繁，与阅读语言不同时用 OpenCC 转换"],readingOverrideHint:["用 OpenCC 將每章正文轉為下方設定的語言","用 OpenCC 将每章正文转为下方设置的语言"],networkSection:["網路效能","网络性能"],chapterConcurrency:["章節並發數","章节并发数"],chapterConcurrencyHint:["匯出 TXT 或 EPUB 時同時下載的章節數","导出 TXT 或 EPUB 时同时下载的章节数"],imageConcurrency:["圖片並發數","图片并发数"],imageConcurrencyHint:["匯出 EPUB 時同時下載的封面及插圖數","导出 EPUB 时同时下载的封面和插图数"],updateSection:["檢查更新","检查更新"],resetPreferences:["恢復預設設定","恢复默认设置"],resetWarning:["這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定","这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置"],resetLocalWarning:["這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定","这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置"],resetCancel:["取消","取消"],resetConfirm:["確認","确认"],resetDone:["已恢復預設設定","已恢复默认设置"],resetLocal:["已恢復本站的預設設定","已恢复本站的默认设置"],installed:["目前版本","当前版本"],viewUpdate:["查看新版","查看新版"],saveLocal:["此腳本管理器的偏好目前僅保存在本站","此脚本管理器的偏好目前仅保存在本站"],saveFailed:["無法儲存偏好，目前只在這個頁面生效","无法保存偏好，目前只在这个页面生效"]};function Ze(e,t=["default","auto","override"]){return t.map((n,r)=>`<label>
+    <input name="${e}" type="radio" value="${n}" ${r===0?"checked":""}>
+    <span data-label="${n}Mode"></span>
+  </label>`).join("")}function $t(e){return Ie[e].map(t=>`<option value="${t}">${t}</option>`).join("")}function It(e,t){e.innerHTML=`
     <section class="card esj-settings-card" aria-labelledby="esj-export-heading">
       <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
       <div class="card-body">
@@ -607,7 +86,7 @@
             </div>
             <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
               <legend data-label="exportPreferences"></legend>
-              <div class="esj-setting-modes">${modeOptions("exportMode")}</div>
+              <div class="esj-setting-modes">${Ze("exportMode")}</div>
               <p class="esj-setting-hint" id="esj-export-mode-hint"></p>
               <fieldset class="esj-setting-options" aria-label="" data-option-group>
                 <label class="esj-setting-row">
@@ -654,10 +133,10 @@
             </div>
             <fieldset class="esj-reading-choices" aria-describedby="esj-reading-scope-hint">
               <legend data-label="readingMode"></legend>
-              <div class="esj-setting-modes">${modeOptions("readingScope", ["default", "chapter", "site"])}</div>
+              <div class="esj-setting-modes">${Ze("readingScope",["default","chapter","site"])}</div>
               <p class="esj-setting-hint mb-0" id="esj-reading-scope-hint"></p>
               <div class="esj-reading-details" data-reading-modes hidden>
-                <div class="esj-setting-modes">${modeOptions("readingMode", ["auto", "override"])}</div>
+                <div class="esj-setting-modes">${Ze("readingMode",["auto","override"])}</div>
                 <p class="esj-setting-hint" id="esj-reading-mode-hint"></p>
               </div>
               <fieldset class="esj-setting-options esj-reading-details" data-reading-options hidden>
@@ -686,11 +165,11 @@
           <fieldset class="esj-setting-options" data-preference-fields disabled>
             <label class="esj-setting-row">
               <span><strong data-label="chapterConcurrency"></strong><small data-label="chapterConcurrencyHint"></small></span>
-              <select class="form-control" name="chapterConcurrency">${concurrencyOptions("chapterConcurrency")}</select>
+              <select class="form-control" name="chapterConcurrency">${$t("chapterConcurrency")}</select>
             </label>
             <label class="esj-setting-row">
               <span><strong data-label="imageConcurrency"></strong><small data-label="imageConcurrencyHint"></small></span>
-              <select class="form-control" name="imageConcurrency">${concurrencyOptions("imageConcurrency")}</select>
+              <select class="form-control" name="imageConcurrency">${$t("imageConcurrency")}</select>
             </label>
           </fieldset>
           <p class="esj-setting-hint" role="status" data-save-status></p>
@@ -701,7 +180,7 @@
       <div class="card-header"><h2 class="h6" id="esj-updates-heading" data-label="updateSection"></h2></div>
       <div class="card-body">
         <div class="esj-setting-row">
-          <span><span data-label="installed"></span> <strong>V${SCRIPT_VERSION}</strong></span>
+          <span><span data-label="installed"></span> <strong>V${te}</strong></span>
           <button class="btn btn-primary btn-sm" type="button" data-check-updates data-label="updateSection"></button>
         </div>
         <div class="esj-setting-hint" role="status" data-update-result hidden>
@@ -717,393 +196,117 @@
     <dialog class="card esj-reset-dialog" aria-labelledby="esj-reset-title" aria-describedby="esj-reset-warning">
       <div class="card-header"><h2 class="h6" id="esj-reset-title" data-label="resetPreferences"></h2></div>
       <div class="card-body">
-        <p class="mb-0" id="esj-reset-warning" data-label="${hasSharedPreferenceStorage ? "resetWarning" : "resetLocalWarning"}"></p>
+        <p class="mb-0" id="esj-reset-warning" data-label="${kt?"resetWarning":"resetLocalWarning"}"></p>
         <form method="dialog">
           <button class="btn btn-outline-secondary btn-sm" type="submit" value="cancel" data-label="resetCancel" autofocus></button>
           <button class="btn btn-danger btn-sm" type="submit" value="reset" data-label="resetConfirm"></button>
         </form>
       </div>
-    </dialog>`;
-    const form = container.querySelector("#esj-export-preferences");
-    const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
-    const readingForm = container.querySelector("#esj-reading-preferences");
-    const { hideComments, hideSocialIcons, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
-    const networkForm = container.querySelector("#esj-network-preferences");
-    const { chapterConcurrency, imageConcurrency } = networkForm.elements;
-    const preferenceFields = container.querySelectorAll("[data-preference-fields]");
-    const modeHint = form.querySelector("#esj-export-mode-hint");
-    const options = form.querySelector("[data-option-group]");
-    const readingHint = readingForm.querySelector("#esj-reading-mode-hint");
-    const scopeHint = readingForm.querySelector("#esj-reading-scope-hint");
-    const readingModes = readingForm.querySelector("[data-reading-modes]");
-    const readingOptions = readingForm.querySelector("[data-reading-options]");
-    let saveStatus = form.querySelector("[data-save-status]");
-    const resetStatus = container.querySelector("[data-reset-status]");
-    const resetButton = container.querySelector("[data-reset-preferences]");
-    const resetDialog = container.querySelector(".esj-reset-dialog");
-    const checkButton = container.querySelector("[data-check-updates]");
-    const updateResult = container.querySelector("[data-update-result]");
-    const updateStatus = container.querySelector("[data-update-status]");
-    const updateLink = container.querySelector("[data-update-link]");
-    let languageIndex = 0;
-    let saveMessage;
-    let resetMessage;
-    let loadRevision = 0;
-    let saveRevision = 0;
-    let updateMessage;
-    function refreshOptions() {
-      const original = script.value === "original";
-      options.disabled = exportMode.value === "default";
-      engine.disabled = original;
-      idioms.closest("[data-idioms-row]").hidden = engine.value !== "opencc" || original;
-      modeHint.textContent = labels[exportMode.value + "Hint"][languageIndex];
-      readingModes.hidden = readingScope.value !== "chapter";
-      readingOptions.hidden = readingScope.value === "default";
-      scopeHint.textContent = labels[readingScope.value + "ScopeHint"][languageIndex];
-      readingHint.textContent = labels[readingMode.value === "override" ? "readingOverrideHint" : "readingAutoHint"][languageIndex];
-    }
-    function refreshPreferenceStatus() {
-      saveStatus.textContent = labels[saveMessage]?.[languageIndex] ?? "";
-      resetStatus.textContent = labels[resetMessage]?.[languageIndex] ?? "";
-    }
-    async function persistPreferences(preferences, reset = false) {
-      const revision = ++saveRevision;
-      saveMessage = resetMessage = void 0;
-      refreshPreferenceStatus();
-      const result = await savePreferences(preferences);
-      if (revision !== saveRevision) return;
-      const message = result === "temporary" ? "saveFailed" : result === "local" ? "saveLocal" : void 0;
-      if (reset) resetMessage = result === "shared" ? "resetDone" : result === "local" ? "resetLocal" : message;
-      else saveMessage = message;
-      refreshPreferenceStatus();
-    }
-    function saveForm(event) {
-      saveStatus.textContent = "";
-      saveStatus = event.currentTarget.querySelector("[data-save-status]");
-      void persistPreferences({
-        embedSynopsis: embedSynopsis.checked,
-        embedContents: embedContents.checked,
-        exportMode: exportMode.value,
-        script: script.value,
-        engine: engine.value,
-        idioms: idioms.checked,
-        hideComments: hideComments.checked,
-        hideSocialIcons: hideSocialIcons.checked,
-        readingScope: readingScope.value,
-        readingMode: readingMode.value,
-        readingScript: readingScript.value,
-        readingIdioms: readingIdioms.checked,
-        chapterConcurrency: Number(chapterConcurrency.value),
-        imageConcurrency: Number(imageConcurrency.value)
-      });
-      refreshOptions();
-    }
-    form.addEventListener("change", saveForm);
-    readingForm.addEventListener("change", saveForm);
-    networkForm.addEventListener("change", saveForm);
-    function refreshUpdateResult() {
-      updateStatus.textContent = updateMessage?.message[languageIndex]?.replace(/。/g, "") ?? "";
-      updateLink.href = updatePageUrl(languageIndex === 1);
-      updateLink.hidden = updateMessage?.available !== true;
-      updateResult.hidden = !updateMessage;
-    }
-    checkButton.addEventListener("click", async () => {
-      checkButton.disabled = true;
-      updateMessage = { message: updatePending };
-      refreshUpdateResult();
-      updateMessage = await checkForUpdate(updates);
-      checkButton.disabled = false;
-      refreshUpdateResult();
-    });
-    function applyPreferences(preferences) {
-      embedSynopsis.checked = preferences.embedSynopsis;
-      embedContents.checked = preferences.embedContents;
-      exportMode.value = preferences.exportMode;
-      script.value = preferences.script;
-      engine.value = preferences.engine;
-      idioms.checked = preferences.idioms;
-      hideComments.checked = preferences.hideComments;
-      hideSocialIcons.checked = preferences.hideSocialIcons;
-      readingScope.value = preferences.readingScope;
-      readingMode.value = preferences.readingMode;
-      readingScript.value = preferences.readingScript;
-      readingIdioms.checked = preferences.readingIdioms;
-      chapterConcurrency.value = preferences.chapterConcurrency;
-      imageConcurrency.value = preferences.imageConcurrency;
-      refreshOptions();
-    }
-    resetButton.addEventListener("click", () => {
-      resetDialog.showModal();
-    });
-    resetDialog.addEventListener("submit", (event) => {
-      event.preventDefault();
-      if (!resetDialog.open) return;
-      resetDialog.close();
-      if (event.submitter?.value !== "reset") return;
-      applyPreferences(defaultPreferences);
-      void persistPreferences(defaultPreferences, true);
-    });
-    async function loadPreferences() {
-      const revision = ++loadRevision;
-      resetButton.disabled = true;
-      for (const fieldset of preferenceFields) fieldset.disabled = true;
-      const preferences = await readPreferences();
-      if (revision !== loadRevision) return;
-      applyPreferences(preferences);
-      resetButton.disabled = false;
-      for (const fieldset of preferenceFields) fieldset.disabled = false;
-    }
-    observeInterfaceLanguage(() => {
-      languageIndex = readInterfaceLanguage() === "zh-Hans" ? 1 : 0;
-      for (const node of container.querySelectorAll("[data-label]")) node.textContent = labels[node.dataset.label][languageIndex];
-      for (const select of [chapterConcurrency, imageConcurrency]) {
-        const recommended = select.options[1];
-        recommended.textContent = `${recommended.value}（${labels.defaultMode[languageIndex]}）`;
-      }
-      options.setAttribute("aria-label", labels.exportPreferences[languageIndex]);
-      refreshOptions();
-      refreshPreferenceStatus();
-      refreshUpdateResult();
-    });
-    return { loadPreferences, closeResetDialog: () => resetDialog.close() };
-  }
-
-  // src/ui/settings-page.js
-  var settingsHash = "#esj-helper-settings-view";
-  var settingsPageId = "esj-helper-settings-page";
-  var settingsOpen = "esj-helper-settings-open";
-  var compactNavigation = "esj-helper-compact-nav";
-  function getSettingsUrl() {
-    return new URL(settingsHash, location.href).href;
-  }
-  function closeMobileMenu() {
-    document.querySelector("body.offcanvas-open > .site-backdrop")?.click();
-  }
-  function addSettingsEntry(menu, mobile) {
-    if (!menu) return null;
-    const nativeLinks = menu.querySelectorAll(":scope > li > a, :scope > li > span > a");
-    const announcement = [...nativeLinks].find((link2) => link2.textContent.trim() === "站方公告");
-    announcement?.querySelector(":scope > span")?.style.removeProperty("font-size");
-    const activeItems = menu.querySelectorAll(":scope > li.active");
-    const item = document.createElement("li");
-    const link = document.createElement("a");
-    const span = document.createElement("span");
-    link.href = getSettingsUrl();
-    link.className = "esj-helper-settings-link";
-    if (mobile) {
-      span.append(link);
-      item.append(span);
-      link.addEventListener("click", closeMobileMenu);
-    } else {
-      link.append(span);
-      item.append(link);
-    }
-    menu.append(item);
-    new MutationObserver(() => {
-      if (item.parentElement === menu && menu.lastElementChild !== item) menu.append(item);
-    }).observe(menu, { childList: true });
-    return { item, link, label: mobile ? link : span, activeItems };
-  }
-  function mountResponsiveNavigation(menu) {
-    const navbar = menu.closest(".navbar");
-    const branding = navbar.querySelector(".site-branding");
-    const toggle = branding?.querySelector('.menu-toggle[href="#mobile-menu"]');
-    const toolbar = navbar.querySelector(".toolbar");
-    if (!toggle || !toolbar) return;
-    function update() {
-      const { width, left, right } = menu.getBoundingClientRect();
-      const logoRight = branding.getBoundingClientRect().right - toggle.getBoundingClientRect().width;
-      const toolbarLeft = toolbar.getBoundingClientRect().left;
-      navbar.classList.toggle(compactNavigation, width > 0 && (left < logoRight + 8 || right > toolbarLeft - 8));
-    }
-    if (typeof ResizeObserver === "function") {
-      const resize = new ResizeObserver(update);
-      for (const element of [navbar, branding, menu, toolbar]) resize.observe(element);
-    } else {
-      window.addEventListener("resize", update);
-    }
-    update();
-  }
-  function mountSettingsPage(updates, pageTitle) {
-    const content = document.querySelector("body > .offcanvas-wrapper");
-    if (!content || document.getElementById(settingsPageId)) return;
-    const mobileMenu = document.querySelector("#mobile-menu .offcanvas-menu > ul.menu");
-    const desktopMenu = document.querySelector(".navbar .site-menu > ul");
-    const entries = [addSettingsEntry(mobileMenu, true), addSettingsEntry(desktopMenu, false)].filter(Boolean);
-    const copyright = content.querySelector(".site-footer .footer-copyright");
-    if (copyright) {
-      const link = document.createElement("a");
-      link.className = "esj-footer-settings-link";
-      link.href = getSettingsUrl();
-      link.textContent = `ESJ Helper V${SCRIPT_VERSION}`;
-      copyright.prepend(link, document.createElement("br"));
-    }
-    const page = document.createElement("main");
-    page.id = settingsPageId;
-    page.hidden = true;
-    page.innerHTML = `
+    </dialog>`;let n=e.querySelector("#esj-export-preferences"),{embedSynopsis:r,embedContents:o,exportMode:i,script:a,engine:s,idioms:c}=n.elements,l=e.querySelector("#esj-reading-preferences"),{hideComments:d,hideSocialIcons:u,readingScope:g,readingMode:p,readingScript:b,readingIdioms:E}=l.elements,$=e.querySelector("#esj-network-preferences"),{chapterConcurrency:T,imageConcurrency:v}=$.elements,L=e.querySelectorAll("[data-preference-fields]"),P=n.querySelector("#esj-export-mode-hint"),H=n.querySelector("[data-option-group]"),y=l.querySelector("#esj-reading-mode-hint"),O=l.querySelector("#esj-reading-scope-hint"),w=l.querySelector("[data-reading-modes]"),j=l.querySelector("[data-reading-options]"),S=n.querySelector("[data-save-status]"),V=e.querySelector("[data-reset-status]"),D=e.querySelector("[data-reset-preferences]"),q=e.querySelector(".esj-reset-dialog"),X=e.querySelector("[data-check-updates]"),G=e.querySelector("[data-update-result]"),x=e.querySelector("[data-update-status]"),N=e.querySelector("[data-update-link]"),M=0,J,k,Se=0,U=0,Q;function se(){let C=a.value==="original";H.disabled=i.value==="default",s.disabled=C,c.closest("[data-idioms-row]").hidden=s.value!=="opencc"||C,P.textContent=ie[i.value+"Hint"][M],w.hidden=g.value!=="chapter",j.hidden=g.value==="default",O.textContent=ie[g.value+"ScopeHint"][M],y.textContent=ie[p.value==="override"?"readingOverrideHint":"readingAutoHint"][M]}function ne(){S.textContent=ie[J]?.[M]??"",V.textContent=ie[k]?.[M]??""}async function ue(C,Z=!1){let ee=++U;J=k=void 0,ne();let f=await Mt(C);if(ee!==U)return;let m=f==="temporary"?"saveFailed":f==="local"?"saveLocal":void 0;Z?k=f==="shared"?"resetDone":f==="local"?"resetLocal":m:J=m,ne()}function fe(C){S.textContent="",S=C.currentTarget.querySelector("[data-save-status]"),ue({embedSynopsis:r.checked,embedContents:o.checked,exportMode:i.value,script:a.value,engine:s.value,idioms:c.checked,hideComments:d.checked,hideSocialIcons:u.checked,readingScope:g.value,readingMode:p.value,readingScript:b.value,readingIdioms:E.checked,chapterConcurrency:Number(T.value),imageConcurrency:Number(v.value)}),se()}n.addEventListener("change",fe),l.addEventListener("change",fe),$.addEventListener("change",fe);function ge(){x.textContent=Q?.message[M]?.replace(/。/g,"")??"",N.href=Ue(M===1),N.hidden=Q?.available!==!0,G.hidden=!Q}X.addEventListener("click",async()=>{X.disabled=!0,Q={message:Ne},ge(),Q=await Re(t),X.disabled=!1,ge()});function Ee(C){r.checked=C.embedSynopsis,o.checked=C.embedContents,i.value=C.exportMode,a.value=C.script,s.value=C.engine,c.checked=C.idioms,d.checked=C.hideComments,u.checked=C.hideSocialIcons,g.value=C.readingScope,p.value=C.readingMode,b.value=C.readingScript,E.checked=C.readingIdioms,T.value=C.chapterConcurrency,v.value=C.imageConcurrency,se()}D.addEventListener("click",()=>{q.showModal()}),q.addEventListener("submit",C=>{C.preventDefault(),q.open&&(q.close(),C.submitter?.value==="reset"&&(Ee(R),ue(R,!0)))});async function ke(){let C=++Se;D.disabled=!0;for(let ee of L)ee.disabled=!0;let Z=await xe();if(C===Se){Ee(Z),D.disabled=!1;for(let ee of L)ee.disabled=!1}}return Y(()=>{M=re()==="zh-Hans"?1:0;for(let C of e.querySelectorAll("[data-label]"))C.textContent=ie[C.dataset.label][M];for(let C of[T,v]){let Z=C.options[1];Z.textContent=`${Z.value}（${ie.defaultMode[M]}）`}H.setAttribute("aria-label",ie.exportPreferences[M]),se(),ne(),ge()}),{loadPreferences:ke,closeResetDialog:()=>q.close()}}var Lt="#esj-helper-settings-view",h="esj-helper-settings-page",ye="esj-helper-settings-open",et="esj-helper-compact-nav";function we(){return new URL(Lt,location.href).href}function tt(){document.querySelector("body.offcanvas-open > .site-backdrop")?.click()}function At(e,t){if(!e)return null;[...e.querySelectorAll(":scope > li > a, :scope > li > span > a")].find(c=>c.textContent.trim()==="站方公告")?.querySelector(":scope > span")?.style.removeProperty("font-size");let o=e.querySelectorAll(":scope > li.active"),i=document.createElement("li"),a=document.createElement("a"),s=document.createElement("span");return a.href=we(),a.className="esj-helper-settings-link",t?(s.append(a),i.append(s),a.addEventListener("click",tt)):(a.append(s),i.append(a)),e.append(i),new MutationObserver(()=>{i.parentElement===e&&e.lastElementChild!==i&&e.append(i)}).observe(e,{childList:!0}),{item:i,link:a,label:t?a:s,activeItems:o}}function zn(e){let t=e.closest(".navbar"),n=t.querySelector(".site-branding"),r=n?.querySelector('.menu-toggle[href="#mobile-menu"]'),o=t.querySelector(".toolbar");if(!r||!o)return;function i(){let{width:a,left:s,right:c}=e.getBoundingClientRect(),l=n.getBoundingClientRect().right-r.getBoundingClientRect().width,d=o.getBoundingClientRect().left;t.classList.toggle(et,a>0&&(s<l+8||c>d-8))}if(typeof ResizeObserver=="function"){let a=new ResizeObserver(i);for(let s of[t,n,e,o])a.observe(s)}else window.addEventListener("resize",i);i()}function qt(e,t){let n=document.querySelector("body > .offcanvas-wrapper");if(!n||document.getElementById(h))return;let r=document.querySelector("#mobile-menu .offcanvas-menu > ul.menu"),o=document.querySelector(".navbar .site-menu > ul"),i=[At(r,!0),At(o,!1)].filter(Boolean),a=n.querySelector(".site-footer .footer-copyright");if(a){let p=document.createElement("a");p.className="esj-footer-settings-link",p.href=we(),p.textContent=`ESJ Helper V${te}`,a.prepend(p,document.createElement("br"))}let s=document.createElement("main");s.id=h,s.hidden=!0,s.innerHTML=`
     <div class="page-title">
       <div class="container"><div class="column">
         <h1 id="esj-helper-settings-title" tabindex="-1"></h1>
       </div></div>
     </div>
-    <div class="container padding-bottom-3x esj-settings-panels"></div>`;
-    page.setAttribute("aria-labelledby", "esj-helper-settings-title");
-    content.append(page);
-    const css = document.createElement("style");
-    css.textContent = `
-    body.${settingsOpen} > .offcanvas-wrapper > :not(#${settingsPageId}),
-    body.${settingsOpen} > .navbar > .customizer,
-    body.${settingsOpen} > .navbar > .customizer-backdrop,
-    body.${settingsOpen} > .scroll-to-top-btn,
-    body.${settingsOpen} > .scroll-to-end-btn,
-    #${settingsPageId}[hidden],
-    #${settingsPageId} [hidden] { display: none !important; }
+    <div class="container padding-bottom-3x esj-settings-panels"></div>`,s.setAttribute("aria-labelledby","esj-helper-settings-title"),n.append(s);let c=document.createElement("style");c.textContent=`
+    body.${ye} > .offcanvas-wrapper > :not(#${h}),
+    body.${ye} > .navbar > .customizer,
+    body.${ye} > .navbar > .customizer-backdrop,
+    body.${ye} > .scroll-to-top-btn,
+    body.${ye} > .scroll-to-end-btn,
+    #${h}[hidden],
+    #${h} [hidden] { display: none !important; }
 
-    #${settingsPageId} .page-title { margin-bottom: 32px; }
-    #${settingsPageId} .esj-settings-panels { max-width: 830px; }
-    #${settingsPageId} .esj-settings-card + .esj-settings-card { margin-top: 16px; }
-    #${settingsPageId} .card-body { padding: 1rem 1.25rem; }
-    #${settingsPageId} .esj-settings-card fieldset { min-width: 0; }
-    #${settingsPageId} .esj-setting-options:disabled { color: #677580; }
-    #${settingsPageId} .esj-setting-row {
+    #${h} .page-title { margin-bottom: 32px; }
+    #${h} .esj-settings-panels { max-width: 830px; }
+    #${h} .esj-settings-card + .esj-settings-card { margin-top: 16px; }
+    #${h} .card-body { padding: 1rem 1.25rem; }
+    #${h} .esj-settings-card fieldset { min-width: 0; }
+    #${h} .esj-setting-options:disabled { color: #677580; }
+    #${h} .esj-setting-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
     }
-    #${settingsPageId} .esj-embed-row { align-items: flex-end; }
-    #${settingsPageId} .esj-reset-footer,
-    #${settingsPageId} .esj-reset-dialog form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
-    #${settingsPageId} .esj-reset-dialog form { justify-content: flex-end; }
-    #${settingsPageId} .esj-reset-footer .btn,
-    #${settingsPageId} .esj-reset-dialog .btn { margin: 0; }
-    #${settingsPageId} .esj-reset-dialog:not([open]) { display: none; }
-    #${settingsPageId} .esj-reset-dialog {
+    #${h} .esj-embed-row { align-items: flex-end; }
+    #${h} .esj-reset-footer,
+    #${h} .esj-reset-dialog form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+    #${h} .esj-reset-dialog form { justify-content: flex-end; }
+    #${h} .esj-reset-footer .btn,
+    #${h} .esj-reset-dialog .btn { margin: 0; }
+    #${h} .esj-reset-dialog:not([open]) { display: none; }
+    #${h} .esj-reset-dialog {
       position: fixed; inset: 0; width: min(420px, calc(100% - 32px)); max-height: calc(100% - 32px);
       height: fit-content; padding: 0; margin: auto; overflow: auto;
     }
-    #${settingsPageId} .esj-reset-dialog::backdrop { background-color: rgb(0 0 0 / 32%); }
-    #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
-    #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
-    #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
-    #${settingsPageId} .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
-    #${settingsPageId} :is(.esj-export-choices, .esj-reading-choices) legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
-    #${settingsPageId} .esj-reading-details { margin-top: 12px; }
-    #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
-    #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-    #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
-    #${settingsPageId} .esj-setting-modes input {
+    #${h} .esj-reset-dialog::backdrop { background-color: rgb(0 0 0 / 32%); }
+    #${h} .esj-setting-row small { display: block; color: #677580; }
+    #${h} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
+    #${h} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
+    #${h} .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
+    #${h} :is(.esj-export-choices, .esj-reading-choices) legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
+    #${h} .esj-reading-details { margin-top: 12px; }
+    #${h} .esj-setting-options { display: grid; gap: 10px; }
+    #${h} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+    #${h} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
+    #${h} .esj-setting-modes input {
       -webkit-appearance: none; appearance: none; box-sizing: border-box; flex: 0 0 16px;
       width: 16px; height: 16px; margin: 0; padding: 3px; border: 1px solid #75838e; border-radius: 50%;
       background-color: transparent; background-clip: content-box;
     }
-    #${settingsPageId} .esj-setting-modes input:checked { border-color: #087dab; background-color: #087dab; }
-    #${settingsPageId} .esj-setting-modes input:disabled { opacity: .45; }
-    #${settingsPageId} .esj-setting-modes input:disabled:checked { border-color: #75838e; background-color: #75838e; }
-    #${settingsPageId} .esj-setting-modes input:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
-    #${settingsPageId} .esj-setting-hint { margin: 6px 0 12px; color: #677580; font-size: .875rem; }
-    #${settingsPageId} .esj-setting-hint:empty { display: none; }
-    #${settingsPageId} [data-update-result] { margin-bottom: 0; }
-    #${settingsPageId} [data-update-link] { margin-inline-start: .5em; }
-    #${settingsPageId} .esj-setting-switch {
+    #${h} .esj-setting-modes input:checked { border-color: #087dab; background-color: #087dab; }
+    #${h} .esj-setting-modes input:disabled { opacity: .45; }
+    #${h} .esj-setting-modes input:disabled:checked { border-color: #75838e; background-color: #75838e; }
+    #${h} .esj-setting-modes input:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
+    #${h} .esj-setting-hint { margin: 6px 0 12px; color: #677580; font-size: .875rem; }
+    #${h} .esj-setting-hint:empty { display: none; }
+    #${h} [data-update-result] { margin-bottom: 0; }
+    #${h} [data-update-link] { margin-inline-start: .5em; }
+    #${h} .esj-setting-switch {
       -webkit-appearance: none; appearance: none; position: relative; flex: 0 0 38px;
       width: 38px; height: 22px; margin: 0; background: #75838e; border: 0; border-radius: 11px; cursor: pointer;
     }
-    #${settingsPageId} .esj-setting-switch::before {
+    #${h} .esj-setting-switch::before {
       position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
       background: #fff; border-radius: 50%; content: '';
     }
-    #${settingsPageId} .esj-setting-switch:checked { background: #087dab; }
-    #${settingsPageId} .esj-setting-switch:checked::before { transform: translateX(16px); }
-    #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
-    #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
+    #${h} .esj-setting-switch:checked { background: #087dab; }
+    #${h} .esj-setting-switch:checked::before { transform: translateX(16px); }
+    #${h} .esj-setting-switch:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
+    #${h} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
     .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
     .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
-    .navbar.${compactNavigation} .site-menu { visibility: hidden; pointer-events: none; }
-    .navbar.${compactNavigation} .offcanvas-toggle.menu-toggle { display: table-cell; }
+    .navbar.${et} .site-menu { visibility: hidden; pointer-events: none; }
+    .navbar.${et} .offcanvas-toggle.menu-toggle { display: table-cell; }
     .site-menu a.esj-helper-settings-link,
     .offcanvas-menu a.esj-helper-settings-link {
       text-transform: none;
       white-space: nowrap;
     }
-  `;
-    document.head.append(css);
-    const heading = page.querySelector("h1");
-    const { loadPreferences, closeResetDialog } = mountSettingsControls(page.querySelector(".esj-settings-panels"), updates);
-    observeInterfaceLanguage(() => {
-      const language = readInterfaceLanguage();
-      const simplified = language === "zh-Hans";
-      page.lang = language;
-      heading.textContent = simplified ? "ESJ Helper 设置" : "ESJ Helper 設定";
-      for (const { link, label } of entries) {
-        link.lang = language;
-        label.textContent = heading.textContent;
-      }
-      if (!page.hidden) pageTitle.setViewTitle(heading.textContent + " - ESJ Zone");
-    });
-    if (mobileMenu && desktopMenu) mountResponsiveNavigation(desktopMenu);
-    function showRoute() {
-      const showSettings = location.hash === settingsHash;
-      if (showSettings === !page.hidden) return;
-      if (!showSettings) closeResetDialog();
-      document.body.classList.toggle(settingsOpen, showSettings);
-      page.hidden = !showSettings;
-      for (const { item, link, activeItems } of entries) {
-        item.classList.toggle("active", showSettings);
-        for (const activeItem of activeItems) activeItem.classList.toggle("active", !showSettings);
-        if (showSettings) link.setAttribute("aria-current", "page");
-        else link.removeAttribute("aria-current");
-      }
-      if (showSettings) {
-        void loadPreferences();
-        pageTitle.setViewTitle(heading.textContent + " - ESJ Zone");
-        closeMobileMenu();
-        document.querySelector(".customizer.open > .customizer-toggle")?.click();
-        window.scrollTo(0, 0);
-        heading.focus({ preventScroll: true });
-      } else {
-        pageTitle.setViewTitle(void 0);
-      }
-    }
-    document.addEventListener("click", (event) => {
-      if (page.hidden || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      const link = event.target.closest?.(`
+  `,document.head.append(c);let l=s.querySelector("h1"),{loadPreferences:d,closeResetDialog:u}=It(s.querySelector(".esj-settings-panels"),e);Y(()=>{let p=re(),b=p==="zh-Hans";s.lang=p,l.textContent=b?"ESJ Helper 设置":"ESJ Helper 設定";for(let{link:E,label:$}of i)E.lang=p,$.textContent=l.textContent;s.hidden||t.setViewTitle(l.textContent+" - ESJ Zone")}),r&&o&&zn(o);function g(){let p=location.hash===Lt;if(p!==!s.hidden){p||u(),document.body.classList.toggle(ye,p),s.hidden=!p;for(let{item:b,link:E,activeItems:$}of i){b.classList.toggle("active",p);for(let T of $)T.classList.toggle("active",!p);p?E.setAttribute("aria-current","page"):E.removeAttribute("aria-current")}p?(d(),t.setViewTitle(l.textContent+" - ESJ Zone"),tt(),document.querySelector(".customizer.open > .customizer-toggle")?.click(),window.scrollTo(0,0),l.focus({preventScroll:!0})):t.setViewTitle(void 0)}}document.addEventListener("click",p=>{if(s.hidden||p.defaultPrevented||p.button!==0||p.ctrlKey||p.metaKey||p.shiftKey||p.altKey)return;let b=p.target.closest?.(`
       #mobile-menu .offcanvas-menu a[href],
       .navbar .site-menu a[href],
       .navbar a.site-logo[href]
-    `);
-      if (!link || link.hasAttribute("download") || link.target && link.target !== "_self") return;
-      const currentPage = new URL(location.href);
-      currentPage.hash = "";
-      if (link.href !== currentPage.href) return;
-      event.preventDefault();
-      history.pushState(history.state, "", link.href);
-      showRoute();
-      closeMobileMenu();
-    });
-    window.addEventListener("hashchange", showRoute);
-    window.addEventListener("pageshow", (event) => {
-      if (event.persisted && !page.hidden) void loadPreferences();
-      showRoute();
-    });
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && !page.hidden) void loadPreferences();
-    });
-    showRoute();
-  }
+    `);if(!b||b.hasAttribute("download")||b.target&&b.target!=="_self")return;let E=new URL(location.href);E.hash="",b.href===E.href&&(p.preventDefault(),history.pushState(history.state,"",b.href),g(),tt())}),window.addEventListener("hashchange",g),window.addEventListener("pageshow",p=>{p.persisted&&!s.hidden&&d(),g()}),document.addEventListener("visibilitychange",()=>{!document.hidden&&!s.hidden&&d()}),g()}var ve='"Maven Pro", Helvetica, Arial, sans-serif';function Nt(){let e=document.createElement("style");e.textContent=`
+    #esj-helper-settings-page,
+    #esj-helper-settings-page :where(:not(i, svg, svg *, [class*="icon-"], [class*="pe-7s-"], [class*="socicon-"], [data-icon])),
+    .esj-helper-settings-link,
+    .esj-helper-settings-link > span,
+    .esj-footer-settings-link,
+    #esj-helper-settings,
+    .customizer .customizer-body .esj-customizer-reading-hint,
+    #esj-download-panel,
+    #esj-download-trigger,
+    #esj-download-trigger > span {
+      font-family: ${ve} !important;
+    }
 
-  // src/ui/settings.js
-  function mountSettingsFooter(updates) {
-    const panel = document.querySelector(".customizer .customizer-body");
-    const toggle = panel?.parentElement.querySelector(".customizer-toggle");
-    if (!toggle || document.getElementById("esj-helper-settings")) return;
-    const languageSwitch = panel.querySelector(".customizer-text-switch > .trans[data-encode]")?.parentElement;
-    const updateDot = document.createElement("span");
-    updateDot.className = "esj-helper-update-dot";
-    updateDot.hidden = true;
-    updateDot.setAttribute("role", "img");
-    updateDot.setAttribute("aria-label", "有新版本");
-    toggle.appendChild(updateDot);
-    const panelStyle = document.createElement("style");
-    panelStyle.textContent = `
+    /* The chapter's external stylesheet sets these properties on every p. */
+    #esj-helper-settings-page p,
+    .customizer .customizer-body .esj-customizer-reading-hint {
+      font-weight: inherit !important;
+      white-space: inherit;
+      text-shadow: inherit;
+    }
+  `,document.head.append(e)}function Ut(e){let t=document.querySelector(".customizer .customizer-body"),n=t?.parentElement.querySelector(".customizer-toggle");if(!n||document.getElementById("esj-helper-settings"))return;let r=t.querySelector(".customizer-text-switch > .trans[data-encode]")?.parentElement,o=document.createElement("span");o.className="esj-helper-update-dot",o.hidden=!0,o.setAttribute("role","img"),o.setAttribute("aria-label","有新版本"),n.appendChild(o);let i=document.createElement("style");i.textContent=`
       .customizer .customizer-body.esj-helper-customizer {
         box-sizing: border-box;
         max-height: calc(100vh - 85px);
@@ -1129,20 +332,10 @@
         background: #ff5151;
         pointer-events: none;
       }
-    `;
-    document.head.appendChild(panelStyle);
-    panel.classList.add("esj-helper-customizer");
-    const readingHint = document.createElement("p");
-    readingHint.className = "esj-customizer-reading-hint";
-    readingHint.hidden = true;
-    const readingHintText = readingHint.attachShadow({ mode: "open" });
-    languageSwitch?.after(readingHint);
-    const footer = document.createElement("div");
-    footer.id = "esj-helper-settings";
-    const root = footer.attachShadow({ mode: "open" });
-    root.innerHTML = `
+    `,document.head.appendChild(i),t.classList.add("esj-helper-customizer");let a=document.createElement("p");a.className="esj-customizer-reading-hint",a.hidden=!0;let s=document.createElement("span");s.style.fontFamily=ve,a.attachShadow({mode:"open"}).append(s),r?.after(a);let c=document.createElement("div");c.id="esj-helper-settings";let l=c.attachShadow({mode:"open"});l.innerHTML=`
       <style>
         :host { display: block; color: #e0e6ec; font: inherit; }
+        .version, .actions, .result { font-family: ${ve}; }
         p { margin: 0; font-size: 13px; line-height: 1.5; }
         .version { border-top: 1px solid rgba(255,255,255,.16); padding-top: 12px; font-weight: 600; }
         .actions {
@@ -1166,7 +359,7 @@
         [hidden] { display: none; }
         .result a:not([hidden]) { display: inline-block; margin-inline-start: 6px; color: #e5effb; }
       </style>
-      <p class="version">ESJ Helper V${SCRIPT_VERSION}</p>
+      <p class="version">ESJ Helper V${te}</p>
       <div class="actions">
         <button type="button" id="diagnostics"></button>
         <span class="separator" aria-hidden="true"></span>
@@ -1176,115 +369,24 @@
       <p class="result" role="status" hidden>
         <span></span>
         <a target="_blank" rel="noopener noreferrer" hidden>查看新版</a>
-      </p>`;
-    panel.appendChild(footer);
-    const diagnostics = root.getElementById("diagnostics");
-    const checkUpdate = root.getElementById("check-update");
-    const moreSettings = root.getElementById("more-settings");
-    moreSettings.href = getSettingsUrl();
-    const updateLabel = checkUpdate.querySelector(".update-label");
-    const updateActionDot = checkUpdate.querySelector(".update-action-dot");
-    const result = root.querySelector(".result");
-    const resultText = result.querySelector("span");
-    const updateLink = result.querySelector("a");
-    const controls = [diagnostics, checkUpdate];
-    let renderResult;
-    let showUpdateLink = false;
-    updates.subscribe(refreshUpdateIndicators);
-    function refreshUpdateIndicators() {
-      const hasUpdate = updates.hasUpdate();
-      const simplified = footer.lang === "zh-Hans";
-      const label = simplified ? "检查更新" : "檢查更新";
-      const notice = simplified ? "[发现新版本]" : "[發現新版本]";
-      updateLabel.textContent = hasUpdate ? label + notice : label;
-      updateDot.hidden = updateActionDot.hidden = !hasUpdate;
-    }
-    function refresh() {
-      const lang = readInterfaceLanguage();
-      const simplified = lang === "zh-Hans";
-      footer.lang = readingHint.lang = lang;
-      diagnostics.textContent = simplified ? "诊断" : "診斷";
-      moreSettings.textContent = translations.moreSettings[Number(simplified)];
-      readingHintText.textContent = simplified ? "简繁转换已由插件接管" : "簡繁轉換已由外掛接管";
-      refreshUpdateIndicators();
-      if (renderResult) resultText.textContent = renderResult(simplified);
-      updateLink.href = updatePageUrl(simplified);
-      updateLink.hidden = !showUpdateLink;
-    }
-    async function runCheck(pending, work) {
-      showUpdateLink = false;
-      renderResult = pending;
-      controls.forEach((control) => {
-        control.disabled = true;
-      });
-      result.hidden = false;
-      refresh();
-      try {
-        renderResult = await work();
-      } finally {
-        refresh();
-        controls.forEach((control) => {
-          control.disabled = false;
-        });
-      }
-    }
-    diagnostics.addEventListener("click", () => runCheck(
-      (simple) => simple ? "正在诊断…" : "正在診斷…",
-      async () => {
-        const available = await loadOpenCC().then(() => true, () => false);
-        return (simple) => simple ? `网页注入已加载
-OpenCC依赖库${available ? "已加载" : "加载失败"}` : `網頁注入已載入
-OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
-      }
-    ));
-    checkUpdate.addEventListener("click", () => runCheck(
-      (simple) => updatePending[Number(simple)],
-      async () => {
-        const { message, available } = await checkForUpdate(updates);
-        showUpdateLink = available === true;
-        return (simple) => message[Number(simple)];
-      }
-    ));
-    observeInterfaceLanguage(refresh);
-    window.addEventListener("pageshow", updates.autoCheckUpdate);
-    document.addEventListener("visibilitychange", updates.autoCheckUpdate);
-    updates.autoCheckUpdate();
-    return (scope) => {
-      readingHint.hidden = scope === "default";
-    };
-  }
-
-  // src/ui/dialog-view.js
-  function createDialogView(actions) {
-    const triggerStyle = document.createElement("style");
-    triggerStyle.textContent = `
+      </p>`,t.appendChild(c);let d=l.getElementById("diagnostics"),u=l.getElementById("check-update"),g=l.getElementById("more-settings");g.href=we();let p=u.querySelector(".update-label"),b=u.querySelector(".update-action-dot"),E=l.querySelector(".result"),$=E.querySelector("span"),T=E.querySelector("a"),v=[d,u],L,P=!1;e.subscribe(H);function H(){let w=e.hasUpdate(),j=c.lang==="zh-Hans",S=j?"检查更新":"檢查更新",V=j?"[发现新版本]":"[發現新版本]";p.textContent=w?S+V:S,o.hidden=b.hidden=!w}function y(){let w=re(),j=w==="zh-Hans";c.lang=a.lang=w,d.textContent=j?"诊断":"診斷",g.textContent=he.moreSettings[Number(j)],s.textContent=j?"简繁转换已由插件接管":"簡繁轉換已由外掛接管",H(),L&&($.textContent=L(j)),T.href=Ue(j),T.hidden=!P}async function O(w,j){P=!1,L=w,v.forEach(S=>{S.disabled=!0}),E.hidden=!1,y();try{L=await j()}finally{y(),v.forEach(S=>{S.disabled=!1})}}return d.addEventListener("click",()=>O(w=>w?"正在诊断…":"正在診斷…",async()=>{let w=await Oe().then(()=>!0,()=>!1);return j=>j?`网页注入已加载
+OpenCC依赖库${w?"已加载":"加载失败"}`:`網頁注入已載入
+OpenCC依賴庫${w?"已載入":"載入失敗"}`})),u.addEventListener("click",()=>O(w=>Ne[Number(w)],async()=>{let{message:w,available:j}=await Re(e);return P=j===!0,S=>w[Number(S)]})),Y(y),window.addEventListener("pageshow",e.autoCheckUpdate),document.addEventListener("visibilitychange",e.autoCheckUpdate),e.autoCheckUpdate(),w=>{a.hidden=w==="default"}}function Rt(e){let t=document.createElement("style");t.textContent=`
     #esj-download-trigger.btn { color: #fff; background-color: #4f755d; border-color: #4f755d; }
     #esj-download-trigger.btn:hover { background-color: #40614d; border-color: #40614d; }
     #esj-download-trigger.btn:focus-visible { outline: 2px solid #4f755d; outline-offset: 3px; }
     @media (max-width: 400px) {
       #esj-download-trigger.btn { padding-inline: 12px; }
     }
-  `;
-    (document.head || document.documentElement).appendChild(triggerStyle);
-    const trigger = document.createElement("button");
-    trigger.id = "esj-download-trigger";
-    trigger.type = "button";
-    trigger.className = "btn btn-success m-b-10";
-    trigger.setAttribute("aria-haspopup", "dialog");
-    trigger.innerHTML = '<i class="icon-download" aria-hidden="true"></i> <span></span>';
-    const triggerLabel = trigger.querySelector("span");
-    actions.appendChild(trigger);
-    const panel = document.createElement("div");
-    panel.id = "esj-download-panel";
-    const root = panel.attachShadow({ mode: "open" });
-    root.innerHTML = `
+  `,(document.head||document.documentElement).appendChild(t);let n=document.createElement("button");n.id="esj-download-trigger",n.type="button",n.className="btn btn-success m-b-10",n.setAttribute("aria-haspopup","dialog"),n.innerHTML='<i class="icon-download" aria-hidden="true"></i> <span></span>';let r=n.querySelector("span");e.appendChild(n);let o=document.createElement("div");o.id="esj-download-panel";let i=o.attachShadow({mode:"open"});i.innerHTML=`
     <style>
       dialog, *, *::before, *::after { box-sizing: border-box; }
       dialog {
         position: fixed; inset: 0; width: min(420px, calc(100% - 28px));
         max-height: calc(100% - 28px); max-height: calc(100dvh - 28px);
         margin: auto; padding: clamp(16px, 5vw, 24px); border: 1px solid #e3e3e3; border-radius: 16px;
-        background: #fff; color: #242424; font: inherit; line-height: 1.45; color-scheme: light;
+        background: #fff; color: #242424; font: inherit; font-family: ${ve};
+        line-height: 1.45; color-scheme: light;
         box-shadow: 0 16px 48px rgb(0 0 0 / 16%); overflow: auto; overscroll-behavior: contain;
       }
       dialog::backdrop { background: rgb(0 0 0 / 30%); }
@@ -1427,1578 +529,93 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         </fieldset>
         <p class="esj-status" role="status" aria-live="polite"></p>
       </form>
-    </dialog>`;
-    document.body.appendChild(panel);
-    const dialog = root.querySelector("dialog");
-    const dialogTitle = root.querySelector("#esj-dialog-title");
-    const form = dialog.querySelector("form");
-    const fields = dialog.querySelector("fieldset");
-    const close = dialog.querySelector(".esj-close");
-    const moreSettings = dialog.querySelector(".esj-more-settings");
-    const titleInput = form.elements.namedItem("title");
-    const authorInput = form.elements.namedItem("author");
-    const rangeHint = dialog.querySelector("#esj-range-hint");
-    const rangePreview = dialog.querySelector("#esj-range-preview");
-    const status = dialog.querySelector(".esj-status");
-    const from = form.elements.namedItem("start");
-    const to = form.elements.namedItem("end");
-    const scriptOption = form.elements.namedItem("script");
-    const engineOptions = form.elements.namedItem("engine");
-    const enginePanel = form.querySelector(".esj-engine");
-    const idiomsOption = form.elements.namedItem("idioms");
-    const originalOption = scriptOption.querySelector('[value="original"]');
-    return {
-      trigger,
-      triggerLabel,
-      root,
-      dialog,
-      dialogTitle,
-      form,
-      fields,
-      close,
-      moreSettings,
-      titleInput,
-      authorInput,
-      rangeHint,
-      rangePreview,
-      status,
-      from,
-      to,
-      scriptOption,
-      engineOptions,
-      enginePanel,
-      idiomsOption,
-      originalOption
-    };
-  }
+    </dialog>`,document.body.appendChild(o);let a=i.querySelector("dialog"),s=i.querySelector("#esj-dialog-title"),c=a.querySelector("form"),l=a.querySelector("fieldset"),d=a.querySelector(".esj-close"),u=a.querySelector(".esj-more-settings"),g=c.elements.namedItem("title"),p=c.elements.namedItem("author"),b=a.querySelector("#esj-range-hint"),E=a.querySelector("#esj-range-preview"),$=a.querySelector(".esj-status"),T=c.elements.namedItem("start"),v=c.elements.namedItem("end"),L=c.elements.namedItem("script"),P=c.elements.namedItem("engine"),H=c.querySelector(".esj-engine"),y=c.elements.namedItem("idioms"),O=L.querySelector('[value="original"]');return{trigger:n,triggerLabel:r,root:i,dialog:a,dialogTitle:s,form:c,fields:l,close:d,moreSettings:u,titleInput:g,authorInput:p,rangeHint:b,rangePreview:E,status:$,from:T,to:v,scriptOption:L,engineOptions:P,enginePanel:H,idiomsOption:y,originalOption:O}}var Hn=new Set(["www.esjzone.one","esjzone.one","www.esjzone.cc","esjzone.cc"]);function ot(e=document){let n=e.querySelector(".book-detail h2")?.textContent.trim()||(e.title||"").replace(/\s*-\s*(?:[輕轻]小[說说]\s*-\s*)?ESJ\s*Zone\s*$/i,"").replace(/\s+-\s+.*\|\|\s*https?:\/\/[^/\s]+\/forum\/\S+\s*$/i,"").trim()||"esjzone_novel",r=/^作者\s*[:：]\s*/,i=Array.from(e.querySelectorAll("ul.book-detail > li")).map(s=>s.textContent.replace(/\s+/g," ").trim()).find(s=>r.test(s))?.replace(r,"")||"",a=e.querySelector("#details .description");return{title:n,author:i,synopsis:a}}function ze(e=document,t=new Map){let n=[],r=[],o=e.getElementById("chapterList");if(!o)return{chapters:n,extras:r};let i=new Map;function a(c){if(!c||!o.contains(c))return[];if(!i.has(c)){let l=a(c.parentElement.closest("details")),d=c.querySelector(":scope > summary")?.textContent.trim();i.set(c,d?[...l,{title:d}]:l)}return i.get(c)}let s=/^[【\[]?(?:人物插[图圖]|插[图圖]|封面|人物[设設]定|角色[设設]定|角色映像|公告)(?:[】\]\s：:（(]|$)/;return o.querySelectorAll('a[href*="/forum/"]').forEach((c,l)=>{let d;try{d=new URL(c.getAttribute("href"),location.href)}catch{return}d.hash="";let u=Hn.has(d.hostname)&&["https:","http:"].includes(d.protocol)?location.origin+d.pathname+d.search:d.href,g=t.get(u),p=g?.title||(c.textContent.trim()||c.getAttribute("data-title")||"").trim();if(!p)return;let b=g?.sections??a(c.closest("details")),E={title:p,url:u,sections:b,position:l};(s.test(p)?r:n).push(E)}),n.length?{chapters:n,extras:r}:{chapters:r,extras:[]}}var nt;function zt(){return nt||(nt=_(location.href,{credentials:"same-origin"},6e3,e=>e.text()).then(e=>{let t=new DOMParser().parseFromString(e,"text/html"),{chapters:n,extras:r}=ze(t);if(!(n.length||r.length)||!t.querySelector(".book-detail h2"))throw new Error("Original book details unavailable");return{book:ot(t),chapters:new Map([...n,...r].map(o=>[o.url,o]))}}).catch(()=>(nt=void 0,null))),nt}function Ht(e,t,n){let r=e.chapters.slice(t.start-1,t.end),i=t.start===1&&t.end===e.chapters.length?e.extras:[],a=[...i,...r];return n==="epub"&&i.length&&a.some(s=>s.sections.length)&&a.sort((s,c)=>s.position-c.position),{selection:a,chapterCount:r.length,extraCount:i.length}}var rt;function Bt(e,t){let n=new Map;for(let r=0;r<e.length;r++)e.charCodeAt(r)>1e4&&!n.has(e[r])&&n.set(e[r],t[r]);return n}async function Bn(){let e=await _(new URL("/assets/js/chinese_convert.js",location.origin),{credentials:"same-origin"},2e4,r=>r.text()),t=/\bfunction\s+JTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(e)?.[2],n=/\bfunction\s+FTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(e)?.[2];if(!t||t.length!==n?.length)throw new Error("無法讀取站內簡繁字表");return{simplified:Bt(n,t),traditional:Bt(t,n)}}function je(){return rt||(rt=Bn().catch(e=>{throw rt=void 0,e})),rt}async function _t(e){let t=typeof unsafeWindow>"u"?window:unsafeWindow,n=e==="simplified"?t.Simplified:t.Traditionalized;if(typeof n=="function")return o=>n.call(t,o);let r=(await je())[e];return o=>Array.from(o,i=>r.get(i)??i).join("")}async function Dt(e,t,n,r){if(e==="original")return null;try{return t==="opencc"?await $e(e,n):await _t(e)}catch{throw new Error(r)}}function _n(e,t){let n=new DOMParser().parseFromString(e,"text/html").querySelector(".forum-content");return n?(n.querySelectorAll("script, style, noscript").forEach(r=>r.remove()),Ft(n.textContent,t)):"originalUnknown"}function Ft(e,t){let n=e.slice(0,6e3),r=n.match(/[\u3041-\u3096\u30a1-\u30fa]/g)?.length||0;if(r>=5&&r*4>=(n.match(/\p{Script=Han}/gu)?.length||0))return"originalUnknown";let o=0,i=0;for(let c of new Set(n)){let l=t.simplified.get(c)||c,d=t.traditional.get(c)||c;l===c&&d!==c&&o++,d===c&&l!==c&&i++}let a=Math.max(o,i),s=Math.min(o,i);return s>=3&&s*4>=a?"originalMixed":a<3||a<s*3?"originalUnknown":o>i?"originalSimplified":"originalTraditional"}async function Vt(e){try{return Ft(e,await je())}catch{return"originalUnknown"}}var He=new Map;async function Xt(e,t){try{let n=await je(),r=await Promise.all(e.map(({url:i})=>{if(new URL(i).origin!==location.origin)return"originalUnknown";if(!He.has(i)){let a=t(()=>_(i,{credentials:"same-origin"},6e3,s=>s.text())).then(s=>_n(s,n)).catch(()=>(He.delete(i),"originalUnknown"));He.set(i,a)}return He.get(i)})),o=new Set(r.filter(i=>i!=="originalUnknown"));return o.size>1?"originalMixed":o.values().next().value||"originalUnknown"}catch{return"originalUnknown"}}function Be(e){let t=[],n=0;function r(){for(;t.length&&n<e();)n++,t.shift()()}return o=>new Promise((i,a)=>{t.push(async()=>{try{i(await o())}catch(s){a(s)}finally{n--,r()}}),r()})}function Ae(e,t,n,r){let o=0;return r(o,e.length),Promise.all(e.map(i=>t(async()=>{let a=await n(i);return r(++o,e.length),a})))}var Gt=3;async function _e(e){for(let t=0;t<Gt;t++)try{return await _(e.url,{credentials:"include"},2e4,n=>n.text())}catch(n){if(t===Gt-1)throw n;await Le(1500*(t+1))}}function De(e,t){let n=document.createElement("a");n.href=URL.createObjectURL(t),n.download=e.replace(/[\x00-\x1f\\/:*?"<>|]/g,"_"),document.body.appendChild(n),n.click(),setTimeout(()=>{URL.revokeObjectURL(n.href),n.remove()},1e3)}function Dn(e){let n=new DOMParser().parseFromString(e,"text/html").querySelector(".forum-content");if(!n)return null;let r=[];return n.querySelectorAll("p").forEach(o=>{let i=o.cloneNode(!0);i.querySelectorAll("br").forEach(s=>s.replaceWith(`
+`)),i.querySelectorAll("img").forEach(s=>s.replaceWith("[图]"));let a=i.textContent.replace(/\u00a0/g," ").replace(/[ \t]+\n/g,`
+`).trim();r.push(a)}),r.join(`
 
-  // src/site/catalog.js
-  var SITE_HOSTS = /* @__PURE__ */ new Set(["www.esjzone.one", "esjzone.one", "www.esjzone.cc", "esjzone.cc"]);
-  function getBookInfo(page = document) {
-    const heading = page.querySelector(".book-detail h2")?.textContent.trim();
-    const title = heading || (page.title || "").replace(/\s*-\s*(?:[輕轻]小[說说]\s*-\s*)?ESJ\s*Zone\s*$/i, "").replace(/\s+-\s+.*\|\|\s*https?:\/\/[^/\s]+\/forum\/\S+\s*$/i, "").trim() || "esjzone_novel";
-    const authorLabel = /^作者\s*[:：]\s*/;
-    const authorRow = Array.from(page.querySelectorAll("ul.book-detail > li")).map((row) => row.textContent.replace(/\s+/g, " ").trim()).find((text) => authorLabel.test(text));
-    const author = authorRow?.replace(authorLabel, "") || "";
-    const synopsis = page.querySelector("#details .description");
-    return { title, author, synopsis };
-  }
-  function collectChapters(page = document, originals = /* @__PURE__ */ new Map()) {
-    const chapters = [];
-    const extras = [];
-    const chapterList = page.getElementById("chapterList");
-    if (!chapterList) return { chapters, extras };
-    const sectionPaths = /* @__PURE__ */ new Map();
-    function getSectionPath(details) {
-      if (!details || !chapterList.contains(details)) return [];
-      if (!sectionPaths.has(details)) {
-        const ancestors = getSectionPath(details.parentElement.closest("details"));
-        const title = details.querySelector(":scope > summary")?.textContent.trim();
-        sectionPaths.set(details, title ? [...ancestors, { title }] : ancestors);
-      }
-      return sectionPaths.get(details);
-    }
-    const extraTitle = /^[【\[]?(?:人物插[图圖]|插[图圖]|封面|人物[设設]定|角色[设設]定|角色映像|公告)(?:[】\]\s：:（(]|$)/;
-    chapterList.querySelectorAll('a[href*="/forum/"]').forEach((a, position) => {
-      let url;
-      try {
-        url = new URL(a.getAttribute("href"), location.href);
-      } catch {
-        return;
-      }
-      url.hash = "";
-      const chapterUrl = SITE_HOSTS.has(url.hostname) && ["https:", "http:"].includes(url.protocol) ? location.origin + url.pathname + url.search : url.href;
-      const original = originals.get(chapterUrl);
-      const title = original?.title || (a.textContent.trim() || a.getAttribute("data-title") || "").trim();
-      if (!title) return;
-      const sections = original?.sections ?? getSectionPath(a.closest("details"));
-      const entry = { title, url: chapterUrl, sections, position };
-      const group = extraTitle.test(title) ? extras : chapters;
-      group.push(entry);
-    });
-    return chapters.length ? { chapters, extras } : { chapters: extras, extras: [] };
-  }
-  var originalDetail;
-  function readOriginalDetail() {
-    originalDetail || (originalDetail = readResponse(location.href, { credentials: "same-origin" }, SAMPLE_TIMEOUT, (response) => response.text()).then((html) => {
-      const page = new DOMParser().parseFromString(html, "text/html");
-      const { chapters, extras } = collectChapters(page);
-      if (!(chapters.length || extras.length) || !page.querySelector(".book-detail h2")) {
-        throw new Error("Original book details unavailable");
-      }
-      return { book: getBookInfo(page), chapters: new Map([...chapters, ...extras].map((chapter) => [chapter.url, chapter])) };
-    }).catch(() => {
-      originalDetail = void 0;
-      return null;
-    }));
-    return originalDetail;
-  }
-  function selectChapters(catalog, range, format) {
-    const chapters = catalog.chapters.slice(range.start - 1, range.end);
-    const wholeBook = range.start === 1 && range.end === catalog.chapters.length;
-    const extras = wholeBook ? catalog.extras : [];
-    const selection = [...extras, ...chapters];
-    if (format === "epub" && extras.length && selection.some((chapter) => chapter.sections.length)) {
-      selection.sort((a, b) => a.position - b.position);
-    }
-    return { selection, chapterCount: chapters.length, extraCount: extras.length };
-  }
+`).replace(/\n{3,}/g,`
 
-  // src/conversion/site.js
-  var conversionTables;
-  function makeConversionMap(source, target) {
-    const map = /* @__PURE__ */ new Map();
-    for (let i = 0; i < source.length; i++) {
-      if (source.charCodeAt(i) > 1e4 && !map.has(source[i])) map.set(source[i], target[i]);
-    }
-    return map;
-  }
-  async function loadConversionTables() {
-    const script = await readResponse(new URL("/assets/js/chinese_convert.js", location.origin), {
-      credentials: "same-origin"
-    }, CHAPTER_TIMEOUT, (response) => response.text());
-    const simplified = /\bfunction\s+JTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
-    const traditional = /\bfunction\s+FTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
-    if (!simplified || simplified.length !== traditional?.length) throw new Error("無法讀取站內簡繁字表");
-    return {
-      simplified: makeConversionMap(traditional, simplified),
-      traditional: makeConversionMap(simplified, traditional)
-    };
-  }
-  function getConversionTables() {
-    conversionTables || (conversionTables = loadConversionTables().catch((error) => {
-      conversionTables = void 0;
-      throw error;
-    }));
-    return conversionTables;
-  }
-  async function getSiteConverter(mode) {
-    const site = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
-    const convert = mode === "simplified" ? site.Simplified : site.Traditionalized;
-    if (typeof convert === "function") return (text) => convert.call(site, text);
-    const map = (await getConversionTables())[mode];
-    return (text) => Array.from(text, (char) => map.get(char) ?? char).join("");
-  }
+`).trim()}async function Jt(e,t,n,r,o,i,a){let s=[t.title,...t.author?["作者："+t.author]:[],"共 "+n+" 章"+(r?"，附录 "+r+" 个（图片/公告）":""),"来源："+location.href,"".padEnd(40,"=")].join(`
+`),c=0,d=(await Ae(e,a,async u=>{let g=o?o(u.title):u.title;try{let p=await _e(u),b=Dn(p);if(b===null)throw new Error("未找到正文");return g+`
 
-  // src/conversion/converter.js
-  async function getConverter(mode, engine, idioms, unavailableMessage) {
-    if (mode === "original") return null;
-    try {
-      if (engine === "opencc") return await getOpenCCConverter(mode, idioms);
-      return await getSiteConverter(mode);
-    } catch {
-      throw new Error(unavailableMessage);
-    }
-  }
+`+(o?o(b):b)}catch(p){return c++,g+`
 
-  // src/conversion/detect.js
-  function classifyChapterScript(html, tables) {
-    const content = new DOMParser().parseFromString(html, "text/html").querySelector(".forum-content");
-    if (!content) return "originalUnknown";
-    content.querySelectorAll("script, style, noscript").forEach((node) => node.remove());
-    return classifyTextScript(content.textContent, tables);
-  }
-  function classifyTextScript(text, tables) {
-    const sample = text.slice(0, 6e3);
-    const kana = sample.match(/[\u3041-\u3096\u30a1-\u30fa]/g)?.length || 0;
-    if (kana >= 5 && kana * 4 >= (sample.match(/\p{Script=Han}/gu)?.length || 0)) return "originalUnknown";
-    let simplified = 0;
-    let traditional = 0;
-    for (const char of new Set(sample)) {
-      const toSimplified = tables.simplified.get(char) || char;
-      const toTraditional = tables.traditional.get(char) || char;
-      if (toSimplified === char && toTraditional !== char) simplified++;
-      if (toTraditional === char && toSimplified !== char) traditional++;
-    }
-    const majority = Math.max(simplified, traditional);
-    const minority = Math.min(simplified, traditional);
-    if (minority >= 3 && minority * 4 >= majority) return "originalMixed";
-    if (majority < 3 || majority < minority * 3) return "originalUnknown";
-    return simplified > traditional ? "originalSimplified" : "originalTraditional";
-  }
-  async function detectTextScript(text) {
-    try {
-      return classifyTextScript(text, await getConversionTables());
-    } catch {
-      return "originalUnknown";
-    }
-  }
-  var chapterScriptSamples = /* @__PURE__ */ new Map();
-  async function detectOriginalScript(chapters, runChapterTask) {
-    try {
-      const tables = await getConversionTables();
-      const results = await Promise.all(chapters.map(({ url }) => {
-        if (new URL(url).origin !== location.origin) return "originalUnknown";
-        if (!chapterScriptSamples.has(url)) {
-          const sample = runChapterTask(() => readResponse(url, { credentials: "same-origin" }, SAMPLE_TIMEOUT, (response) => response.text())).then((html) => classifyChapterScript(html, tables)).catch(() => {
-            chapterScriptSamples.delete(url);
-            return "originalUnknown";
-          });
-          chapterScriptSamples.set(url, sample);
-        }
-        return chapterScriptSamples.get(url);
-      }));
-      const detected = new Set(results.filter((result) => result !== "originalUnknown"));
-      return detected.size > 1 ? "originalMixed" : detected.values().next().value || "originalUnknown";
-    } catch {
-      return "originalUnknown";
-    }
-  }
+[抓取失败: `+(p&&p.message)+" "+u.url+"]"}},i)).filter(Boolean).join(`
 
-  // src/platform/task-pool.js
-  function createTaskPool(getConcurrency) {
-    const pending = [];
-    let active = 0;
-    function startNext() {
-      while (pending.length && active < getConcurrency()) {
-        active++;
-        pending.shift()();
-      }
-    }
-    return (task) => new Promise((resolve, reject) => {
-      pending.push(async () => {
-        try {
-          resolve(await task());
-        } catch (error) {
-          reject(error);
-        } finally {
-          active--;
-          startNext();
-        }
-      });
-      startNext();
-    });
-  }
-  function runPool(items, runTask, worker, onProgress) {
-    let done = 0;
-    onProgress(done, items.length);
-    return Promise.all(items.map((item) => runTask(async () => {
-      const result = await worker(item);
-      onProgress(++done, items.length);
-      return result;
-    })));
-  }
 
-  // src/site/chapters.js
-  var RETRY = 3;
-  async function fetchRaw(ch) {
-    for (let i = 0; i < RETRY; i++) {
-      try {
-        return await readResponse(ch.url, { credentials: "include" }, CHAPTER_TIMEOUT, (response) => response.text());
-      } catch (e) {
-        if (i === RETRY - 1) throw e;
-        await sleep(1500 * (i + 1));
-      }
-    }
-  }
+`);return De(t.title+".txt",new Blob(["\uFEFF"+s+`
 
-  // src/platform/download.js
-  function downloadFile(filename, blob) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename.replace(/[\x00-\x1f\\/:*?"<>|]/g, "_");
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      URL.revokeObjectURL(a.href);
-      a.remove();
-    }, 1e3);
-  }
-
-  // src/export/txt.js
-  function parseText(html) {
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    const el = doc.querySelector(".forum-content");
-    if (!el) return null;
-    const chunks = [];
-    el.querySelectorAll("p").forEach((p) => {
-      const clone = p.cloneNode(true);
-      clone.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
-      clone.querySelectorAll("img").forEach((img) => img.replaceWith("[图]"));
-      const t = clone.textContent.replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").trim();
-      chunks.push(t);
-    });
-    return chunks.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
-  }
-  async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask) {
-    const head = [
-      book.title,
-      ...book.author ? ["作者：" + book.author] : [],
-      "共 " + realCount + " 章" + (pinnedCount ? "，附录 " + pinnedCount + " 个（图片/公告）" : ""),
-      "来源：" + location.href,
-      "".padEnd(40, "=")
-    ].join("\n");
-    let failedChapters = 0;
-    const parts = await runPool(chapters, runChapterTask, async (ch) => {
-      const title = convert ? convert(ch.title) : ch.title;
-      try {
-        const html = await fetchRaw(ch);
-        const text = parseText(html);
-        if (text === null) throw new Error("未找到正文");
-        return title + "\n\n" + (convert ? convert(text) : text);
-      } catch (e) {
-        failedChapters++;
-        return title + "\n\n[抓取失败: " + (e && e.message) + " " + ch.url + "]";
-      }
-    }, setProgress);
-    const body = parts.filter(Boolean).join("\n\n\n");
-    downloadFile(book.title + ".txt", new Blob(["\uFEFF" + head + "\n\n" + body], { type: "text/plain;charset=utf-8" }));
-    return { failedChapters };
-  }
-
-  // src/conversion/text.js
-  function alignConvertedText(before, after) {
-    const anchors = [[0, 0]];
-    let start = 0;
-    let endBefore = before.length, endAfter = after.length;
-    while (start < endBefore && start < endAfter && before[start] === after[start]) start++;
-    if (start) anchors.push([start, start]);
-    while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
-      endBefore--;
-      endAfter--;
-    }
-    const width = endAfter - start + 1, height = endBefore - start + 1;
-    if (width > 1 && height > 1 && width * height <= 32768) {
-      const common = new Uint16Array(width * height);
-      for (let row = height - 2; row >= 0; row--) {
-        for (let column = width - 2; column >= 0; column--) {
-          const cell = row * width + column;
-          common[cell] = before[start + row] === after[start + column] ? common[cell + width + 1] + 1 : Math.max(common[cell + 1], common[cell + width]);
-        }
-      }
-      for (let row = 0, column = 0; row < height - 1 && column < width - 1; ) {
-        const cell = row * width + column;
-        if (before[start + row] === after[start + column]) {
-          anchors.push([start + ++row, start + ++column]);
-        } else if (common[cell + 1] > common[cell + width]) {
-          column++;
-        } else {
-          row++;
-        }
-      }
-    }
-    anchors.push([endBefore, endAfter], [before.length, after.length]);
-    return anchors;
-  }
-  function convertTextRun(text, convert) {
-    if (text.length === 1) return [convert(text[0])];
-    const parts = text.map((value) => Array.from(convert(value)));
-    const before = parts.flat();
-    const after = Array.from(convert(text.join("")));
-    const anchors = before.length === after.length ? [[0, 0], [before.length, after.length]] : alignConvertedText(before, after);
-    let inputOffset = 0, outputOffset = 0, anchor = 0;
-    return parts.map((part, index) => {
-      inputOffset += part.length;
-      while (anchor + 1 < anchors.length - 1 && inputOffset >= anchors[anchor + 1][0]) anchor++;
-      const [left, leftOut] = anchors[anchor];
-      const [right, rightOut] = anchors[anchor + 1];
-      const boundary = index === text.length - 1 || right === left ? rightOut : leftOut + Math.round((inputOffset - left) * (rightOut - leftOut) / (right - left));
-      const converted = after.slice(outputOffset, boundary).join("");
-      outputOffset = boundary;
-      return converted;
-    });
-  }
-  function chapterTextRuns(element, extraExcluded) {
-    const inline = "a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr";
-    const baseExcluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
-    const excluded2 = extraExcluded ? `${baseExcluded},${extraExcluded}` : baseExcluded;
-    const runs = [];
-    let nodes = [];
-    function flush() {
-      if (nodes.length) runs.push(nodes);
-      nodes = [];
-    }
-    function visit(container) {
-      for (const node of container.childNodes) {
-        if (node.nodeType === Node.TEXT_NODE) {
-          nodes.push(node);
-        } else if (node.nodeType === Node.ELEMENT_NODE) {
-          if (node.matches(excluded2)) {
-            flush();
-          } else if (node.matches(inline)) {
-            visit(node);
-          } else {
-            flush();
-            visit(node);
-            flush();
-          }
-        }
-      }
-    }
-    if (!element.matches(excluded2)) visit(element);
-    flush();
-    return runs;
-  }
-  function convertChapterText(element, convert) {
-    for (const nodes of chapterTextRuns(element)) {
-      const values = convertTextRun(nodes.map((node) => node.data), convert);
-      nodes.forEach((node, index) => {
-        node.data = values[index];
-      });
-    }
-  }
-
-  // src/export/epub/chapter.js
-  var XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
-  var XMLNS = "http://www.w3.org/2000/xmlns/";
-  function chapterHtml(element) {
-    for (const node of element.querySelectorAll("*")) {
-      if (!XML_NAME.test(node.localName)) {
-        node.replaceWith(...node.childNodes);
-        continue;
-      }
-      for (const attr of Array.from(node.attributes)) {
-        if (!XML_NAME.test(attr.localName) || attr.name === "xmlns" || attr.namespaceURI === XMLNS) {
-          node.removeAttributeNode(attr);
-        }
-      }
-    }
-    const doc = element.ownerDocument;
-    const comments = doc.createTreeWalker(element, NodeFilter.SHOW_COMMENT);
-    for (let comment = comments.nextNode(); comment; ) {
-      const next = comments.nextNode();
-      comment.remove();
-      comment = next;
-    }
-    for (const rule of element.querySelectorAll("hr")) {
-      if (rule.parentElement.matches("em,strong,b,i,s,span,a,p")) {
-        const separator = doc.createElement("span");
-        separator.setAttribute("role", "separator");
-        separator.style.cssText = "display:block;border-top:1px solid";
-        rule.replaceWith(separator);
-      }
-    }
-    trimChapterEnd(element);
-    const chapter = doc.createElement("div");
-    chapter.className = "chapter";
-    while (element.firstChild) chapter.appendChild(element.firstChild);
-    return new XMLSerializer().serializeToString(chapter).replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "");
-  }
-  function trimChapterEnd(container) {
-    while (container.lastChild) {
-      const node = container.lastChild;
-      if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.data.replace(/[\s\u200b]+$/, "");
-        if (text) {
-          node.data = text;
-          return;
-        }
-      } else if (node.nodeType === Node.ELEMENT_NODE) {
-        if (!node.matches("br,p,div,span,b,strong,i,em,u,s,sub,sup,font,center,blockquote,section,article")) return;
-        trimChapterEnd(node);
-        if (node.hasChildNodes()) return;
-      } else if (node.nodeType !== Node.COMMENT_NODE) {
-        return;
-      }
-      node.remove();
-    }
-  }
-  function parseHtml(html, imgCounter, imgMap, convert) {
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    const el = doc.querySelector(".forum-content");
-    return el ? prepareContent(el, imgCounter, imgMap, convert) : null;
-  }
-  function prepareContent(el, imgCounter, imgMap, convert, preserveImageStyle = false) {
-    const doc = el.ownerDocument;
-    el.querySelectorAll("script,style").forEach((n) => n.remove());
-    if (convert) convertChapterText(el, convert);
-    const images = [];
-    el.querySelectorAll("img").forEach((img) => {
-      const source = img.closest("picture") || img;
-      const src = img.getAttribute("src") || img.getAttribute("data-src") || img.getAttribute("data-original");
-      if (!src) {
-        source.remove();
-        return;
-      }
-      let abs;
-      try {
-        abs = new URL(src, location.href).href;
-      } catch (e) {
-        source.remove();
-        return;
-      }
-      const id = imgMap[abs] || (imgMap[abs] = "img" + ++imgCounter.n);
-      images.push({ url: abs, id });
-      const illustration = doc.createElement("img");
-      illustration.setAttribute("src", "images/" + id);
-      illustration.setAttribute("alt", img.getAttribute("alt") ?? "");
-      if (preserveImageStyle) {
-        for (const attr of ["style", "width", "height"]) {
-          if (img.hasAttribute(attr)) illustration.setAttribute(attr, img.getAttribute(attr));
-        }
-      }
-      source.replaceWith(illustration);
-    });
-    return { html: chapterHtml(el), images };
-  }
-
-  // src/export/epub/synopsis.js
-  var readingTags = new Set(`a b bdi bdo blockquote br cite code dd del div dl dt em figcaption figure
+`+d],{type:"text/plain;charset=utf-8"})),{failedChapters:c}}function Fn(e,t){let n=[[0,0]],r=0,o=e.length,i=t.length;for(;r<o&&r<i&&e[r]===t[r];)r++;for(r&&n.push([r,r]);o>r&&i>r&&e[o-1]===t[i-1];)o--,i--;let a=i-r+1,s=o-r+1;if(a>1&&s>1&&a*s<=32768){let c=new Uint16Array(a*s);for(let l=s-2;l>=0;l--)for(let d=a-2;d>=0;d--){let u=l*a+d;c[u]=e[r+l]===t[r+d]?c[u+a+1]+1:Math.max(c[u+1],c[u+a])}for(let l=0,d=0;l<s-1&&d<a-1;){let u=l*a+d;e[r+l]===t[r+d]?n.push([r+ ++l,r+ ++d]):c[u+1]>c[u+a]?d++:l++}}return n.push([o,i],[e.length,t.length]),n}function at(e,t){if(e.length===1)return[t(e[0])];let n=e.map(l=>Array.from(t(l))),r=n.flat(),o=Array.from(t(e.join(""))),i=r.length===o.length?[[0,0],[r.length,o.length]]:Fn(r,o),a=0,s=0,c=0;return n.map((l,d)=>{for(a+=l.length;c+1<i.length-1&&a>=i[c+1][0];)c++;let[u,g]=i[c],[p,b]=i[c+1],E=d===e.length-1||p===u?b:g+Math.round((a-u)*(b-g)/(p-u)),$=o.slice(s,E).join("");return s=E,$})}function pe(e,t){let n="a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr",r='code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]',o=t?`${r},${t}`:r,i=[],a=[];function s(){a.length&&i.push(a),a=[]}function c(l){for(let d of l.childNodes)d.nodeType===Node.TEXT_NODE?a.push(d):d.nodeType===Node.ELEMENT_NODE&&(d.matches(o)?s():d.matches(n)?c(d):(s(),c(d),s()))}return e.matches(o)||c(e),s(),i}function Fe(e,t){for(let n of pe(e)){let r=at(n.map(o=>o.data),t);n.forEach((o,i)=>{o.data=r[i]})}}var Wt=/^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u,Vn="http://www.w3.org/2000/xmlns/";function st(e){for(let o of e.querySelectorAll("*")){if(!Wt.test(o.localName)){o.replaceWith(...o.childNodes);continue}for(let i of Array.from(o.attributes))(!Wt.test(i.localName)||i.name==="xmlns"||i.namespaceURI===Vn)&&o.removeAttributeNode(i)}let t=e.ownerDocument,n=t.createTreeWalker(e,NodeFilter.SHOW_COMMENT);for(let o=n.nextNode();o;){let i=n.nextNode();o.remove(),o=i}for(let o of e.querySelectorAll("hr"))if(o.parentElement.matches("em,strong,b,i,s,span,a,p")){let i=t.createElement("span");i.setAttribute("role","separator"),i.style.cssText="display:block;border-top:1px solid",o.replaceWith(i)}Kt(e);let r=t.createElement("div");for(r.className="chapter";e.firstChild;)r.appendChild(e.firstChild);return new XMLSerializer().serializeToString(r).replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu,"")}function Kt(e){for(;e.lastChild;){let t=e.lastChild;if(t.nodeType===Node.TEXT_NODE){let n=t.data.replace(/[\s\u200b]+$/,"");if(n){t.data=n;return}}else if(t.nodeType===Node.ELEMENT_NODE){if(!t.matches("br,p,div,span,b,strong,i,em,u,s,sub,sup,font,center,blockquote,section,article")||(Kt(t),t.hasChildNodes()))return}else if(t.nodeType!==Node.COMMENT_NODE)return;t.remove()}}function Yt(e,t,n,r){let i=new DOMParser().parseFromString(e,"text/html").querySelector(".forum-content");return i?ct(i,t,n,r):null}function ct(e,t,n,r,o=!1){let i=e.ownerDocument;e.querySelectorAll("script,style").forEach(s=>s.remove()),r&&Fe(e,r);let a=[];return e.querySelectorAll("img").forEach(s=>{let c=s.closest("picture")||s,l=s.getAttribute("src")||s.getAttribute("data-src")||s.getAttribute("data-original");if(!l){c.remove();return}let d;try{d=new URL(l,location.href).href}catch{c.remove();return}let u=n[d]||(n[d]="img"+ ++t.n);a.push({url:d,id:u});let g=i.createElement("img");if(g.setAttribute("src","images/"+u),g.setAttribute("alt",s.getAttribute("alt")??""),o)for(let p of["style","width","height"])s.hasAttribute(p)&&g.setAttribute(p,s.getAttribute(p));c.replaceWith(g)}),{html:st(e),images:a}}var Xn=new Set(`a b bdi bdo blockquote br cite code dd del div dl dt em figcaption figure
   h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre q rp rt ruby s samp small span strong sub sup
-  table tbody td th thead tfoot tr u ul var wbr`.split(/\s+/));
-  var legacyTags = /* @__PURE__ */ new Map([["center", "div"], ["font", "span"], ["strike", "s"], ["tt", "span"]]);
-  var formattingProperties = `background-color color font-family font-size font-style font-variant font-weight
+  table tbody td th thead tfoot tr u ul var wbr`.split(/\s+/)),Gn=new Map([["center","div"],["font","span"],["strike","s"],["tt","span"]]),Jn=`background-color color font-family font-size font-style font-variant font-weight
   line-height letter-spacing word-spacing text-align text-indent text-transform text-decoration-line
   text-decoration-style text-decoration-color white-space vertical-align margin-left margin-right
-  margin-top margin-bottom padding-left float width height max-width max-height list-style-type`.split(/\s+/);
-  var numericAttributes = { img: ["width", "height"], ol: ["start"], li: ["value"], th: ["rowspan", "colspan"], td: ["rowspan", "colspan"] };
-  function resolveUrl(value, protocols) {
-    if (!value?.trim()) return;
-    try {
-      const url = new URL(value, document.baseURI);
-      if (protocols.includes(url.protocol) && !url.username && !url.password) return url.href;
-    } catch {
-    }
-  }
-  function copyFormatting(source, target) {
-    const style = target.style;
-    const align = source.getAttribute("align");
-    if (source.localName === "center") style.textAlign = "center";
-    if (align) style.textAlign = align;
-    if (source.localName === "tt") style.fontFamily = "monospace";
-    if (source.localName === "font") {
-      const size = Number(source.getAttribute("size"));
-      if (size >= 1 && size <= 7 && Number.isInteger(size)) style.fontSize = `${[10, 13, 16, 18, 24, 32, 48][size - 1]}px`;
-      style.fontFamily = source.getAttribute("face") || "";
-      style.color = source.getAttribute("color") || "";
-    }
-    for (const property of formattingProperties) {
-      const value = source.style.getPropertyValue(property);
-      if (value && !/\b(?:url|var)\s*\(/i.test(value)) style.setProperty(property, value);
-    }
-  }
-  function appendReadingNode(source, parent) {
-    const doc = parent.ownerDocument;
-    if (source.nodeType === Node.TEXT_NODE) {
-      parent.append(doc.createTextNode(source.data));
-      return;
-    }
-    if (source.nodeType !== Node.ELEMENT_NODE || source.matches("script,style,noscript,template,iframe,object,svg,math,[hidden]")) return;
-    const tag = legacyTags.get(source.localName) ?? source.localName;
-    if (!readingTags.has(tag)) {
-      for (const child of source.childNodes) appendReadingNode(child, parent);
-      return;
-    }
-    const node = doc.createElement(tag);
-    copyFormatting(source, node);
-    for (const attr of ["lang", "dir"]) {
-      if (source.hasAttribute(attr)) node.setAttribute(attr, source.getAttribute(attr));
-    }
-    if (tag === "a") {
-      const href = resolveUrl(source.getAttribute("href"), ["http:", "https:", "mailto:"]);
-      if (href) node.setAttribute("href", href);
-    }
-    if (tag === "img") {
-      const src = ["data-original", "data-src", "src"].map((attr) => resolveUrl(source.getAttribute(attr), ["http:", "https:"])).find(Boolean);
-      if (!src) return;
-      node.setAttribute("src", src);
-      node.setAttribute("alt", source.getAttribute("alt") ?? "");
-    }
-    for (const attr of numericAttributes[tag] ?? []) {
-      const value = source.getAttribute(attr);
-      if (/^\d+$/.test(value)) node.setAttribute(attr, value);
-    }
-    for (const child of source.childNodes) appendReadingNode(child, node);
-    parent.append(node);
-  }
-  function prepareSynopsis(source, imgCounter, imgMap, convert) {
-    if (!source) return null;
-    const doc = document.implementation.createHTMLDocument();
-    appendReadingNode(source, doc.body);
-    if (!doc.body.textContent.replace(/[\s\u200b]/g, "") && !doc.body.querySelector("img")) return null;
-    return prepareContent(doc.body, imgCounter, imgMap, convert, true);
-  }
-
-  // src/export/epub/documents.js
-  var COVER_IMAGE = { id: "cover-image", href: "images/cover.jpg", type: "image/jpeg" };
-  var COVER_PAGE = { id: "cover-page", href: "cover.xhtml", title: "封面" };
-  var CONTENTS = { id: "contents", href: "contents.xhtml" };
-  var SYNOPSIS = { id: "synopsis", href: "synopsis.xhtml" };
-  var NAVIGATION = { id: "navigation", href: "navigation.xhtml" };
-  function tocXhtml(navigation, title, language, { navigationDocument = false } = {}) {
-    function list(items) {
-      return "<ol>" + items.map(
-        (item) => `<li><a href="${escapeXml(item.href)}">${escapeXml(item.title)}</a>` + (item.children ? list(item.children) : "") + "</li>"
-      ).join("") + "</ol>";
-    }
-    const entries = navigationDocument ? navigation : navigation.filter((item) => item.id !== CONTENTS.id);
-    const content = `<h1>${escapeXml(title)}</h1>${list(entries)}`;
-    const body = navigationDocument ? `<nav epub:type="toc">${content}</nav>` : content;
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXml(language)}">
-<head><title>${escapeXml(title)}</title></head>
-<body>${body}</body>
-</html>`;
-  }
-  function containerXml() {
-    return `<?xml version="1.0" encoding="UTF-8"?>
+  margin-top margin-bottom padding-left float width height max-width max-height list-style-type`.split(/\s+/),Wn={img:["width","height"],ol:["start"],li:["value"],th:["rowspan","colspan"],td:["rowspan","colspan"]};function Qt(e,t){if(e?.trim())try{let n=new URL(e,document.baseURI);if(t.includes(n.protocol)&&!n.username&&!n.password)return n.href}catch{}}function Kn(e,t){let n=t.style,r=e.getAttribute("align");if(e.localName==="center"&&(n.textAlign="center"),r&&(n.textAlign=r),e.localName==="tt"&&(n.fontFamily="monospace"),e.localName==="font"){let o=Number(e.getAttribute("size"));o>=1&&o<=7&&Number.isInteger(o)&&(n.fontSize=`${[10,13,16,18,24,32,48][o-1]}px`),n.fontFamily=e.getAttribute("face")||"",n.color=e.getAttribute("color")||""}for(let o of Jn){let i=e.style.getPropertyValue(o);i&&!/\b(?:url|var)\s*\(/i.test(i)&&n.setProperty(o,i)}}function lt(e,t){let n=t.ownerDocument;if(e.nodeType===Node.TEXT_NODE){t.append(n.createTextNode(e.data));return}if(e.nodeType!==Node.ELEMENT_NODE||e.matches("script,style,noscript,template,iframe,object,svg,math,[hidden]"))return;let r=Gn.get(e.localName)??e.localName;if(!Xn.has(r)){for(let i of e.childNodes)lt(i,t);return}let o=n.createElement(r);Kn(e,o);for(let i of["lang","dir"])e.hasAttribute(i)&&o.setAttribute(i,e.getAttribute(i));if(r==="a"){let i=Qt(e.getAttribute("href"),["http:","https:","mailto:"]);i&&o.setAttribute("href",i)}if(r==="img"){let i=["data-original","data-src","src"].map(a=>Qt(e.getAttribute(a),["http:","https:"])).find(Boolean);if(!i)return;o.setAttribute("src",i),o.setAttribute("alt",e.getAttribute("alt")??"")}for(let i of Wn[r]??[]){let a=e.getAttribute(i);/^\d+$/.test(a)&&o.setAttribute(i,a)}for(let i of e.childNodes)lt(i,o);t.append(o)}function Zt(e,t,n,r){if(!e)return null;let o=document.implementation.createHTMLDocument();return lt(e,o.body),!o.body.textContent.replace(/[\s\u200b]/g,"")&&!o.body.querySelector("img")?null:ct(o.body,t,n,r,!0)}var ae={id:"cover-image",href:"images/cover.jpg",type:"image/jpeg"},dt={id:"cover-page",href:"cover.xhtml",title:"封面"},Xe={id:"contents",href:"contents.xhtml"},pt={id:"synopsis",href:"synopsis.xhtml"},Ve={id:"navigation",href:"navigation.xhtml"};function ut(e,t,n,{navigationDocument:r=!1}={}){function o(l){return"<ol>"+l.map(d=>`<li><a href="${z(d.href)}">${z(d.title)}</a>`+(d.children?o(d.children):"")+"</li>").join("")+"</ol>"}let i=r?e:e.filter(l=>l.id!==Xe.id),a=`<h1>${z(t)}</h1>${o(i)}`,s=r?`<nav epub:type="toc">${a}</nav>`:a,c=r?"":`
+<style type="text/css">
+  ol { list-style-position: inside; padding-left: 0; }
+  ol ol { padding-left: 1.5em; }
+</style>`;return`<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${z(n)}">
+<head><title>${z(t)}</title>${c}</head>
+<body>${s}</body>
+</html>`}function en(){return`<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <rootfiles><rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>`;
-  }
-  function chapterXhtml(title, bodyHtml) {
-    return `<?xml version="1.0" encoding="UTF-8"?>
+</container>`}function ft(e,t){return`<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
-<head><title>${escapeXml(title)}</title>
+<head><title>${z(e)}</title>
 <style type="text/css">.chapter img { max-width: 100%; max-height: 90vh; width: auto; height: auto; }</style>
 </head>
 <body>
-<h1>${escapeXml(title)}</h1>
-${bodyHtml}
+<h1>${z(e)}</h1>
+${t}
 </body>
-</html>`;
-  }
-  function coverXhtml(bookTitle) {
-    return `<?xml version="1.0" encoding="UTF-8"?>
+</html>`}function tn(e){return`<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head><title>封面</title></head>
 <body style="margin:0; padding:0; text-align:center">
-<div><img src="${COVER_IMAGE.href}" alt="${escapeXml(bookTitle)} 封面" style="max-width:100%; max-height:100%" /></div>
+<div><img src="${ae.href}" alt="${z(e)} 封面" style="max-width:100%; max-height:100%" /></div>
 </body>
-</html>`;
-  }
-  function opfXml(uid, book, documents, images, hasCover) {
-    const manifest = [
-      '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
-      `<item id="${NAVIGATION.id}" href="${NAVIGATION.href}" media-type="application/xhtml+xml" properties="nav"/>`,
-      ...documents.map((c) => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"/>`),
-      ...images.map((im) => `<item id="${im.id}" href="${im.href}" media-type="${im.type}"${im.id === COVER_IMAGE.id ? ' properties="cover-image"' : ""}/>`)
-    ].join("\n    ");
-    const spine = documents.map((c) => `<itemref idref="${c.id}"/>`).join("\n    ");
-    const authorMeta = book.author ? `
-    <dc:creator id="creator">${escapeXml(book.author)}</dc:creator>
-    <meta refines="#creator" property="role" scheme="marc:relators">aut</meta>` : "";
-    const coverMeta = hasCover ? `
-    <meta name="cover" content="${COVER_IMAGE.id}"/>` : "";
-    const modified = (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "Z");
-    return `<?xml version="1.0" encoding="UTF-8"?>
+</html>`}function nn(e,t,n,r,o){let i=['<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',`<item id="${Ve.id}" href="${Ve.href}" media-type="application/xhtml+xml" properties="nav"/>`,...n.map(d=>`<item id="${d.id}" href="${d.href}" media-type="application/xhtml+xml"/>`),...r.map(d=>`<item id="${d.id}" href="${d.href}" media-type="${d.type}"${d.id===ae.id?' properties="cover-image"':""}/>`)].join(`
+    `),a=n.map(d=>`<itemref idref="${d.id}"/>`).join(`
+    `),s=t.author?`
+    <dc:creator id="creator">${z(t.author)}</dc:creator>
+    <meta refines="#creator" property="role" scheme="marc:relators">aut</meta>`:"",c=o?`
+    <meta name="cover" content="${ae.id}"/>`:"";return`<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <meta property="dcterms:modified">${modified}</meta>
-    <dc:title>${escapeXml(book.title)}</dc:title>${authorMeta}
-    <dc:language>${book.language}</dc:language>
-    <dc:identifier id="uid">${escapeXml(uid)}</dc:identifier>${coverMeta}
+    <meta property="dcterms:modified">${new Date().toISOString().replace(/\.\d{3}Z$/,"Z")}</meta>
+    <dc:title>${z(t.title)}</dc:title>${s}
+    <dc:language>${t.language}</dc:language>
+    <dc:identifier id="uid">${z(e)}</dc:identifier>${c}
   </metadata>
   <manifest>
-    ${manifest}
+    ${i}
   </manifest>
   <spine toc="ncx">
-    ${spine}
+    ${a}
   </spine>
-</package>`;
-  }
-  function buildEpubNavigation(documents, convert) {
-    const navigation = [];
-    for (const document2 of documents) {
-      let siblings = navigation;
-      for (const section of document2.sections || []) {
-        let parent = siblings[siblings.length - 1];
-        if (parent?.section !== section) {
-          const title = convert ? convert(section.title) : section.title;
-          parent = { section, title, href: document2.href, children: [] };
-          siblings.push(parent);
-        }
-        siblings = parent.children;
-      }
-      siblings.push(document2);
-    }
-    return navigation;
-  }
-  function ncxXml(uid, bookTitle, navigation) {
-    const playOrders = /* @__PURE__ */ new Map();
-    let id = 0;
-    let depth = 1;
-    function navPoint(item, level) {
-      depth = Math.max(depth, level);
-      if (!playOrders.has(item.href)) playOrders.set(item.href, playOrders.size + 1);
-      const nodeId = "nc" + ++id;
-      const indent = "  ".repeat(level + 1);
-      const children = item.children?.map((child) => navPoint(child, level + 1)).join("") || "";
-      return `${indent}<navPoint id="${nodeId}" playOrder="${playOrders.get(item.href)}">
-${indent}  <navLabel><text>${escapeXml(item.title)}</text></navLabel>
-${indent}  <content src="${escapeXml(item.href)}"/>
-${children}${indent}</navPoint>
-`;
-    }
-    const navPoints = navigation.map((item) => navPoint(item, 1)).join("");
-    return `<?xml version="1.0" encoding="UTF-8"?>
+</package>`}function on(e,t){let n=[];for(let r of e){let o=n;for(let i of r.sections||[]){let a=o[o.length-1];if(a?.section!==i){let s=t?t(i.title):i.title;a={section:i,title:s,href:r.href,children:[]},o.push(a)}o=a.children}o.push(r)}return n}function rn(e,t,n){let r=new Map,o=0,i=1;function a(c,l){i=Math.max(i,l),r.has(c.href)||r.set(c.href,r.size+1);let d="nc"+ ++o,u="  ".repeat(l+1),g=c.children?.map(p=>a(p,l+1)).join("")||"";return`${u}<navPoint id="${d}" playOrder="${r.get(c.href)}">
+${u}  <navLabel><text>${z(c.title)}</text></navLabel>
+${u}  <content src="${z(c.href)}"/>
+${g}${u}</navPoint>
+`}let s=n.map(c=>a(c,1)).join("");return`<?xml version="1.0" encoding="UTF-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
   <head>
-    <meta name="dtb:uid" content="${escapeXml(uid)}"/>
-    <meta name="dtb:depth" content="${depth}"/>
+    <meta name="dtb:uid" content="${z(e)}"/>
+    <meta name="dtb:depth" content="${i}"/>
     <meta name="dtb:totalPageCount" content="0"/>
     <meta name="dtb:maxPageNumber" content="0"/>
   </head>
-  <docTitle><text>${escapeXml(bookTitle)}</text></docTitle>
+  <docTitle><text>${z(t)}</text></docTitle>
   <navMap>
-${navPoints}  </navMap>
-</ncx>`;
-  }
-  function escapeXml(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
-  }
-
-  // src/export/epub/images.js
-  var IMAGE_TIMEOUT = 15e3;
-  var MAX_CHAPTER_IMAGE_PIXELS = 56e5;
-  var COVER_TIMEOUT = 8e3;
-  var MIME = {
-    jpg: "image/jpeg",
-    png: "image/png",
-    gif: "image/gif",
-    svg: "image/svg+xml"
-  };
-  var IMAGE_SIGNATURES = {
-    jpg: [255, 216, 255],
-    png: [137, 80, 78, 71, 13, 10, 26, 10],
-    gif: [71, 73, 70, 56]
-  };
-  async function downloadImage(absUrl) {
-    try {
-      return await readResponse(absUrl, { credentials: "omit" }, IMAGE_TIMEOUT, (response) => response.blob());
-    } catch (error) {
-      if (error.name !== "TypeError") throw error;
-      const url = new URL(absUrl);
-      if (!["http:", "https:"].includes(url.protocol) || url.origin === location.origin || url.username || url.password) {
-        throw error;
-      }
-      return requestExternalImage(url.href, IMAGE_TIMEOUT);
-    }
-  }
-  function coverCandidates() {
-    const urls = /* @__PURE__ */ new Set();
-    function add(value) {
-      if (!value?.trim()) return;
-      let url;
-      try {
-        url = new URL(value.trim(), document.baseURI);
-      } catch (e) {
-        return;
-      }
-      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
-      const filename = url.pathname.split("/").pop();
-      if (/^(?:empty|nophoto|no[-_]?(?:cover|image)|placeholder|(?:fb|site)[-_]?logo|logo)(?:\.[^.]+)?$/i.test(filename)) return;
-      url.hash = "";
-      urls.add(url.href);
-    }
-    function addImage(img) {
-      add(img.getAttribute("data-original"));
-      add(img.getAttribute("data-src"));
-      add(img.currentSrc);
-      add(img.getAttribute("src"));
-    }
-    document.querySelectorAll('.product-gallery img, .book-cover img, img.book-cover, img[itemprop="image"]').forEach(addImage);
-    for (const selector of [
-      'meta[property="og:image:secure_url"]',
-      'meta[property="og:image"]',
-      'meta[name="twitter:image"], meta[property="twitter:image"]',
-      'meta[itemprop="image"]'
-    ]) {
-      document.querySelectorAll(selector).forEach((meta) => add(meta.getAttribute("content")));
-    }
-    document.querySelectorAll("#details .description img").forEach((img) => {
-      const label = [img.getAttribute("alt"), img.getAttribute("title")].filter(Boolean).join(" ");
-      if (/封面|表紙|\bcover\b/i.test(label)) addImage(img);
-    });
-    return urls;
-  }
-  async function fetchCover(url) {
-    const sameOrigin = new URL(url).origin === location.origin;
-    try {
-      return await readResponse(url, {
-        credentials: sameOrigin ? "same-origin" : "omit",
-        referrerPolicy: "no-referrer"
-      }, COVER_TIMEOUT, (response) => response.blob());
-    } catch (error) {
-      if (sameOrigin) throw error;
-      return requestExternalImage(url, COVER_TIMEOUT);
-    }
-  }
-  async function encodeImage(image, type, width, height) {
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, width);
-    canvas.height = Math.max(1, height);
-    try {
-      const jpeg = type === MIME.jpg;
-      const context = canvas.getContext("2d", { alpha: !jpeg });
-      if (jpeg) {
-        context.fillStyle = "#fff";
-        context.fillRect(0, 0, canvas.width, canvas.height);
-      }
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.92));
-      if (!blob || blob.type !== type) throw new Error("无法生成 EPUB 图片");
-      return blob;
-    } finally {
-      canvas.width = canvas.height = 1;
-    }
-  }
-  async function prepareChapterImage(blob, url) {
-    const header = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
-    const extension = Object.keys(IMAGE_SIGNATURES).find((ext) => IMAGE_SIGNATURES[ext].every((byte, i) => header[i] === byte));
-    if (!extension && (blob.type === MIME.svg || /\.svg$/i.test(new URL(url).pathname))) {
-      const vector = new DOMParser().parseFromString(await blob.text(), "image/svg+xml").documentElement;
-      if (vector.localName === "svg" && vector.namespaceURI === "http://www.w3.org/2000/svg" && !vector.querySelector("parsererror")) {
-        return { blob, extension: "svg" };
-      }
-    }
-    const input = extension ? blob.slice(0, blob.size, MIME[extension]) : blob;
-    const image = await createImageBitmap(input);
-    try {
-      const scale = Math.min(1, Math.sqrt(MAX_CHAPTER_IMAGE_PIXELS / (image.width * image.height)));
-      if (extension && scale === 1) return { blob, extension };
-      const output = extension === "jpg" ? "jpg" : "png";
-      const width = Math.floor(image.width * scale);
-      const height = Math.floor(image.height * scale);
-      return { blob: await encodeImage(image, MIME[output], width, height), extension: output };
-    } finally {
-      image.close();
-    }
-  }
-  async function coverAsJpeg(blob) {
-    const image = await createImageBitmap(blob);
-    try {
-      const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
-      const jpeg = await encodeImage(image, COVER_IMAGE.type, Math.round(image.width * scale), Math.round(image.height * scale));
-      return new Uint8Array(await jpeg.arrayBuffer());
-    } finally {
-      image.close();
-    }
-  }
-  async function loadBookCover() {
-    const urls = coverCandidates();
-    for (const url of urls) {
-      try {
-        const data = await coverAsJpeg(await fetchCover(url));
-        return { data, status: "coverIncluded" };
-      } catch (e) {
-        console.warn("[ESJ Zone EPUB] 封面下载或转换失败", url, e);
-      }
-    }
-    return { data: null, status: urls.size ? "coverFailed" : "coverMissing" };
-  }
-
-  // src/export/epub/zip.js
-  var CRC_TABLE = (function() {
-    const t = new Uint32Array(256);
-    for (let i = 0; i < 256; i++) {
-      let c = i;
-      for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
-      t[i] = c >>> 0;
-    }
-    return t;
-  })();
-  function crc32(u8) {
-    let c = 4294967295;
-    for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 255] ^ c >>> 8;
-    return (c ^ 4294967295) >>> 0;
-  }
-  function dosDateTime() {
-    const d = /* @__PURE__ */ new Date();
-    const t = (d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1) & 65535;
-    const dt = (d.getFullYear() - 1980 << 9 | d.getMonth() + 1 << 5 | d.getDate()) & 65535;
-    return [t, dt];
-  }
-  var utf8 = new TextEncoder();
-  function pushU16(arr, v) {
-    arr.push(v & 255, v >>> 8 & 255);
-  }
-  function pushU32(arr, v) {
-    arr.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255);
-  }
-  var ZipWriter = class {
-    constructor() {
-      this.entries = [];
-    }
-    add(name, data) {
-      this.entries.push({ name, data });
-    }
-    // data: Uint8Array
-    generate() {
-      const chunks = [];
-      const central = [];
-      let offset = 0;
-      const [dosT, dosD] = dosDateTime();
-      for (const e of this.entries) {
-        const nameBytes = utf8.encode(e.name);
-        const crc = crc32(e.data);
-        const size = e.data.length;
-        const lh = [];
-        pushU32(lh, 67324752);
-        pushU16(lh, 20);
-        pushU16(lh, 2048);
-        pushU16(lh, 0);
-        pushU16(lh, dosT);
-        pushU16(lh, dosD);
-        pushU32(lh, crc);
-        pushU32(lh, size);
-        pushU32(lh, size);
-        pushU16(lh, nameBytes.length);
-        pushU16(lh, 0);
-        chunks.push(new Uint8Array(lh), nameBytes, e.data);
-        pushU32(central, 33639248);
-        pushU16(central, 20);
-        pushU16(central, 20);
-        pushU16(central, 2048);
-        pushU16(central, 0);
-        pushU16(central, dosT);
-        pushU16(central, dosD);
-        pushU32(central, crc);
-        pushU32(central, size);
-        pushU32(central, size);
-        pushU16(central, nameBytes.length);
-        pushU16(central, 0);
-        pushU16(central, 0);
-        pushU16(central, 0);
-        pushU16(central, 0);
-        pushU32(central, 0);
-        pushU32(central, offset);
-        for (let i = 0; i < nameBytes.length; i++) central.push(nameBytes[i]);
-        offset += 30 + nameBytes.length + size;
-      }
-      const cdSize = central.length;
-      const cdOffset = offset;
-      chunks.push(new Uint8Array(central));
-      const end = [];
-      pushU32(end, 101010256);
-      pushU16(end, 0);
-      pushU16(end, 0);
-      pushU16(end, this.entries.length);
-      pushU16(end, this.entries.length);
-      pushU32(end, cdSize);
-      pushU32(end, cdOffset);
-      pushU16(end, 0);
-      chunks.push(new Uint8Array(end));
-      return new Blob(chunks, { type: "application/epub+zip" });
-    }
-  };
-
-  // src/export/epub/index.js
-  function resolveImages({ html, images }, imageAssets) {
-    if (!images?.length) return html;
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    const chapter = doc.body.firstElementChild;
-    chapter.querySelectorAll("img").forEach((img) => {
-      const src = img.getAttribute("src") || "";
-      if (!src.startsWith("images/")) return;
-      const im = imageAssets.get(src.slice("images/".length));
-      if (im) img.setAttribute("src", im.href);
-      else img.replaceWith("[图片下载失败]");
-    });
-    return chapterHtml(chapter);
-  }
-  async function exportEpub(chapters, book, convert, setProgress, {
-    contentsLanguage,
-    embedContents,
-    synopsis,
-    runChapterTask,
-    imageConcurrency
-  }) {
-    const runImageTask = createTaskPool(() => imageConcurrency);
-    const coverPromise = runImageTask(loadBookCover);
-    const imgCounter = { n: 0 };
-    const imgMap = {};
-    const introduction = prepareSynopsis(synopsis, imgCounter, imgMap, convert);
-    const allImages = [...introduction?.images ?? []];
-    let failedChapters = 0;
-    const episodes = await runPool(chapters, runChapterTask, async (ch) => {
-      const title = convert ? convert(ch.title) : ch.title;
-      try {
-        const html = await fetchRaw(ch);
-        const parsed = parseHtml(html, imgCounter, imgMap, convert);
-        if (parsed === null) throw new Error("未找到正文");
-        parsed.images.forEach((im) => allImages.push(im));
-        return { title, ...parsed };
-      } catch (e) {
-        failedChapters++;
-        return {
-          title,
-          html: '<div class="chapter"><p>[抓取失败: ' + escapeXml(e && e.message) + " " + escapeXml(ch.url) + "]</p></div>"
-        };
-      }
-    }, setProgress);
-    const uniqueImages = [];
-    const seen = /* @__PURE__ */ new Set();
-    allImages.forEach((im) => {
-      if (!seen.has(im.url)) {
-        seen.add(im.url);
-        uniqueImages.push(im);
-      }
-    });
-    const downloadedImages = await runPool(uniqueImages, runImageTask, async (im) => {
-      try {
-        const { blob: blob2, extension } = await prepareChapterImage(await downloadImage(im.url), im.url);
-        const href = `images/${im.id}.${extension}`;
-        return { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob2.arrayBuffer()) };
-      } catch (e) {
-      }
-    }, (done, total) => {
-      if (total) setProgress(done, total, "images");
-    });
-    const imgItems = downloadedImages.filter(Boolean);
-    const imageAssets = new Map(imgItems.map((im) => [im.id, im]));
-    setProgress(0, 0, "cover");
-    const cover = await coverPromise;
-    setProgress(0, 0, "packing");
-    await sleep(0);
-    const zip = new ZipWriter();
-    zip.add("mimetype", utf8.encode("application/epub+zip"));
-    zip.add("META-INF/container.xml", utf8.encode(containerXml()));
-    const uid = "esj-" + Date.now();
-    if (cover.data) {
-      zip.add("OEBPS/" + COVER_IMAGE.href, cover.data);
-      zip.add("OEBPS/" + COVER_PAGE.href, utf8.encode(coverXhtml(book.title)));
-    }
-    imgItems.forEach((im) => zip.add("OEBPS/" + im.href, im.data));
-    const chapterItems = [];
-    episodes.forEach((ep, i) => {
-      const fname = "chapter" + (i + 1) + ".xhtml";
-      zip.add("OEBPS/" + fname, utf8.encode(chapterXhtml(ep.title, resolveImages(ep, imageAssets))));
-      chapterItems.push({ id: "chapter" + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
-    });
-    const documents = cover.data ? [COVER_PAGE] : [];
-    const traditional = await contentsLanguage === "zh-Hant";
-    const contentsTitle = traditional ? "目錄" : "目录";
-    if (introduction) {
-      const title = traditional ? "簡介" : "简介";
-      documents.push({ ...SYNOPSIS, title });
-      zip.add("OEBPS/" + SYNOPSIS.href, utf8.encode(chapterXhtml(title, resolveImages(introduction, imageAssets))));
-    }
-    if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
-    documents.push(...chapterItems);
-    const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
-    const navigation = buildEpubNavigation(documents, convert);
-    if (embedContents) zip.add("OEBPS/" + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
-    zip.add("OEBPS/" + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language, { navigationDocument: true })));
-    zip.add("OEBPS/toc.ncx", utf8.encode(ncxXml(uid, book.title, navigation)));
-    zip.add("OEBPS/package.opf", utf8.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
-    const blob = zip.generate();
-    downloadFile(book.title + ".epub", blob);
-    return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };
-  }
-
-  // src/ui/dialog.js
-  var languageCodes = { original: "zh", simplified: "zh-Hans", traditional: "zh-Hant" };
-  var detectedLanguageCodes = { originalSimplified: "zh-Hans", originalTraditional: "zh-Hant" };
-  function mountDownloadDialog(actions) {
-    const {
-      trigger,
-      triggerLabel,
-      root,
-      dialog,
-      dialogTitle,
-      form,
-      fields,
-      close,
-      moreSettings,
-      titleInput,
-      authorInput,
-      rangeHint,
-      rangePreview,
-      status,
-      from,
-      to,
-      scriptOption,
-      engineOptions,
-      enginePanel,
-      idiomsOption,
-      originalOption
-    } = createDialogView(actions);
-    let catalog;
-    let bookSynopsis;
-    let titleDraft;
-    let lastPreviewedTitle;
-    let previewRequest = 0;
-    let detectionRequest = 0;
-    let detectionTimer;
-    let preferences = defaultPreferences;
-    let manualConversion;
-    let busy = false;
-    let locale;
-    let statusMessage = () => "";
-    const runChapterTask = createTaskPool(() => preferences.chapterConcurrency);
-    function text(key, ...values) {
-      return translations[key][locale === "zh-Hans" ? 1 : 0].replace(/\{(\d+)\}/g, (_, index) => values[index]);
-    }
-    function syncInterface() {
-      locale = readInterfaceLanguage();
-      if (triggerLabel.textContent !== text("download")) triggerLabel.textContent = text("download");
-      trigger.lang = locale;
-      if (dialog.lang === locale) return;
-      dialog.lang = locale;
-      for (const label of dialog.querySelectorAll("[data-text]")) label.textContent = text(label.dataset.text);
-      for (const label of dialog.querySelectorAll("[data-aria]")) label.setAttribute("aria-label", text(label.dataset.aria));
-      authorInput.placeholder = text(authorInput.dataset.placeholder);
-      if (dialog.open) {
-        updateRangeHint();
-        status.textContent = statusMessage();
-      }
-    }
-    observeInterfaceLanguage(syncInterface);
-    function setStatus(render = () => "", error = false) {
-      statusMessage = render;
-      status.textContent = render();
-      status.toggleAttribute("data-error", error);
-    }
-    function readRange() {
-      const start = from.valueAsNumber;
-      const end = to.valueAsNumber;
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || start > end || end > catalog.chapters.length) {
-        return null;
-      }
-      return { start, end };
-    }
-    function updateRangeHint() {
-      const total = catalog.chapters.length;
-      const range = readRange();
-      const wholeBook = range?.start === 1 && range.end === total;
-      const extra = wholeBook && catalog.extras.length ? text("extras", catalog.extras.length) : "";
-      rangeHint.textContent = text("range", total) + extra;
-      rangePreview.textContent = "";
-      if (!range) return;
-      const first = catalog.chapters[range.start - 1].title;
-      const last = catalog.chapters[range.end - 1].title;
-      rangePreview.textContent = range.start === range.end ? `「${first}」` : `「${first}」至「${last}」`;
-    }
-    function setOriginalLabel(key) {
-      originalOption.dataset.text = key;
-      originalOption.textContent = text(key);
-    }
-    function detectRangeScript({ start, end }) {
-      const indices = /* @__PURE__ */ new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
-      return detectOriginalScript(Array.from(indices, (index) => catalog.chapters[index]), runChapterTask);
-    }
-    function detectSelectedRange() {
-      clearTimeout(detectionTimer);
-      const request = ++detectionRequest;
-      const range = readRange();
-      if (!range) {
-        setOriginalLabel("original");
-        return;
-      }
-      setOriginalLabel("originalPending");
-      detectionTimer = setTimeout(async () => {
-        const result = await detectRangeScript(range);
-        if (!dialog.open || request !== detectionRequest) return;
-        setOriginalLabel(result);
-        if (!busy && applyAutomaticPreferences(result)) void previewTitle();
-      }, 250);
-    }
-    function showBookDetails(book) {
-      const total = catalog.chapters.length;
-      from.max = to.max = String(total || 1);
-      from.value = total ? "1" : "";
-      to.value = total ? String(total) : "";
-      fields.disabled = !total;
-      titleInput.value = titleDraft = lastPreviewedTitle = book.title;
-      authorInput.value = book.author;
-      bookSynopsis = book.synopsis;
-      updateRangeHint();
-    }
-    function updateEngineControls() {
-      enginePanel.hidden = scriptOption.value === "original";
-      idiomsOption.closest("label").hidden = engineOptions.value !== "opencc";
-    }
-    function applyConversionOptions({ script, engine, idioms }) {
-      const changed = scriptOption.value !== script || engineOptions.value !== engine || idiomsOption.checked !== idioms;
-      scriptOption.value = script;
-      engineOptions.value = engine;
-      idiomsOption.checked = idioms;
-      updateEngineControls();
-      return changed;
-    }
-    function applyAutomaticPreferences(result) {
-      if (preferences.exportMode !== "auto" || manualConversion) return false;
-      const detectedLanguage = detectedLanguageCodes[result];
-      return applyConversionOptions(detectedLanguage && detectedLanguage !== locale ? preferences : defaultPreferences);
-    }
-    function readSelectedConverter() {
-      const engine = engineOptions.value;
-      return getConverter(
-        scriptOption.value,
-        engine,
-        idiomsOption.checked,
-        text(engine === "opencc" ? "noOpenCC" : "noConverter")
-      );
-    }
-    trigger.addEventListener("click", async () => {
-      const request = ++previewRequest;
-      syncInterface();
-      catalog = collectChapters();
-      form.reset();
-      manualConversion = false;
-      applyConversionOptions(defaultPreferences);
-      showBookDetails(getBookInfo());
-      const total = catalog.chapters.length;
-      const needsOriginal = total && activeSiteEncoding() !== "0";
-      fields.disabled = true;
-      setStatus(total ? needsOriginal ? () => text("loadingOriginal") : void 0 : () => text("noChapters"), !total);
-      dialog.showModal();
-      if (root.activeElement !== dialogTitle) dialogTitle.focus({ preventScroll: true });
-      if (!total) return;
-      const [saved, original] = await Promise.all([readPreferences(), needsOriginal ? readOriginalDetail() : null]);
-      if (!dialog.open || previewRequest !== request) return;
-      preferences = saved;
-      applyConversionOptions(preferences.exportMode === "override" ? preferences : defaultPreferences);
-      if (needsOriginal) {
-        const missing = !original || [...catalog.chapters, ...catalog.extras].some((chapter) => !original.chapters.has(chapter.url));
-        if (original) {
-          catalog = collectChapters(document, original.chapters);
-          showBookDetails(original.book);
-        }
-        setStatus(missing ? () => text("originalUnavailable") : void 0);
-      }
-      fields.disabled = !catalog.chapters.length;
-      if (preferences.exportMode === "override" && scriptOption.value !== "original") void previewTitle();
-      detectSelectedRange();
-    });
-    close.addEventListener("click", () => dialog.close());
-    moreSettings.href = getSettingsUrl();
-    moreSettings.addEventListener("click", (event) => {
-      if (busy) {
-        event.preventDefault();
-        return;
-      }
-      if (!event.defaultPrevented && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) dialog.close();
-    });
-    dialog.addEventListener("cancel", (event) => {
-      if (busy) event.preventDefault();
-    });
-    dialog.addEventListener("close", () => {
-      if (dialog.open) return;
-      clearTimeout(detectionTimer);
-      detectionRequest++;
-    });
-    for (const input of [from, to]) {
-      input.addEventListener("input", () => {
-        updateRangeHint();
-        detectSelectedRange();
-        setStatus();
-      });
-    }
-    for (const input of [titleInput, authorInput]) {
-      input.addEventListener("input", () => setStatus());
-    }
-    async function previewTitle() {
-      updateEngineControls();
-      const request = ++previewRequest;
-      const needsOpenCC = scriptOption.value !== "original" && engineOptions.value === "opencc" && !isOpenCCLoaded();
-      setStatus(needsOpenCC ? () => text("loadingOpenCC") : void 0);
-      try {
-        const convert = await readSelectedConverter();
-        if (!dialog.open || busy || request !== previewRequest) return;
-        if (titleInput.value !== lastPreviewedTitle) titleDraft = titleInput.value;
-        titleInput.value = lastPreviewedTitle = convert ? convert(titleDraft) : titleDraft;
-        setStatus();
-      } catch (error) {
-        if (dialog.open && !busy && request === previewRequest) setStatus(() => error.message, true);
-      }
-    }
-    form.addEventListener("change", (event) => {
-      if (["script", "engine", "idioms"].includes(event.target.name)) {
-        manualConversion = true;
-        void previewTitle();
-      }
-    });
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      if (busy || fields.disabled || !catalog.chapters.length) return;
-      const title = (titleInput.value === lastPreviewedTitle ? titleDraft : titleInput.value).trim();
-      if (!title) {
-        setStatus(() => text("missingTitle"), true);
-        titleInput.focus();
-        return;
-      }
-      const range = readRange();
-      if (!range) {
-        setStatus(() => text("invalidRange", catalog.chapters.length), true);
-        return;
-      }
-      busy = true;
-      previewRequest++;
-      fields.disabled = true;
-      close.disabled = true;
-      moreSettings.setAttribute("aria-disabled", "true");
-      setStatus(() => text("preparing"));
-      try {
-        let detected;
-        if (preferences.exportMode === "auto" && !manualConversion) {
-          setStatus(() => text("detectingPreferences"));
-          detected = await detectRangeScript(range);
-          setOriginalLabel(detected);
-          applyAutomaticPreferences(detected);
-          setStatus(() => text("preparing"));
-        }
-        const script = scriptOption.value;
-        const convert = await readSelectedConverter();
-        const exportBook = { title: convert ? convert(title) : title, author: authorInput.value.trim(), language: languageCodes[script] };
-        const setProgress = (done, total, stage = "chapterProgress") => setStatus(() => text(stage, done, total));
-        const txt = event.submitter?.value === "txt";
-        const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? "txt" : "epub");
-        const interfaceLanguage = locale;
-        const contentsLanguage = !txt && script === "original" ? Promise.resolve(detected ?? detectRangeScript(range)).then((result) => detectedLanguageCodes[result] ?? interfaceLanguage) : exportBook.language;
-        const info = txt ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask) : await exportEpub(selection, exportBook, convert, setProgress, {
-          contentsLanguage,
-          embedContents: preferences.embedContents,
-          synopsis: preferences.embedSynopsis ? bookSynopsis : null,
-          runChapterTask,
-          imageConcurrency: preferences.imageConcurrency
-        });
-        setStatus(() => [
-          txt ? text("doneTxt") : text("doneEpub", info.images),
-          !txt && text(info.coverStatus),
-          info.failedChapters && text("failedChapters", info.failedChapters),
-          info.failedImages && text("failedImages", info.failedImages)
-        ].filter(Boolean).join(" "));
-      } catch (error) {
-        setStatus(() => text("exportError", error.message), true);
-      } finally {
-        fields.disabled = false;
-        close.disabled = false;
-        moreSettings.removeAttribute("aria-disabled");
-        busy = false;
-      }
-    });
-  }
-
-  // src/site/page-text.js
-  var excluded = [
-    "input",
-    "textarea",
-    '[contenteditable]:not([contenteditable="false"])',
-    "noscript",
-    "#esj-helper-settings",
-    "#esj-helper-settings-page",
-    "#esj-download-panel",
-    "#esj-download-trigger",
-    ".esj-helper-settings-link",
-    ".esj-footer-settings-link"
-  ].join(",");
-  var hasChinese = /\p{Script=Han}/u;
-  async function readNativeTextSources(readPage, encoding) {
-    if (encoding !== "1" && encoding !== "2") return;
-    const [page, tables] = await Promise.all([readPage(), getConversionTables()]);
-    const table = encoding === "1" ? tables.simplified : tables.traditional;
-    const sources = /* @__PURE__ */ new Map();
-    for (const nodes of chapterTextRuns(page.body, excluded)) {
-      const text = nodes.map((node) => node.data);
-      if (!text.some((value) => hasChinese.test(value))) continue;
-      const display = text.map((value) => Array.from(value, (char) => table.get(char) ?? char).join(""));
-      const key = JSON.stringify(display);
-      if (!sources.has(key)) sources.set(key, text);
-      else if (JSON.stringify(sources.get(key)) !== JSON.stringify(text)) sources.set(key, null);
-    }
-    return sources;
-  }
-  function preparePageTextChanges(body, convert, sources) {
-    const changes = [];
-    for (const nodes of chapterTextRuns(body, excluded)) {
-      const text = nodes.map((node) => node.data);
-      if (!text.some((value) => hasChinese.test(value))) continue;
-      const original = sources?.get(JSON.stringify(text)) ?? text;
-      const values = convertTextRun(original, convert);
-      for (const [index, node] of nodes.entries()) {
-        if (node.data !== values[index]) changes.push({ node, before: node.data, after: values[index] });
-      }
-    }
-    return changes;
-  }
-
-  // src/site/reading.js
-  var chapterBodySelector = ".offcanvas-wrapper .forum-content";
-  var socialShortcut = '.discord, .qq, a[href*="discord.gg/"], a[href*="discord.com/invite/"], a[href*="qq.com/"], a[href^="mqqapi:"]';
-  function markSocialShortcuts() {
-    for (const item of document.querySelectorAll(".navbar .toolbar .tools > *")) {
-      if (item.matches(socialShortcut) || item.querySelector(":scope > a")?.matches(socialShortcut)) {
-        item.classList.add("esj-community-shortcut");
-      }
-    }
-  }
-  function isNovelChapter() {
-    const bookId = /^\/forum\/(\d+)\/\d+\.html$/.exec(location.pathname)?.[1];
-    const book = document.querySelector(".offcanvas-wrapper .entry-navigation a.view-all[href]");
-    return Boolean(bookId && book?.pathname === `/detail/${bookId}.html`);
-  }
-  async function fetchOriginalPage() {
-    const url = new URL(location.pathname + location.search, location.origin);
-    return readResponse(url, { credentials: "same-origin" }, SAMPLE_TIMEOUT, async (response) => {
-      if (response.url && new URL(response.url).pathname !== url.pathname) throw new Error("Unexpected page URL");
-      return new DOMParser().parseFromString(await response.text(), "text/html");
-    });
-  }
-  function prepareTextChanges(body, original, convert) {
-    const translated = convert ? original.cloneNode(true) : original;
-    if (convert) convertChapterText(translated, convert);
-    const liveRuns = chapterTextRuns(body);
-    const outputRuns = chapterTextRuns(translated);
-    if (liveRuns.length !== outputRuns.length) throw new Error("Chapter text structure changed");
-    const changes = [];
-    for (const [index, live] of liveRuns.entries()) {
-      const output = outputRuns[index];
-      if (live.length !== output.length) throw new Error("Chapter text structure changed");
-      for (const [offset, node] of live.entries()) {
-        const converted = output[offset];
-        if (node.parentElement.localName !== converted.parentElement.localName) throw new Error("Chapter text structure changed");
-        if (node.data !== converted.data) changes.push({ node, before: node.data, after: converted.data });
-      }
-    }
-    return changes;
-  }
-  function mountOnlineReading(pageTitle, setReadingScope) {
-    const isChapter = isNovelChapter();
-    const chapter = isChapter ? document.querySelector(chapterBodySelector) : null;
-    const body = chapter?.querySelector("#oops") ? null : chapter;
-    const hasNovelComments = isChapter || Boolean(document.querySelector(".offcanvas-wrapper .book-detail"));
-    const css = document.createElement("style");
-    css.textContent = `
+${s}  </navMap>
+</ncx>`}function z(e){return String(e).replace(/[&<>"']/g,t=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&apos;"})[t])}var an=15e3,Yn=56e5,sn=8e3,Ce={jpg:"image/jpeg",png:"image/png",gif:"image/gif",svg:"image/svg+xml"},cn={jpg:[255,216,255],png:[137,80,78,71,13,10,26,10],gif:[71,73,70,56]};async function ln(e){try{return await _(e,{credentials:"omit"},an,t=>t.blob())}catch(t){if(t.name!=="TypeError")throw t;let n=new URL(e);if(!["http:","https:"].includes(n.protocol)||n.origin===location.origin||n.username||n.password)throw t;return We(n.href,an)}}function Qn(){let e=new Set;function t(r){if(!r?.trim())return;let o;try{o=new URL(r.trim(),document.baseURI)}catch{return}if(!["http:","https:"].includes(o.protocol)||o.username||o.password)return;let i=o.pathname.split("/").pop();/^(?:empty|nophoto|no[-_]?(?:cover|image)|placeholder|(?:fb|site)[-_]?logo|logo)(?:\.[^.]+)?$/i.test(i)||(o.hash="",e.add(o.href))}function n(r){t(r.getAttribute("data-original")),t(r.getAttribute("data-src")),t(r.currentSrc),t(r.getAttribute("src"))}document.querySelectorAll('.product-gallery img, .book-cover img, img.book-cover, img[itemprop="image"]').forEach(n);for(let r of['meta[property="og:image:secure_url"]','meta[property="og:image"]','meta[name="twitter:image"], meta[property="twitter:image"]','meta[itemprop="image"]'])document.querySelectorAll(r).forEach(o=>t(o.getAttribute("content")));return document.querySelectorAll("#details .description img").forEach(r=>{let o=[r.getAttribute("alt"),r.getAttribute("title")].filter(Boolean).join(" ");/封面|表紙|\bcover\b/i.test(o)&&n(r)}),e}async function Zn(e){let t=new URL(e).origin===location.origin;try{return await _(e,{credentials:t?"same-origin":"omit",referrerPolicy:"no-referrer"},sn,n=>n.blob())}catch(n){if(t)throw n;return We(e,sn)}}async function dn(e,t,n,r){let o=document.createElement("canvas");o.width=Math.max(1,n),o.height=Math.max(1,r);try{let i=t===Ce.jpg,a=o.getContext("2d",{alpha:!i});i&&(a.fillStyle="#fff",a.fillRect(0,0,o.width,o.height)),a.drawImage(e,0,0,o.width,o.height);let s=await new Promise(c=>o.toBlob(c,t,.92));if(!s||s.type!==t)throw new Error("无法生成 EPUB 图片");return s}finally{o.width=o.height=1}}async function pn(e,t){let n=new Uint8Array(await e.slice(0,8).arrayBuffer()),r=Object.keys(cn).find(a=>cn[a].every((s,c)=>n[c]===s));if(!r&&(e.type===Ce.svg||/\.svg$/i.test(new URL(t).pathname))){let a=new DOMParser().parseFromString(await e.text(),"image/svg+xml").documentElement;if(a.localName==="svg"&&a.namespaceURI==="http://www.w3.org/2000/svg"&&!a.querySelector("parsererror"))return{blob:e,extension:"svg"}}let o=r?e.slice(0,e.size,Ce[r]):e,i=await createImageBitmap(o);try{let a=Math.min(1,Math.sqrt(Yn/(i.width*i.height)));if(r&&a===1)return{blob:e,extension:r};let s=r==="jpg"?"jpg":"png",c=Math.floor(i.width*a),l=Math.floor(i.height*a);return{blob:await dn(i,Ce[s],c,l),extension:s}}finally{i.close()}}async function eo(e){let t=await createImageBitmap(e);try{let n=Math.min(1,1600/Math.max(t.width,t.height)),r=await dn(t,ae.type,Math.round(t.width*n),Math.round(t.height*n));return new Uint8Array(await r.arrayBuffer())}finally{t.close()}}async function un(){let e=Qn();for(let t of e)try{return{data:await eo(await Zn(t)),status:"coverIncluded"}}catch(n){console.warn("[ESJ Zone EPUB] 封面下载或转换失败",t,n)}return{data:null,status:e.size?"coverFailed":"coverMissing"}}var to=(function(){let e=new Uint32Array(256);for(let t=0;t<256;t++){let n=t;for(let r=0;r<8;r++)n=n&1?3988292384^n>>>1:n>>>1;e[t]=n>>>0}return e})();function no(e){let t=4294967295;for(let n=0;n<e.length;n++)t=to[(t^e[n])&255]^t>>>8;return(t^4294967295)>>>0}function oo(){let e=new Date,t=(e.getHours()<<11|e.getMinutes()<<5|e.getSeconds()>>1)&65535,n=(e.getFullYear()-1980<<9|e.getMonth()+1<<5|e.getDate())&65535;return[t,n]}var K=new TextEncoder;function A(e,t){e.push(t&255,t>>>8&255)}function F(e,t){e.push(t&255,t>>>8&255,t>>>16&255,t>>>24&255)}var Ge=class{constructor(){this.entries=[]}add(t,n){this.entries.push({name:t,data:n})}generate(){let t=[],n=[],r=0,[o,i]=oo();for(let l of this.entries){let d=K.encode(l.name),u=no(l.data),g=l.data.length,p=[];F(p,67324752),A(p,20),A(p,2048),A(p,0),A(p,o),A(p,i),F(p,u),F(p,g),F(p,g),A(p,d.length),A(p,0),t.push(new Uint8Array(p),d,l.data),F(n,33639248),A(n,20),A(n,20),A(n,2048),A(n,0),A(n,o),A(n,i),F(n,u),F(n,g),F(n,g),A(n,d.length),A(n,0),A(n,0),A(n,0),A(n,0),F(n,0),F(n,r);for(let b=0;b<d.length;b++)n.push(d[b]);r+=30+d.length+g}let a=n.length,s=r;t.push(new Uint8Array(n));let c=[];return F(c,101010256),A(c,0),A(c,0),A(c,this.entries.length),A(c,this.entries.length),F(c,a),F(c,s),A(c,0),t.push(new Uint8Array(c)),new Blob(t,{type:"application/epub+zip"})}};function fn({html:e,images:t},n){if(!t?.length)return e;let o=new DOMParser().parseFromString(e,"text/html").body.firstElementChild;return o.querySelectorAll("img").forEach(i=>{let a=i.getAttribute("src")||"";if(!a.startsWith("images/"))return;let s=n.get(a.slice(7));s?i.setAttribute("src",s.href):i.replaceWith("[图片下载失败]")}),st(o)}async function gn(e,t,n,r,{contentsLanguage:o,embedContents:i,synopsis:a,runChapterTask:s,imageConcurrency:c}){let l=Be(()=>c),d=l(un),u={n:0},g={},p=Zt(a,u,g,n),b=[...p?.images??[]],E=0,$=await Ae(e,s,async x=>{let N=n?n(x.title):x.title;try{let M=await _e(x),J=Yt(M,u,g,n);if(J===null)throw new Error("未找到正文");return J.images.forEach(k=>b.push(k)),{title:N,...J}}catch(M){return E++,{title:N,html:'<div class="chapter"><p>[抓取失败: '+z(M&&M.message)+" "+z(x.url)+"]</p></div>"}}},r),T=[],v=new Set;b.forEach(x=>{v.has(x.url)||(v.add(x.url),T.push(x))});let P=(await Ae(T,l,async x=>{try{let{blob:N,extension:M}=await pn(await ln(x.url),x.url),J=`images/${x.id}.${M}`;return{id:x.id,href:J,type:Ce[M],data:new Uint8Array(await N.arrayBuffer())}}catch{}},(x,N)=>{N&&r(x,N,"images")})).filter(Boolean),H=new Map(P.map(x=>[x.id,x]));r(0,0,"cover");let y=await d;r(0,0,"packing"),await Le(0);let O=new Ge;O.add("mimetype",K.encode("application/epub+zip")),O.add("META-INF/container.xml",K.encode(en()));let w="esj-"+Date.now();y.data&&(O.add("OEBPS/"+ae.href,y.data),O.add("OEBPS/"+dt.href,K.encode(tn(t.title)))),P.forEach(x=>O.add("OEBPS/"+x.href,x.data));let j=[];$.forEach((x,N)=>{let M="chapter"+(N+1)+".xhtml";O.add("OEBPS/"+M,K.encode(ft(x.title,fn(x,H)))),j.push({id:"chapter"+(N+1),href:M,title:x.title,sections:e[N].sections})});let S=y.data?[dt]:[],V=await o==="zh-Hant",D=V?"目錄":"目录";if(p){let x=V?"簡介":"简介";S.push({...pt,title:x}),O.add("OEBPS/"+pt.href,K.encode(ft(x,fn(p,H))))}i&&S.push({...Xe,title:D}),S.push(...j);let q=y.data?[ae,...P]:P,X=on(S,n);i&&O.add("OEBPS/"+Xe.href,K.encode(ut(X,D,t.language))),O.add("OEBPS/"+Ve.href,K.encode(ut(X,D,t.language,{navigationDocument:!0}))),O.add("OEBPS/toc.ncx",K.encode(rn(w,t.title,X))),O.add("OEBPS/package.opf",K.encode(nn(w,t,S,q,!!y.data)));let G=O.generate();return De(t.title+".epub",G),{images:P.length,coverStatus:y.status,failedChapters:E,failedImages:T.length-P.length}}var ro={original:"zh",simplified:"zh-Hans",traditional:"zh-Hant"},mn={originalSimplified:"zh-Hans",originalTraditional:"zh-Hant"};function hn(e){let{trigger:t,triggerLabel:n,root:r,dialog:o,dialogTitle:i,form:a,fields:s,close:c,moreSettings:l,titleInput:d,authorInput:u,rangeHint:g,rangePreview:p,status:b,from:E,to:$,scriptOption:T,engineOptions:v,enginePanel:L,idiomsOption:P,originalOption:H}=Rt(e),y,O,w,j,S=0,V=0,D,q=R,X,G=!1,x,N=()=>"",M=Be(()=>q.chapterConcurrency);function J(f){f.preventDefault(),f.returnValue=!0}function k(f,...m){return he[f][x==="zh-Hans"?1:0].replace(/\{(\d+)\}/g,(I,B)=>m[B])}function Se(){if(x=re(),n.textContent!==k("download")&&(n.textContent=k("download")),t.lang=x,o.lang!==x){o.lang=x;for(let f of o.querySelectorAll("[data-text]"))f.textContent=k(f.dataset.text);for(let f of o.querySelectorAll("[data-aria]"))f.setAttribute("aria-label",k(f.dataset.aria));u.placeholder=k(u.dataset.placeholder),o.open&&(se(),b.textContent=N())}}Y(Se);function U(f=()=>"",m=!1){N=f,b.textContent=f(),b.toggleAttribute("data-error",m)}function Q(){let f=E.valueAsNumber,m=$.valueAsNumber;return!Number.isInteger(f)||!Number.isInteger(m)||f<1||f>m||m>y.chapters.length?null:{start:f,end:m}}function se(){let f=y.chapters.length,m=Q(),B=m?.start===1&&m.end===f&&y.extras.length?k("extras",y.extras.length):"";if(g.textContent=k("range",f)+B,p.textContent="",!m)return;let W=y.chapters[m.start-1].title,oe=y.chapters[m.end-1].title;p.textContent=m.start===m.end?`「${W}」`:`「${W}」至「${oe}」`}function ne(f){H.dataset.text=f,H.textContent=k(f)}function ue({start:f,end:m}){let I=new Set([f-1,Math.floor((f+m)/2)-1,m-1]);return Xt(Array.from(I,B=>y.chapters[B]),M)}function fe(){clearTimeout(D);let f=++V,m=Q();if(!m){ne("original");return}ne("originalPending"),D=setTimeout(async()=>{let I=await ue(m);!o.open||f!==V||(ne(I),!G&&C(I)&&ee())},250)}function ge(f){let m=y.chapters.length;E.max=$.max=String(m||1),E.value=m?"1":"",$.value=m?String(m):"",s.disabled=!m,d.value=w=j=f.title,u.value=f.author,O=f.synopsis,se()}function Ee(){L.hidden=T.value==="original",P.closest("label").hidden=v.value!=="opencc"}function ke({script:f,engine:m,idioms:I}){let B=T.value!==f||v.value!==m||P.checked!==I;return T.value=f,v.value=m,P.checked=I,Ee(),B}function C(f){if(q.exportMode!=="auto"||X)return!1;let m=mn[f];return ke(m&&m!==x?q:R)}function Z(){let f=v.value;return Dt(T.value,f,P.checked,k(f==="opencc"?"noOpenCC":"noConverter"))}t.addEventListener("click",async()=>{let f=++S;Se(),y=ze(),a.reset(),X=!1,ke(R),ge(ot());let m=y.chapters.length,I=m&&ce()!=="0";if(s.disabled=!0,U(m?I?()=>k("loadingOriginal"):void 0:()=>k("noChapters"),!m),o.showModal(),r.activeElement!==i&&i.focus({preventScroll:!0}),!m)return;let[B,W]=await Promise.all([xe(),I?zt():null]);if(!(!o.open||S!==f)){if(q=B,ke(q.exportMode==="override"?q:R),I){let oe=!W||[...y.chapters,...y.extras].some(Te=>!W.chapters.has(Te.url));W&&(y=ze(document,W.chapters),ge(W.book)),U(oe?()=>k("originalUnavailable"):void 0)}s.disabled=!y.chapters.length,q.exportMode==="override"&&T.value!=="original"&&ee(),fe()}}),c.addEventListener("click",()=>o.close()),l.href=we(),l.addEventListener("click",f=>{if(G){f.preventDefault();return}!f.defaultPrevented&&f.button===0&&!f.ctrlKey&&!f.metaKey&&!f.shiftKey&&!f.altKey&&o.close()}),o.addEventListener("cancel",f=>{G&&f.preventDefault()}),o.addEventListener("close",()=>{o.open||(clearTimeout(D),V++)});for(let f of[E,$])f.addEventListener("input",()=>{se(),fe(),U()});for(let f of[d,u])f.addEventListener("input",()=>U());async function ee(){Ee();let f=++S,m=T.value!=="original"&&v.value==="opencc"&&!vt();U(m?()=>k("loadingOpenCC"):void 0);try{let I=await Z();if(!o.open||G||f!==S)return;d.value!==j&&(w=d.value),d.value=j=I?I(w):w,U()}catch(I){o.open&&!G&&f===S&&U(()=>I.message,!0)}}a.addEventListener("change",f=>{["script","engine","idioms"].includes(f.target.name)&&(X=!0,ee())}),a.addEventListener("submit",async f=>{if(f.preventDefault(),G||s.disabled||!y.chapters.length)return;let m=(d.value===j?w:d.value).trim();if(!m){U(()=>k("missingTitle"),!0),d.focus();return}let I=Q();if(!I){U(()=>k("invalidRange",y.chapters.length),!0);return}G=!0,S++,s.disabled=!0,c.disabled=!0,l.setAttribute("aria-disabled","true"),U(()=>k("preparing")),window.addEventListener("beforeunload",J);try{let B;q.exportMode==="auto"&&!X&&(U(()=>k("detectingPreferences")),B=await ue(I),ne(B),C(B),U(()=>k("preparing")));let W=T.value,oe=await Z(),Te={title:oe?oe(m):m,author:u.value.trim(),language:ro[W]},gt=(Je,Mn,On="chapterProgress")=>U(()=>k(On,Je,Mn)),Pe=f.submitter?.value==="txt",{selection:mt,chapterCount:En,extraCount:kn}=Ht(y,I,Pe?"txt":"epub"),Tn=x,Pn=!Pe&&W==="original"?Promise.resolve(B??ue(I)).then(Je=>mn[Je]??Tn):Te.language,me=Pe?await Jt(mt,Te,En,kn,oe,gt,M):await gn(mt,Te,oe,gt,{contentsLanguage:Pn,embedContents:q.embedContents,synopsis:q.embedSynopsis?O:null,runChapterTask:M,imageConcurrency:q.imageConcurrency});U(()=>[Pe?k("doneTxt"):k("doneEpub",me.images),!Pe&&k(me.coverStatus),me.failedChapters&&k("failedChapters",me.failedChapters),me.failedImages&&k("failedImages",me.failedImages)].filter(Boolean).join(" "))}catch(B){U(()=>k("exportError",B.message),!0)}finally{window.removeEventListener("beforeunload",J),s.disabled=!1,c.disabled=!1,l.removeAttribute("aria-disabled"),G=!1}})}var bn=["input","textarea",'[contenteditable]:not([contenteditable="false"])',"noscript","#esj-helper-settings","#esj-helper-settings-page","#esj-download-panel","#esj-download-trigger",".esj-helper-settings-link",".esj-footer-settings-link"].join(","),xn=/\p{Script=Han}/u;async function yn(e,t){if(t!=="1"&&t!=="2")return;let[n,r]=await Promise.all([e(),je()]),o=t==="1"?r.simplified:r.traditional,i=new Map;for(let a of pe(n.body,bn)){let s=a.map(d=>d.data);if(!s.some(d=>xn.test(d)))continue;let c=s.map(d=>Array.from(d,u=>o.get(u)??u).join("")),l=JSON.stringify(c);i.has(l)?JSON.stringify(i.get(l))!==JSON.stringify(s)&&i.set(l,null):i.set(l,s)}return i}function wn(e,t,n){let r=[];for(let o of pe(e,bn)){let i=o.map(c=>c.data);if(!i.some(c=>xn.test(c)))continue;let a=n?.get(JSON.stringify(i))??i,s=at(a,t);for(let[c,l]of o.entries())l.data!==s[c]&&r.push({node:l,before:l.data,after:s[c]})}return r}var vn=".offcanvas-wrapper .forum-content",jn='.discord, .qq, a[href*="discord.gg/"], a[href*="discord.com/invite/"], a[href*="qq.com/"], a[href^="mqqapi:"]';function io(){for(let e of document.querySelectorAll(".navbar .toolbar .tools > *"))(e.matches(jn)||e.querySelector(":scope > a")?.matches(jn))&&e.classList.add("esj-community-shortcut")}function ao(){let e=/^\/forum\/(\d+)\/\d+\.html$/.exec(location.pathname)?.[1],t=document.querySelector(".offcanvas-wrapper .entry-navigation a.view-all[href]");return!!(e&&t?.pathname===`/detail/${e}.html`)}async function so(){let e=new URL(location.pathname+location.search,location.origin);return _(e,{credentials:"same-origin"},6e3,async t=>{if(t.url&&new URL(t.url).pathname!==e.pathname)throw new Error("Unexpected page URL");return new DOMParser().parseFromString(await t.text(),"text/html")})}function co(e,t,n){let r=n?t.cloneNode(!0):t;n&&Fe(r,n);let o=pe(e),i=pe(r);if(o.length!==i.length)throw new Error("Chapter text structure changed");let a=[];for(let[s,c]of o.entries()){let l=i[s];if(c.length!==l.length)throw new Error("Chapter text structure changed");for(let[d,u]of c.entries()){let g=l[d];if(u.parentElement.localName!==g.parentElement.localName)throw new Error("Chapter text structure changed");u.data!==g.data&&a.push({node:u,before:u.data,after:g.data})}}return a}function Cn(e,t){let n=ao(),r=n?document.querySelector(vn):null,o=r?.querySelector("#oops")?null:r,i=n||!!document.querySelector(".offcanvas-wrapper .book-detail"),a=document.createElement("style");a.textContent=`
     body.esj-hide-novel-comments > .offcanvas-wrapper :is(
       #reply, .commentEditor, .comments-section, #page-selection-top, #page-selection-bottom, a[href="#reply"], a[href="#comments"]
     ),
     body.esj-hide-community-shortcuts .navbar .toolbar .esj-community-shortcut {
       display: none !important;
     }
-  `;
-    document.head.append(css);
-    markSocialShortcuts();
-    let preferences = defaultPreferences;
-    let originalPage;
-    let originalBody;
-    let readingKey;
-    let revision = 0;
-    let changes = [];
-    function restoreText() {
-      for (const { node, before, after } of changes) {
-        if (node.data === after) node.data = before;
-      }
-      changes = [];
-    }
-    function getOriginalPage() {
-      originalPage || (originalPage = fetchOriginalPage().catch((error) => {
-        originalPage = void 0;
-        throw error;
-      }));
-      return originalPage;
-    }
-    function getOriginalBody() {
-      originalBody || (originalBody = activeSiteEncoding() === "0" ? Promise.resolve(body.cloneNode(true)) : getOriginalPage().then((page) => {
-        const original = page.querySelector(chapterBodySelector);
-        if (!original || original.querySelector("#oops")) throw new Error("Original chapter unavailable");
-        return original;
-      }).catch((error) => {
-        originalBody = void 0;
-        throw error;
-      }));
-      return originalBody;
-    }
-    async function updateReading() {
-      const { readingScope, readingMode, readingScript, readingIdioms } = preferences;
-      const encoding = activeSiteEncoding();
-      const key = `${readingScope}:${readingMode}:${readingScript}:${encoding}:${readingIdioms}`;
-      if (readingKey === key) return;
-      readingKey = key;
-      const request = ++revision;
-      restoreText();
-      if (readingScope !== "site") pageTitle.setConverter(void 0);
-      if (readingScope === "default" || readingScope === "chapter" && !body?.isConnected) return;
-      try {
-        if (readingScope === "site") {
-          const [convert, sources] = await Promise.all([
-            getOpenCCConverter(readingScript, readingIdioms),
-            readNativeTextSources(getOriginalPage, encoding).catch(() => void 0)
-          ]);
-          if (request !== revision) return;
-          changes = preparePageTextChanges(document.body, convert, sources);
-          pageTitle.setConverter(convert);
-        } else {
-          const original = await getOriginalBody();
-          if (request !== revision) return;
-          let needsConversion = true;
-          if (readingMode === "auto") {
-            const detected = await detectTextScript(original.textContent);
-            if (request !== revision || !["originalSimplified", "originalTraditional"].includes(detected)) return;
-            const originalScript = detected === "originalSimplified" ? "simplified" : "traditional";
-            needsConversion = originalScript !== readingScript;
-          }
-          const convert = needsConversion ? await getOpenCCConverter(readingScript, readingIdioms) : null;
-          if (request !== revision || !body.isConnected) return;
-          changes = prepareTextChanges(body, original, convert);
-        }
-        for (const { node, after } of changes) node.data = after;
-      } catch (error) {
-        if (request !== revision) return;
-        readingKey = void 0;
-        pageTitle.setConverter(void 0);
-        console.warn("ESJ Helper: online reading conversion unavailable", error);
-      }
-    }
-    async function refreshPreferences() {
-      preferences = await readPreferences();
-      setReadingScope?.(preferences.readingScope);
-      document.body.classList.toggle("esj-hide-novel-comments", hasNovelComments && preferences.hideComments);
-      document.body.classList.toggle("esj-hide-community-shortcuts", preferences.hideSocialIcons);
-      void updateReading();
-    }
-    document.querySelector(".customizer-text-switch")?.addEventListener("click", (event) => {
-      if (!event.target.closest?.(".trans[data-encode]") || preferences.readingScope === "default") return;
-      revision++;
-      readingKey = void 0;
-      restoreText();
-      setTimeout(updateReading, 0);
-    }, true);
-    observeInterfaceLanguage(updateReading);
-    observePreferenceChanges(refreshPreferences);
-    window.addEventListener("pageshow", refreshPreferences);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) void refreshPreferences();
-    });
-    void refreshPreferences();
-  }
-
-  // src/site/page-title.js
-  function createPageTitle() {
-    let original = document.title;
-    let rendered = original;
-    let viewTitle;
-    let convert;
-    function render() {
-      if (document.title !== rendered) original = document.title;
-      let title = viewTitle ?? original;
-      try {
-        if (viewTitle === void 0 && convert) title = convert(original);
-      } catch {
-      }
-      rendered = title;
-      if (document.title !== rendered) document.title = rendered;
-    }
-    const element = document.querySelector("title");
-    if (element) new MutationObserver(render).observe(element, { childList: true, characterData: true, subtree: true });
-    return {
-      setViewTitle(title) {
-        viewTitle = title;
-        render();
-      },
-      setConverter(converter) {
-        convert = converter;
-        render();
-      }
-    };
-  }
-
-  // src/main.js
-  function main() {
-    restoreSiteLanguage();
-    const updates = createUpdateChecker();
-    const pageTitle = createPageTitle();
-    const setReadingScope = mountSettingsFooter(updates);
-    mountSettingsPage(updates, pageTitle);
-    mountOnlineReading(pageTitle, setReadingScope);
-    if (!location.pathname.startsWith("/detail/")) return;
-    const actions = document.querySelector(".book-detail .sp-buttons");
-    if (!actions) return;
-    mountDownloadDialog(actions);
-    loadOpenCC().catch(() => {
-    });
-  }
-  main();
-})();
+  `,document.head.append(a),io();let s=R,c,l,d,u=0,g=[];function p(){for(let{node:v,before:L,after:P}of g)v.data===P&&(v.data=L);g=[]}function b(){return c||(c=so().catch(v=>{throw c=void 0,v})),c}function E(){return l||(l=ce()==="0"?Promise.resolve(o.cloneNode(!0)):b().then(v=>{let L=v.querySelector(vn);if(!L||L.querySelector("#oops"))throw new Error("Original chapter unavailable");return L}).catch(v=>{throw l=void 0,v})),l}async function $(){let{readingScope:v,readingMode:L,readingScript:P,readingIdioms:H}=s,y=ce(),O=`${v}:${L}:${P}:${y}:${H}`;if(d===O)return;d=O;let w=++u;if(p(),v!=="site"&&e.setConverter(void 0),!(v==="default"||v==="chapter"&&!o?.isConnected))try{if(v==="site"){let[j,S]=await Promise.all([$e(P,H),yn(b,y).catch(()=>{})]);if(w!==u)return;g=wn(document.body,j,S),e.setConverter(j)}else{let j=await E();if(w!==u)return;let S=!0;if(L==="auto"){let D=await Vt(j.textContent);if(w!==u||!["originalSimplified","originalTraditional"].includes(D))return;S=(D==="originalSimplified"?"simplified":"traditional")!==P}let V=S?await $e(P,H):null;if(w!==u||!o.isConnected)return;g=co(o,j,V)}for(let{node:j,after:S}of g)j.data=S}catch(j){if(w!==u)return;d=void 0,e.setConverter(void 0),console.warn("ESJ Helper: online reading conversion unavailable",j)}}async function T(){s=await xe(),t?.(s.readingScope),document.body.classList.toggle("esj-hide-novel-comments",i&&s.hideComments),document.body.classList.toggle("esj-hide-community-shortcuts",s.hideSocialIcons),$()}document.querySelector(".customizer-text-switch")?.addEventListener("click",v=>{!v.target.closest?.(".trans[data-encode]")||s.readingScope==="default"||(u++,d=void 0,p(),setTimeout($,0))},!0),Y($),Ot(T),window.addEventListener("pageshow",T),document.addEventListener("visibilitychange",()=>{document.hidden||T()}),T()}function Sn(){let e=document.title,t=e,n,r;function o(){document.title!==t&&(e=document.title);let a=n??e;try{n===void 0&&r&&(a=r(e))}catch{}t=a,document.title!==t&&(document.title=t)}let i=document.querySelector("title");return i&&new MutationObserver(o).observe(i,{childList:!0,characterData:!0,subtree:!0}),{setViewTitle(a){n=a,o()},setConverter(a){r=a,o()}}}function lo(){if(window.self!==window.top)return;Nt(),ht();let e=yt(),t=Sn(),n=Ut(e);if(qt(e,t),Cn(t,n),!location.pathname.startsWith("/detail/"))return;let r=document.querySelector(".book-detail .sp-buttons");r&&(hn(r),Oe().catch(()=>{}))}lo();})();
 })();
