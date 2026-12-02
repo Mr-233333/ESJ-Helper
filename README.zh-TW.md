@@ -9,7 +9,7 @@
     <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 檢視原始碼"></a>
   </p>
   <p class="hero-meta">
-    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#250"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.5.0" width="105" alt="版本 2.5.0"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#251"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.5.1" width="105" alt="版本 2.5.1"></a>
     <a href="https://sleazyfork.org/zh-TW/scripts/606727/stats"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/installs.png" width="85" alt="Sleazy Fork 累計安裝量快照，點選查看即時統計"></a>
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/license.png" width="172" alt="查看專案與第三方授權"></a>
   </p>
@@ -25,7 +25,7 @@
 
 ## ⚙️ 個人化設定
 
-透過網站側欄中的 **ESJ Helper 設定** 或下載視窗中的 **更多設定**，可自訂腳本的使用偏好。
+透過網站側欄中的 **ESJ Helper 設定**，或齒輪面板和下載視窗中的 **更多設定**，可自訂腳本的使用偏好。
 
 <p align="center">
   <img src="assets/esj-helper-settings.webp" width="780" alt="ESJ Helper 設定頁面">
@@ -36,11 +36,11 @@
 | 嵌入簡介頁 | 在 EPUB 中加入保留原排版的書籍簡介。 |
 | 嵌入目錄頁 | 在 EPUB 中加入可跳轉的目錄頁。 |
 | 匯出偏好 | 支援預設、自動偵測和覆寫三種模式。 |
+| 線上閱讀 | 可隱藏留言區及社群圖示，使用 OpenCC 轉換章節正文或全站文字。 |
+| 網路效能 | 可分別設定章節和圖片的同時下載數，預設分別為 4 和 3。 |
 | 偏好儲存 | 自動儲存設定，支援在相容環境下跨鏡像共用。 |
 | 檢查更新 | 自動偵測新版本，也可手動檢查。 |
 | 恢復預設設定 | 清除自訂偏好，恢復初始設定。 |
-
-<sub>線上閱讀與網路效能功能暫未開放。</sub>
 
 ## 📦 匯出功能
 
@@ -80,7 +80,7 @@
 
 腳本使用瀏覽器目前的登入狀態讀取章節，必要時讀取站內的繁簡字表。匯出 EPUB 時會存取頁面提供的封面與插圖網址，並在需要時使用跨網域請求下載這些圖片。
 
-腳本在小說詳細頁面透過 jsDelivr 背景載入固定版本的 OpenCC 函式庫。載入失敗時仍可匯出原文或使用預設轉換引擎。OpenCC 轉換在瀏覽器本機完成，書名與正文不會傳送給 CDN 或線上轉換服務。
+腳本透過 jsDelivr 載入固定版本的 OpenCC 函式庫，用於匯出及線上閱讀轉換。載入失敗時仍可匯出原文或使用預設轉換引擎。OpenCC 轉換在瀏覽器本機完成，書名與正文不會傳送給 CDN 或線上轉換服務。
 
 檔案由瀏覽器在本機產生。腳本沒有遙測或上傳匯出檔案的功能。請只匯出你有權儲存的內容，並遵守網站規則及作品著作權。
 

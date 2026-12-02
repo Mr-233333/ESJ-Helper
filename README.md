@@ -9,7 +9,7 @@
     <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 查看源码"></a>
   </p>
   <p class="hero-meta">
-    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#250"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.5.0" width="105" alt="版本 2.5.0"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#251"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.5.1" width="105" alt="版本 2.5.1"></a>
     <a href="https://sleazyfork.org/zh-CN/scripts/606727/stats"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/installs.png" width="85" alt="Sleazy Fork 累计安装量快照，点击查看实时统计"></a>
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/license.png" width="172" alt="查看项目与第三方许可"></a>
   </p>
@@ -25,7 +25,7 @@
 
 ## ⚙️ 个性化设置
 
-通过网站侧栏中的 **ESJ Helper 设置** 或下载窗口中的 **更多设置**，可自定义脚本的使用偏好。
+通过网站侧栏中的 **ESJ Helper 设置**，或齿轮面板和下载窗口中的 **更多设置**，可自定义脚本的使用偏好。
 
 <p align="center">
   <img src="assets/esj-helper-settings.webp" width="780" alt="ESJ Helper 设置页面">
@@ -36,11 +36,11 @@
 | 嵌入简介页 | 在 EPUB 中加入保留原排版的书籍简介。 |
 | 嵌入目录页 | 在 EPUB 中加入可跳转的目录页。 |
 | 导出偏好 | 支持默认、自动检测和覆盖三种模式。 |
+| 在线阅读 | 可屏蔽评论区和社群图标，使用 OpenCC 转换章节正文或全站文字。 |
+| 网络性能 | 可分别设置章节和图片下载并发，默认分别为 4 和 3。 |
 | 偏好保存 | 自动保存设置，支持兼容环境下跨镜像共享。 |
 | 检查更新 | 自动检测新版本，也可手动检查。 |
 | 恢复默认设置 | 清除自定义偏好，恢复初始设置。 |
-
-<sub>在线阅读与网络性能功能暂未开放。</sub>
 
 ## 📦 导出功能
 
@@ -80,7 +80,7 @@
 
 脚本使用浏览器当前的登录状态读取目录里的章节，必要时读取站内简繁字表。选择 EPUB 时，脚本还会访问页面提供的封面和插图地址。跨域请求权限用于下载这些图片。
 
-脚本在小说详情页通过 jsDelivr 后台加载固定版本的 OpenCC 库。加载失败时仍可导出原文或使用默认转换引擎。OpenCC 转换在浏览器本地完成，书名和正文不会发送给 CDN 或在线转换服务。
+脚本通过 jsDelivr 加载固定版本的 OpenCC 库，用于导出和在线阅读转换。加载失败时仍可导出原文或使用默认转换引擎。OpenCC 转换在浏览器本地完成，书名和正文不会发送给 CDN 或在线转换服务。
 
 文件在浏览器本地生成。脚本没有遥测或上传导出文件的功能。请只导出你有权保存的内容，并遵守网站规则和作品版权。
 
