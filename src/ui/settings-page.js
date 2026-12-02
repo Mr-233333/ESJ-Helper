@@ -208,6 +208,7 @@ export function mountSettingsPage(updates, pageTitle) {
       void loadPreferences();
       pageTitle.setViewTitle(heading.textContent + ' - ESJ Zone');
       closeMobileMenu();
+      document.querySelector('.customizer.open > .customizer-toggle')?.click();
       window.scrollTo(0, 0);
       heading.focus({ preventScroll: true });
     } else {

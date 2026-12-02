@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    https://github.com/Mr-233333/ESJ-Helper
-// @version      2.5.1-alpha.2
+// @version      2.5.1-alpha.3
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -172,7 +172,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.5.1-alpha.2";
+  var SCRIPT_VERSION = "2.5.1-alpha.3";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -344,167 +344,57 @@
     return Boolean(openCCLibrary);
   }
 
-  // src/ui/update-status.js
-  var updatePending = ["正在檢查更新…", "正在检查更新…"];
-  function updatePageUrl(simplified) {
-    return `https://sleazyfork.org/${simplified ? "zh-CN" : "zh-TW"}/scripts/606727`;
-  }
-  async function checkForUpdate(updates) {
-    try {
-      const { version, comparison } = await updates.checkPublishedVersion();
-      if (comparison < 0) {
-        return { message: [`發現新版本 V${version}。`, `发现新版本 V${version}。`], available: true };
-      }
-      if (comparison > 0) {
-        return { message: [`最新發佈版為 V${version}，目前版本較新。`, `最新发布版为 V${version}，当前版本较新。`] };
-      }
-      return { message: ["目前已是最新版本。", "当前已是最新版本。"] };
-    } catch {
-      return { message: ["無法檢查更新，請稍後重試。", "无法检查更新，请稍后重试。"] };
-    }
-  }
-
-  // src/ui/settings.js
-  function mountSettingsFooter(updates) {
-    const panel = document.querySelector(".customizer .customizer-body");
-    const toggle = panel?.parentElement.querySelector(".customizer-toggle");
-    if (!toggle || document.getElementById("esj-helper-settings")) return;
-    const updateDot = document.createElement("span");
-    updateDot.className = "esj-helper-update-dot";
-    updateDot.hidden = true;
-    updateDot.setAttribute("role", "img");
-    updateDot.setAttribute("aria-label", "有新版本");
-    toggle.appendChild(updateDot);
-    const panelStyle = document.createElement("style");
-    panelStyle.textContent = `
-      .customizer .customizer-body.esj-helper-customizer {
-        box-sizing: border-box;
-        max-height: calc(100vh - 85px);
-        max-height: calc(100dvh - 85px);
-        overflow-y: auto;
-      }
-      .customizer-toggle > .esj-helper-update-dot:not([hidden]) {
-        position: absolute;
-        top: 8px;
-        right: 8px;
-        width: 7px;
-        height: 7px;
-        box-sizing: border-box;
-        border: 1px solid #374250;
-        border-radius: 50%;
-        background: #ff5151;
-        pointer-events: none;
-      }
-    `;
-    document.head.appendChild(panelStyle);
-    panel.classList.add("esj-helper-customizer");
-    const footer = document.createElement("div");
-    footer.id = "esj-helper-settings";
-    const root = footer.attachShadow({ mode: "open" });
-    root.innerHTML = `
-      <style>
-        :host { display: block; border-top: 1px solid rgba(255,255,255,.16); padding-top: 12px; color: #e0e6ec; font: inherit; }
-        p { margin: 0; font-size: 13px; line-height: 1.5; }
-        .version { font-weight: 600; }
-        .actions {
-          display: flex; align-items: center; gap: 6px; margin: 2px 0;
-          -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
-        }
-        .actions button {
-          flex: none; padding: 5px 0; min-height: 32px; border: 0; background: none;
-          color: inherit; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
-        }
-        .separator { flex: 0 0 1px; height: 13px; background: #c2cdd8; }
-        #check-update { display: inline-flex; align-items: center; gap: 4px; text-align: left; }
-        .update-action-dot { flex: 0 0 7px; height: 7px; border-radius: 50%; background: #ff5151; }
-        button:hover, a:hover { text-decoration: underline; }
-        button:focus-visible, a:focus-visible { outline: 2px solid #cfdeed; outline-offset: 3px; }
-        button:disabled { opacity: .6; cursor: wait; }
-        .result { color: #c2cdd8; }
-        .result:not([hidden]) { margin-top: 3px; }
-        .result span { white-space: pre-line; }
-        [hidden] { display: none; }
-        a:not([hidden]) { display: inline-block; margin-inline-start: 6px; color: #e5effb; }
-      </style>
-      <p class="version">ESJ Helper V${SCRIPT_VERSION}</p>
-      <div class="actions">
-        <button type="button" id="diagnostics"></button>
-        <span class="separator" aria-hidden="true"></span>
-        <button type="button" id="check-update"><span class="update-label"></span><span class="update-action-dot" aria-hidden="true" hidden></span></button>
-      </div>
-      <p class="result" role="status" hidden>
-        <span></span>
-        <a target="_blank" rel="noopener noreferrer" hidden>查看新版</a>
-      </p>`;
-    panel.appendChild(footer);
-    const diagnostics = root.getElementById("diagnostics");
-    const checkUpdate = root.getElementById("check-update");
-    const updateLabel = checkUpdate.querySelector(".update-label");
-    const updateActionDot = checkUpdate.querySelector(".update-action-dot");
-    const result = root.querySelector(".result");
-    const resultText = result.querySelector("span");
-    const updateLink = result.querySelector("a");
-    const controls = [diagnostics, checkUpdate];
-    let renderResult;
-    let showUpdateLink = false;
-    updates.subscribe(refreshUpdateIndicators);
-    function refreshUpdateIndicators() {
-      const hasUpdate = updates.hasUpdate();
-      const simplified = footer.lang === "zh-Hans";
-      const label = simplified ? "检查更新" : "檢查更新";
-      const notice = simplified ? "[发现新版本]" : "[發現新版本]";
-      updateLabel.textContent = hasUpdate ? label + notice : label;
-      updateDot.hidden = updateActionDot.hidden = !hasUpdate;
-    }
-    function refresh() {
-      const lang = readInterfaceLanguage();
-      const simplified = lang === "zh-Hans";
-      footer.lang = lang;
-      diagnostics.textContent = simplified ? "诊断" : "診斷";
-      refreshUpdateIndicators();
-      if (renderResult) resultText.textContent = renderResult(simplified);
-      updateLink.href = updatePageUrl(simplified);
-      updateLink.hidden = !showUpdateLink;
-    }
-    async function runCheck(pending, work) {
-      showUpdateLink = false;
-      renderResult = pending;
-      controls.forEach((control) => {
-        control.disabled = true;
-      });
-      result.hidden = false;
-      refresh();
-      try {
-        renderResult = await work();
-      } finally {
-        refresh();
-        controls.forEach((control) => {
-          control.disabled = false;
-        });
-      }
-    }
-    diagnostics.addEventListener("click", () => runCheck(
-      (simple) => simple ? "正在诊断…" : "正在診斷…",
-      async () => {
-        const available = await loadOpenCC().then(() => true, () => false);
-        return (simple) => simple ? `网页注入已加载
-OpenCC依赖库${available ? "已加载" : "加载失败"}` : `網頁注入已載入
-OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
-      }
-    ));
-    checkUpdate.addEventListener("click", () => runCheck(
-      (simple) => updatePending[Number(simple)],
-      async () => {
-        const { message, available } = await checkForUpdate(updates);
-        showUpdateLink = available === true;
-        return (simple) => message[Number(simple)];
-      }
-    ));
-    observeInterfaceLanguage(refresh);
-    window.addEventListener("pageshow", updates.autoCheckUpdate);
-    document.addEventListener("visibilitychange", updates.autoCheckUpdate);
-    updates.autoCheckUpdate();
-  }
+  // src/ui/messages.js
+  var translations = {
+    download: ["下載", "下载"],
+    close: ["關閉", "关闭"],
+    moreSettings: ["更多設定", "更多设置"],
+    title: ["書名", "书名"],
+    author: ["作者", "作者"],
+    unknownAuthor: ["未標示", "未标注"],
+    missingTitle: ["請輸入書名。", "请输入书名。"],
+    chapters: ["章節", "章节"],
+    start: ["起始章節", "起始章节"],
+    end: ["結束章節", "结束章节"],
+    script: ["簡繁轉換", "简繁转换"],
+    original: ["不轉換", "不转换"],
+    originalPending: ["不轉換（偵測中…）", "不转换（检测中…）"],
+    originalSimplified: ["不轉換（簡體）", "不转换（简体）"],
+    originalTraditional: ["不轉換（繁體）", "不转换（繁体）"],
+    originalMixed: ["不轉換（簡繁混排）", "不转换（简繁混排）"],
+    originalUnknown: ["不轉換（未能判斷）", "不转换（未能判断）"],
+    simplified: ["簡體中文", "简体中文"],
+    traditional: ["繁體中文", "繁体中文"],
+    engines: ["轉換引擎", "转换引擎"],
+    siteEngine: ["預設轉換引擎", "默认转换引擎"],
+    fanhuajiEngine: ["繁化姬（實驗性選項，未實作）", "繁化姬（实验性选项，未实现）"],
+    convertIdioms: ["轉換慣用語", "转换惯用语"],
+    txt: ["匯出 TXT", "导出 TXT"],
+    epub: ["匯出 EPUB", "导出 EPUB"],
+    range: ["共 {0} 章，按目前目錄順序編號。", "共 {0} 章，按当前目录顺序编号。"],
+    extras: ["另含 {0} 項附錄。", "另含 {0} 项附录。"],
+    invalidRange: ["請輸入 1 至 {0} 的整數，起始章節不能大於結束章節。", "请输入 1 至 {0} 的整数，起始章节不能大于结束章节。"],
+    noChapters: ["找不到章節，請先登入後重試。", "找不到章节，请先登录后重试。"],
+    loadingOriginal: ["正在讀取原始書名與目錄…", "正在读取原始书名和目录…"],
+    originalUnavailable: ["部分原始標題無法取得，將使用目前網頁標題。", "部分原始标题无法获取，将使用当前网页标题。"],
+    noConverter: ["暫時無法使用站內簡繁轉換，請重新整理頁面後再試。", "暂时无法使用站内简繁转换，请刷新页面后再试。"],
+    loadingOpenCC: ["正在載入 OpenCC…", "正在加载 OpenCC…"],
+    detectingPreferences: ["正在偵測原文簡繁…", "正在检测原文简繁…"],
+    noOpenCC: ["無法載入 OpenCC，請重試匯出或改用預設轉換引擎。", "无法加载 OpenCC，请重试导出或改用默认转换引擎。"],
+    preparing: ["準備下載…", "准备下载…"],
+    chapterProgress: ["正在下載章節（已處理 {0} / {1}）", "正在下载章节（已处理 {0} / {1}）"],
+    images: ["正在下載插圖（已處理 {0} / {1}）", "正在下载插图（已处理 {0} / {1}）"],
+    cover: ["正在處理封面…", "正在处理封面…"],
+    packing: ["正在打包 EPUB…", "正在打包 EPUB…"],
+    doneTxt: ["TXT 已匯出。", "TXT 已导出。"],
+    doneEpub: ["EPUB 已匯出，含 {0} 張正文圖片。", "EPUB 已导出，含 {0} 张正文图片。"],
+    failedChapters: ["有 {0} 章下載失敗，已在檔案內標註。", "有 {0} 章下载失败，已在文件内标注。"],
+    failedImages: ["有 {0} 張插圖未能下載，已在正文標註。", "有 {0} 张插图未能下载，已在正文标注。"],
+    coverIncluded: ["已嵌入封面。", "已嵌入封面。"],
+    coverFailed: ["封面下載失敗。", "封面下载失败。"],
+    coverMissing: ["詳情頁未找到封面。", "详情页未找到封面。"],
+    exportError: ["匯出失敗：{0}", "导出失败：{0}"]
+  };
 
   // src/preferences.js
   var storageKey = "esj-helper-preferences";
@@ -608,57 +498,25 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     preferenceChanges.addEventListener("change", refresh);
   }
 
-  // src/ui/messages.js
-  var translations = {
-    download: ["下載", "下载"],
-    close: ["關閉", "关闭"],
-    moreSettings: ["更多設定", "更多设置"],
-    title: ["書名", "书名"],
-    author: ["作者", "作者"],
-    unknownAuthor: ["未標示", "未标注"],
-    missingTitle: ["請輸入書名。", "请输入书名。"],
-    chapters: ["章節", "章节"],
-    start: ["起始章節", "起始章节"],
-    end: ["結束章節", "结束章节"],
-    script: ["簡繁轉換", "简繁转换"],
-    original: ["不轉換", "不转换"],
-    originalPending: ["不轉換（偵測中…）", "不转换（检测中…）"],
-    originalSimplified: ["不轉換（簡體）", "不转换（简体）"],
-    originalTraditional: ["不轉換（繁體）", "不转换（繁体）"],
-    originalMixed: ["不轉換（簡繁混排）", "不转换（简繁混排）"],
-    originalUnknown: ["不轉換（未能判斷）", "不转换（未能判断）"],
-    simplified: ["簡體中文", "简体中文"],
-    traditional: ["繁體中文", "繁体中文"],
-    engines: ["轉換引擎", "转换引擎"],
-    siteEngine: ["預設轉換引擎", "默认转换引擎"],
-    fanhuajiEngine: ["繁化姬（實驗性選項，未實作）", "繁化姬（实验性选项，未实现）"],
-    convertIdioms: ["轉換慣用語", "转换惯用语"],
-    txt: ["匯出 TXT", "导出 TXT"],
-    epub: ["匯出 EPUB", "导出 EPUB"],
-    range: ["共 {0} 章，按目前目錄順序編號。", "共 {0} 章，按当前目录顺序编号。"],
-    extras: ["另含 {0} 項附錄。", "另含 {0} 项附录。"],
-    invalidRange: ["請輸入 1 至 {0} 的整數，起始章節不能大於結束章節。", "请输入 1 至 {0} 的整数，起始章节不能大于结束章节。"],
-    noChapters: ["找不到章節，請先登入後重試。", "找不到章节，请先登录后重试。"],
-    loadingOriginal: ["正在讀取原始書名與目錄…", "正在读取原始书名和目录…"],
-    originalUnavailable: ["部分原始標題無法取得，將使用目前網頁標題。", "部分原始标题无法获取，将使用当前网页标题。"],
-    noConverter: ["暫時無法使用站內簡繁轉換，請重新整理頁面後再試。", "暂时无法使用站内简繁转换，请刷新页面后再试。"],
-    loadingOpenCC: ["正在載入 OpenCC…", "正在加载 OpenCC…"],
-    detectingPreferences: ["正在偵測原文簡繁…", "正在检测原文简繁…"],
-    noOpenCC: ["無法載入 OpenCC，請重試匯出或改用預設轉換引擎。", "无法加载 OpenCC，请重试导出或改用默认转换引擎。"],
-    preparing: ["準備下載…", "准备下载…"],
-    chapterProgress: ["正在下載章節（已處理 {0} / {1}）", "正在下载章节（已处理 {0} / {1}）"],
-    images: ["正在下載插圖（已處理 {0} / {1}）", "正在下载插图（已处理 {0} / {1}）"],
-    cover: ["正在處理封面…", "正在处理封面…"],
-    packing: ["正在打包 EPUB…", "正在打包 EPUB…"],
-    doneTxt: ["TXT 已匯出。", "TXT 已导出。"],
-    doneEpub: ["EPUB 已匯出，含 {0} 張正文圖片。", "EPUB 已导出，含 {0} 张正文图片。"],
-    failedChapters: ["有 {0} 章下載失敗，已在檔案內標註。", "有 {0} 章下载失败，已在文件内标注。"],
-    failedImages: ["有 {0} 張插圖未能下載，已在正文標註。", "有 {0} 张插图未能下载，已在正文标注。"],
-    coverIncluded: ["已嵌入封面。", "已嵌入封面。"],
-    coverFailed: ["封面下載失敗。", "封面下载失败。"],
-    coverMissing: ["詳情頁未找到封面。", "详情页未找到封面。"],
-    exportError: ["匯出失敗：{0}", "导出失败：{0}"]
-  };
+  // src/ui/update-status.js
+  var updatePending = ["正在檢查更新…", "正在检查更新…"];
+  function updatePageUrl(simplified) {
+    return `https://sleazyfork.org/${simplified ? "zh-CN" : "zh-TW"}/scripts/606727`;
+  }
+  async function checkForUpdate(updates) {
+    try {
+      const { version, comparison } = await updates.checkPublishedVersion();
+      if (comparison < 0) {
+        return { message: [`發現新版本 V${version}。`, `发现新版本 V${version}。`], available: true };
+      }
+      if (comparison > 0) {
+        return { message: [`最新發佈版為 V${version}，目前版本較新。`, `最新发布版为 V${version}，当前版本较新。`] };
+      }
+      return { message: ["目前已是最新版本。", "当前已是最新版本。"] };
+    } catch {
+      return { message: ["無法檢查更新，請稍後重試。", "无法检查更新，请稍后重试。"] };
+    }
+  }
 
   // src/ui/settings-controls.js
   var labels = {
@@ -1170,6 +1028,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         void loadPreferences();
         pageTitle.setViewTitle(heading.textContent + " - ESJ Zone");
         closeMobileMenu();
+        document.querySelector(".customizer.open > .customizer-toggle")?.click();
         window.scrollTo(0, 0);
         heading.focus({ preventScroll: true });
       } else {
@@ -1201,6 +1060,161 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       if (!document.hidden && !page.hidden) void loadPreferences();
     });
     showRoute();
+  }
+
+  // src/ui/settings.js
+  function mountSettingsFooter(updates) {
+    const panel = document.querySelector(".customizer .customizer-body");
+    const toggle = panel?.parentElement.querySelector(".customizer-toggle");
+    if (!toggle || document.getElementById("esj-helper-settings")) return;
+    const languageSwitch = panel.querySelector(".customizer-text-switch");
+    const updateDot = document.createElement("span");
+    updateDot.className = "esj-helper-update-dot";
+    updateDot.hidden = true;
+    updateDot.setAttribute("role", "img");
+    updateDot.setAttribute("aria-label", "有新版本");
+    toggle.appendChild(updateDot);
+    const panelStyle = document.createElement("style");
+    panelStyle.textContent = `
+      .customizer .customizer-body.esj-helper-customizer {
+        box-sizing: border-box;
+        max-height: calc(100vh - 85px);
+        max-height: calc(100dvh - 85px);
+        overflow-y: auto;
+      }
+      .customizer-toggle > .esj-helper-update-dot:not([hidden]) {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        width: 7px;
+        height: 7px;
+        box-sizing: border-box;
+        border: 1px solid #374250;
+        border-radius: 50%;
+        background: #ff5151;
+        pointer-events: none;
+      }
+    `;
+    document.head.appendChild(panelStyle);
+    panel.classList.add("esj-helper-customizer");
+    const footer = document.createElement("div");
+    footer.id = "esj-helper-settings";
+    const root = footer.attachShadow({ mode: "open" });
+    root.innerHTML = `
+      <style>
+        :host { display: block; color: #e0e6ec; font: inherit; }
+        p { margin: 0; font-size: 13px; line-height: 1.5; }
+        .reading-hint { margin: -8px 0 12px; color: #c2cdd8; }
+        .version { border-top: 1px solid rgba(255,255,255,.16); padding-top: 12px; font-weight: 600; }
+        .actions {
+          display: flex; align-items: center; gap: 6px; margin: 2px 0;
+          -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+        }
+        .actions button, .actions a {
+          display: inline-flex; align-items: center; box-sizing: border-box;
+          flex: none; padding: 5px 0; min-height: 32px; border: 0; background: none;
+          color: inherit; font: inherit; font-size: 13px; white-space: nowrap; text-decoration: none; cursor: pointer;
+        }
+        .separator { flex: 0 0 1px; height: 13px; background: #c2cdd8; }
+        #check-update { gap: 4px; text-align: left; }
+        .update-action-dot { flex: 0 0 7px; height: 7px; border-radius: 50%; background: #ff5151; }
+        .actions button:hover, .actions a:hover, .result a:hover { text-decoration: underline; }
+        button:focus-visible, a:focus-visible { outline: 2px solid #cfdeed; outline-offset: 3px; }
+        button:disabled { opacity: .6; cursor: wait; }
+        .result { color: #c2cdd8; }
+        .result:not([hidden]) { margin-top: 3px; }
+        .result span { white-space: pre-line; }
+        [hidden] { display: none; }
+        .result a:not([hidden]) { display: inline-block; margin-inline-start: 6px; color: #e5effb; }
+      </style>
+      <p class="reading-hint" hidden></p>
+      <p class="version">ESJ Helper V${SCRIPT_VERSION}</p>
+      <div class="actions">
+        <button type="button" id="diagnostics"></button>
+        <span class="separator" aria-hidden="true"></span>
+        <button type="button" id="check-update"><span class="update-label"></span><span class="update-action-dot" aria-hidden="true" hidden></span></button>
+      </div>
+      <div class="actions"><a id="more-settings"></a></div>
+      <p class="result" role="status" hidden>
+        <span></span>
+        <a target="_blank" rel="noopener noreferrer" hidden>查看新版</a>
+      </p>`;
+    panel.appendChild(footer);
+    const diagnostics = root.getElementById("diagnostics");
+    const checkUpdate = root.getElementById("check-update");
+    const moreSettings = root.getElementById("more-settings");
+    const readingHint = root.querySelector(".reading-hint");
+    moreSettings.href = getSettingsUrl();
+    const updateLabel = checkUpdate.querySelector(".update-label");
+    const updateActionDot = checkUpdate.querySelector(".update-action-dot");
+    const result = root.querySelector(".result");
+    const resultText = result.querySelector("span");
+    const updateLink = result.querySelector("a");
+    const controls = [diagnostics, checkUpdate];
+    let renderResult;
+    let showUpdateLink = false;
+    updates.subscribe(refreshUpdateIndicators);
+    function refreshUpdateIndicators() {
+      const hasUpdate = updates.hasUpdate();
+      const simplified = footer.lang === "zh-Hans";
+      const label = simplified ? "检查更新" : "檢查更新";
+      const notice = simplified ? "[发现新版本]" : "[發現新版本]";
+      updateLabel.textContent = hasUpdate ? label + notice : label;
+      updateDot.hidden = updateActionDot.hidden = !hasUpdate;
+    }
+    function refresh() {
+      const lang = readInterfaceLanguage();
+      const simplified = lang === "zh-Hans";
+      footer.lang = lang;
+      diagnostics.textContent = simplified ? "诊断" : "診斷";
+      moreSettings.textContent = translations.moreSettings[Number(simplified)];
+      readingHint.textContent = simplified ? "简繁转换已由插件接管" : "簡繁轉換已由外掛接管";
+      refreshUpdateIndicators();
+      if (renderResult) resultText.textContent = renderResult(simplified);
+      updateLink.href = updatePageUrl(simplified);
+      updateLink.hidden = !showUpdateLink;
+    }
+    async function runCheck(pending, work) {
+      showUpdateLink = false;
+      renderResult = pending;
+      controls.forEach((control) => {
+        control.disabled = true;
+      });
+      result.hidden = false;
+      refresh();
+      try {
+        renderResult = await work();
+      } finally {
+        refresh();
+        controls.forEach((control) => {
+          control.disabled = false;
+        });
+      }
+    }
+    diagnostics.addEventListener("click", () => runCheck(
+      (simple) => simple ? "正在诊断…" : "正在診斷…",
+      async () => {
+        const available = await loadOpenCC().then(() => true, () => false);
+        return (simple) => simple ? `网页注入已加载
+OpenCC依赖库${available ? "已加载" : "加载失败"}` : `網頁注入已載入
+OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
+      }
+    ));
+    checkUpdate.addEventListener("click", () => runCheck(
+      (simple) => updatePending[Number(simple)],
+      async () => {
+        const { message, available } = await checkForUpdate(updates);
+        showUpdateLink = available === true;
+        return (simple) => message[Number(simple)];
+      }
+    ));
+    observeInterfaceLanguage(refresh);
+    window.addEventListener("pageshow", updates.autoCheckUpdate);
+    document.addEventListener("visibilitychange", updates.autoCheckUpdate);
+    updates.autoCheckUpdate();
+    return (scope) => {
+      readingHint.hidden = !languageSwitch || scope === "default";
+    };
   }
 
   // src/ui/dialog-view.js
@@ -2769,7 +2783,7 @@ ${navPoints}  </navMap>
     }
     return changes;
   }
-  function mountOnlineReading(pageTitle) {
+  function mountOnlineReading(pageTitle, setReadingScope) {
     const isChapter = isNovelChapter();
     const chapter = isChapter ? document.querySelector(chapterBodySelector) : null;
     const body = chapter?.querySelector("#oops") ? null : chapter;
@@ -2858,6 +2872,7 @@ ${navPoints}  </navMap>
     }
     async function refreshPreferences() {
       preferences = await readPreferences();
+      setReadingScope?.(preferences.readingScope);
       document.body.classList.toggle("esj-hide-novel-comments", hasNovelComments && preferences.hideComments);
       document.body.classList.toggle("esj-hide-community-shortcuts", preferences.hideSocialIcons);
       void updateReading();
@@ -2913,9 +2928,9 @@ ${navPoints}  </navMap>
     restoreSiteLanguage();
     const updates = createUpdateChecker();
     const pageTitle = createPageTitle();
-    mountSettingsFooter(updates);
+    const setReadingScope = mountSettingsFooter(updates);
     mountSettingsPage(updates, pageTitle);
-    mountOnlineReading(pageTitle);
+    mountOnlineReading(pageTitle, setReadingScope);
     if (!location.pathname.startsWith("/detail/")) return;
     const actions = document.querySelector(".book-detail .sp-buttons");
     if (!actions) return;

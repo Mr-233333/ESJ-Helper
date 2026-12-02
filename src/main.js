@@ -11,9 +11,9 @@ function main() {
   restoreSiteLanguage();
   const updates = createUpdateChecker();
   const pageTitle = createPageTitle();
-  mountSettingsFooter(updates);
+  const setReadingScope = mountSettingsFooter(updates);
   mountSettingsPage(updates, pageTitle);
-  mountOnlineReading(pageTitle);
+  mountOnlineReading(pageTitle, setReadingScope);
   if (!location.pathname.startsWith('/detail/')) return;
 
   const actions = document.querySelector('.book-detail .sp-buttons');

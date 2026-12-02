@@ -51,7 +51,7 @@ function prepareTextChanges(body, original, convert) {
   return changes;
 }
 
-export function mountOnlineReading(pageTitle) {
+export function mountOnlineReading(pageTitle, setReadingScope) {
   const isChapter = isNovelChapter();
   const chapter = isChapter ? document.querySelector(chapterBodySelector) : null;
   const body = chapter?.querySelector('#oops') ? null : chapter;
@@ -149,6 +149,7 @@ export function mountOnlineReading(pageTitle) {
 
   async function refreshPreferences() {
     preferences = await readPreferences();
+    setReadingScope?.(preferences.readingScope);
     document.body.classList.toggle('esj-hide-novel-comments', hasNovelComments && preferences.hideComments);
     document.body.classList.toggle('esj-hide-community-shortcuts', preferences.hideSocialIcons);
     void updateReading();
