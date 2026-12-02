@@ -2,8 +2,8 @@
 // @name         ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
-// @namespace    esjzone-txt
-// @version      2.4.3-beta.3
+// @namespace    https://github.com/Mr-233333/ESJ-Helper
+// @version      2.5.1-beta.1
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -172,7 +172,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.4.3-beta.3";
+  var SCRIPT_VERSION = "2.5.1-beta.1";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -344,250 +344,6 @@
     return Boolean(openCCLibrary);
   }
 
-  // src/ui/update-status.js
-  var updatePending = ["正在檢查更新…", "正在检查更新…"];
-  function updatePageUrl(simplified) {
-    return `https://sleazyfork.org/${simplified ? "zh-CN" : "zh-TW"}/scripts/606727`;
-  }
-  async function checkForUpdate(updates) {
-    try {
-      const { version, comparison } = await updates.checkPublishedVersion();
-      if (comparison < 0) {
-        return { message: [`發現新版本 V${version}。`, `发现新版本 V${version}。`], available: true };
-      }
-      if (comparison > 0) {
-        return { message: [`最新發佈版為 V${version}，目前版本較新。`, `最新发布版为 V${version}，当前版本较新。`] };
-      }
-      return { message: ["目前已是最新版本。", "当前已是最新版本。"] };
-    } catch {
-      return { message: ["無法檢查更新，請稍後重試。", "无法检查更新，请稍后重试。"] };
-    }
-  }
-
-  // src/ui/settings.js
-  function mountSettingsFooter(updates) {
-    const panel = document.querySelector(".customizer .customizer-body");
-    const toggle = panel?.parentElement.querySelector(".customizer-toggle");
-    if (!toggle || document.getElementById("esj-helper-settings")) return;
-    const updateDot = document.createElement("span");
-    updateDot.className = "esj-helper-update-dot";
-    updateDot.hidden = true;
-    updateDot.setAttribute("role", "img");
-    updateDot.setAttribute("aria-label", "有新版本");
-    toggle.appendChild(updateDot);
-    const panelStyle = document.createElement("style");
-    panelStyle.textContent = `
-      .customizer .customizer-body.esj-helper-customizer {
-        box-sizing: border-box;
-        max-height: calc(100vh - 85px);
-        max-height: calc(100dvh - 85px);
-        overflow-y: auto;
-      }
-      .customizer-toggle > .esj-helper-update-dot:not([hidden]) {
-        position: absolute;
-        top: 8px;
-        right: 8px;
-        width: 7px;
-        height: 7px;
-        box-sizing: border-box;
-        border: 1px solid #374250;
-        border-radius: 50%;
-        background: #ff5151;
-        pointer-events: none;
-      }
-    `;
-    document.head.appendChild(panelStyle);
-    panel.classList.add("esj-helper-customizer");
-    const footer = document.createElement("div");
-    footer.id = "esj-helper-settings";
-    const root = footer.attachShadow({ mode: "open" });
-    root.innerHTML = `
-      <style>
-        :host { display: block; border-top: 1px solid rgba(255,255,255,.16); padding-top: 12px; color: #e0e6ec; font: inherit; }
-        p { margin: 0; font-size: 13px; line-height: 1.5; }
-        .version { font-weight: 600; }
-        .actions {
-          display: flex; align-items: center; gap: 6px; margin: 2px 0;
-          -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
-        }
-        .actions button {
-          flex: none; padding: 5px 0; min-height: 32px; border: 0; background: none;
-          color: inherit; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
-        }
-        .separator { flex: 0 0 1px; height: 13px; background: #c2cdd8; }
-        #check-update { display: inline-flex; align-items: center; gap: 4px; text-align: left; }
-        .update-action-dot { flex: 0 0 7px; height: 7px; border-radius: 50%; background: #ff5151; }
-        button:hover, a:hover { text-decoration: underline; }
-        button:focus-visible, a:focus-visible { outline: 2px solid #cfdeed; outline-offset: 3px; }
-        button:disabled { opacity: .6; cursor: wait; }
-        .result { color: #c2cdd8; }
-        .result:not([hidden]) { margin-top: 3px; }
-        .result span { white-space: pre-line; }
-        [hidden] { display: none; }
-        a:not([hidden]) { display: inline-block; margin-inline-start: 6px; color: #e5effb; }
-      </style>
-      <p class="version">ESJ Helper V${SCRIPT_VERSION}</p>
-      <div class="actions">
-        <button type="button" id="diagnostics"></button>
-        <span class="separator" aria-hidden="true"></span>
-        <button type="button" id="check-update"><span class="update-label"></span><span class="update-action-dot" aria-hidden="true" hidden></span></button>
-      </div>
-      <p class="result" role="status" hidden>
-        <span></span>
-        <a target="_blank" rel="noopener noreferrer" hidden>查看新版</a>
-      </p>`;
-    panel.appendChild(footer);
-    const diagnostics = root.getElementById("diagnostics");
-    const checkUpdate = root.getElementById("check-update");
-    const updateLabel = checkUpdate.querySelector(".update-label");
-    const updateActionDot = checkUpdate.querySelector(".update-action-dot");
-    const result = root.querySelector(".result");
-    const resultText = result.querySelector("span");
-    const updateLink = result.querySelector("a");
-    const controls = [diagnostics, checkUpdate];
-    let renderResult;
-    let showUpdateLink = false;
-    updates.subscribe(refreshUpdateIndicators);
-    function refreshUpdateIndicators() {
-      const hasUpdate = updates.hasUpdate();
-      const simplified = footer.lang === "zh-Hans";
-      const label = simplified ? "检查更新" : "檢查更新";
-      const notice = simplified ? "[发现新版本]" : "[發現新版本]";
-      updateLabel.textContent = hasUpdate ? label + notice : label;
-      updateDot.hidden = updateActionDot.hidden = !hasUpdate;
-    }
-    function refresh() {
-      const lang = readInterfaceLanguage();
-      const simplified = lang === "zh-Hans";
-      footer.lang = lang;
-      diagnostics.textContent = simplified ? "诊断" : "診斷";
-      refreshUpdateIndicators();
-      if (renderResult) resultText.textContent = renderResult(simplified);
-      updateLink.href = updatePageUrl(simplified);
-      updateLink.hidden = !showUpdateLink;
-    }
-    async function runCheck(pending, work) {
-      showUpdateLink = false;
-      renderResult = pending;
-      controls.forEach((control) => {
-        control.disabled = true;
-      });
-      result.hidden = false;
-      refresh();
-      try {
-        renderResult = await work();
-      } finally {
-        refresh();
-        controls.forEach((control) => {
-          control.disabled = false;
-        });
-      }
-    }
-    diagnostics.addEventListener("click", () => runCheck(
-      (simple) => simple ? "正在诊断…" : "正在診斷…",
-      async () => {
-        const available = await loadOpenCC().then(() => true, () => false);
-        return (simple) => simple ? `网页注入已加载
-OpenCC依赖库${available ? "已加载" : "加载失败"}` : `網頁注入已載入
-OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
-      }
-    ));
-    checkUpdate.addEventListener("click", () => runCheck(
-      (simple) => updatePending[Number(simple)],
-      async () => {
-        const { message, available } = await checkForUpdate(updates);
-        showUpdateLink = available === true;
-        return (simple) => message[Number(simple)];
-      }
-    ));
-    observeInterfaceLanguage(refresh);
-    window.addEventListener("pageshow", updates.autoCheckUpdate);
-    document.addEventListener("visibilitychange", updates.autoCheckUpdate);
-    updates.autoCheckUpdate();
-  }
-
-  // src/preferences.js
-  var storageKey = "esj-helper-preferences";
-  var defaultPreferences = Object.freeze({
-    embedSynopsis: true,
-    embedContents: true,
-    exportMode: "default",
-    script: "original",
-    engine: "site",
-    idioms: false
-  });
-  function userscriptStorage() {
-    if (typeof GM !== "undefined" && typeof GM?.getValue === "function" && typeof GM?.setValue === "function") {
-      return { read: () => GM.getValue(storageKey, null), write: (value) => GM.setValue(storageKey, value) };
-    }
-    if (typeof GM_getValue === "function" && typeof GM_setValue === "function") {
-      return { read: () => GM_getValue(storageKey, null), write: (value) => GM_setValue(storageKey, value) };
-    }
-  }
-  var sharedStorage = userscriptStorage();
-  var hasSharedPreferenceStorage = Boolean(sharedStorage);
-  var unsavedPreferences;
-  var preferenceQueue = Promise.resolve();
-  function queuePreferenceAction(action) {
-    const result = preferenceQueue.then(action);
-    preferenceQueue = result.catch(() => {
-    });
-    return result;
-  }
-  function parsePreferences(value) {
-    try {
-      const data = JSON.parse(value ?? "null");
-      if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-      return {
-        embedSynopsis: data.embedSynopsis !== false,
-        embedContents: data.embedContents !== false,
-        exportMode: ["override", "auto"].includes(data.exportMode) ? data.exportMode : defaultPreferences.exportMode,
-        script: ["simplified", "traditional"].includes(data.script) ? data.script : defaultPreferences.script,
-        engine: data.engine === "opencc" ? "opencc" : defaultPreferences.engine,
-        idioms: data.idioms === true
-      };
-    } catch {
-      return null;
-    }
-  }
-  function readLocalPreferences() {
-    try {
-      return parsePreferences(localStorage.getItem(storageKey));
-    } catch {
-      return null;
-    }
-  }
-  function readPreferences() {
-    return queuePreferenceAction(async () => {
-      if (unsavedPreferences) return unsavedPreferences;
-      if (sharedStorage) {
-        try {
-          const shared = parsePreferences(await sharedStorage.read());
-          if (shared) return shared;
-          const legacy = readLocalPreferences();
-          if (legacy) await sharedStorage.write(JSON.stringify(legacy));
-          return legacy ?? defaultPreferences;
-        } catch {
-        }
-      }
-      return readLocalPreferences() ?? defaultPreferences;
-    });
-  }
-  function savePreferences(preferences) {
-    return queuePreferenceAction(async () => {
-      try {
-        const value = JSON.stringify(preferences);
-        if (sharedStorage) await sharedStorage.write(value);
-        else localStorage.setItem(storageKey, value);
-        unsavedPreferences = void 0;
-        return sharedStorage ? "shared" : "local";
-      } catch {
-        unsavedPreferences = preferences;
-        return "temporary";
-      }
-    });
-  }
-
   // src/ui/messages.js
   var translations = {
     download: ["下載", "下载"],
@@ -640,24 +396,158 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     exportError: ["匯出失敗：{0}", "导出失败：{0}"]
   };
 
+  // src/preferences.js
+  var storageKey = "esj-helper-preferences";
+  var defaultPreferences = Object.freeze({
+    embedSynopsis: true,
+    embedContents: true,
+    exportMode: "default",
+    script: "original",
+    engine: "site",
+    idioms: false,
+    hideComments: false,
+    hideSocialIcons: false,
+    readingScope: "default",
+    readingMode: "auto",
+    readingScript: "simplified",
+    readingIdioms: false
+  });
+  function userscriptStorage() {
+    if (typeof GM !== "undefined" && typeof GM?.getValue === "function" && typeof GM?.setValue === "function") {
+      return { read: () => GM.getValue(storageKey, null), write: (value) => GM.setValue(storageKey, value) };
+    }
+    if (typeof GM_getValue === "function" && typeof GM_setValue === "function") {
+      return { read: () => GM_getValue(storageKey, null), write: (value) => GM_setValue(storageKey, value) };
+    }
+  }
+  var sharedStorage = userscriptStorage();
+  var preferenceChanges = new EventTarget();
+  var hasSharedPreferenceStorage = Boolean(sharedStorage);
+  var unsavedPreferences;
+  var preferenceQueue = Promise.resolve();
+  function queuePreferenceAction(action) {
+    const result = preferenceQueue.then(action);
+    preferenceQueue = result.catch(() => {
+    });
+    return result;
+  }
+  function parsePreferences(value) {
+    try {
+      const data = JSON.parse(value ?? "null");
+      if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+      const legacyReading = data.readingScope === void 0 && ["auto", "override"].includes(data.readingMode);
+      return {
+        embedSynopsis: data.embedSynopsis !== false,
+        embedContents: data.embedContents !== false,
+        exportMode: ["override", "auto"].includes(data.exportMode) ? data.exportMode : defaultPreferences.exportMode,
+        script: ["simplified", "traditional"].includes(data.script) ? data.script : defaultPreferences.script,
+        engine: data.engine === "opencc" ? "opencc" : defaultPreferences.engine,
+        idioms: data.idioms === true,
+        hideComments: data.hideComments === true,
+        hideSocialIcons: data.hideSocialIcons === true,
+        readingScope: legacyReading ? "chapter" : ["chapter", "site"].includes(data.readingScope) ? data.readingScope : defaultPreferences.readingScope,
+        readingMode: data.readingMode === "override" ? "override" : "auto",
+        readingScript: ["simplified", "traditional"].includes(data.readingScript) ? data.readingScript : defaultPreferences.readingScript,
+        readingIdioms: data.readingIdioms === true
+      };
+    } catch {
+      return null;
+    }
+  }
+  function readLocalPreferences() {
+    try {
+      return parsePreferences(localStorage.getItem(storageKey));
+    } catch {
+      return null;
+    }
+  }
+  function readPreferences() {
+    return queuePreferenceAction(async () => {
+      if (unsavedPreferences) return unsavedPreferences;
+      if (sharedStorage) {
+        try {
+          const shared = parsePreferences(await sharedStorage.read());
+          if (shared) return shared;
+          const legacy = readLocalPreferences();
+          if (legacy) await sharedStorage.write(JSON.stringify(legacy));
+          return legacy ?? defaultPreferences;
+        } catch {
+        }
+      }
+      return readLocalPreferences() ?? defaultPreferences;
+    });
+  }
+  function savePreferences(preferences) {
+    return queuePreferenceAction(async () => {
+      try {
+        const value = JSON.stringify(preferences);
+        if (sharedStorage) await sharedStorage.write(value);
+        else localStorage.setItem(storageKey, value);
+        unsavedPreferences = void 0;
+        return sharedStorage ? "shared" : "local";
+      } catch {
+        unsavedPreferences = preferences;
+        return "temporary";
+      }
+    }).then((status) => {
+      preferenceChanges.dispatchEvent(new Event("change"));
+      return status;
+    });
+  }
+  function observePreferenceChanges(refresh) {
+    preferenceChanges.addEventListener("change", refresh);
+  }
+
+  // src/ui/update-status.js
+  var updatePending = ["正在檢查更新…", "正在检查更新…"];
+  function updatePageUrl(simplified) {
+    return `https://sleazyfork.org/${simplified ? "zh-CN" : "zh-TW"}/scripts/606727`;
+  }
+  async function checkForUpdate(updates) {
+    try {
+      const { version, comparison } = await updates.checkPublishedVersion();
+      if (comparison < 0) {
+        return { message: [`發現新版本 V${version}。`, `发现新版本 V${version}。`], available: true };
+      }
+      if (comparison > 0) {
+        return { message: [`最新發佈版為 V${version}，目前版本較新。`, `最新发布版为 V${version}，当前版本较新。`] };
+      }
+      return { message: ["目前已是最新版本。", "当前已是最新版本。"] };
+    } catch {
+      return { message: ["無法檢查更新，請稍後重試。", "无法检查更新，请稍后重试。"] };
+    }
+  }
+
   // src/ui/settings-controls.js
   var labels = {
     ...translations,
     exportSection: ["下載匯出", "下载导出"],
     embedSynopsis: ["嵌入簡介頁", "嵌入简介页"],
-    synopsisHint: ["在 EPUB 中加入保留原排版的簡介頁。", "在 EPUB 中加入保留原排版的简介页。"],
+    synopsisHint: ["在 EPUB 中加入保留原排版的簡介頁", "在 EPUB 中加入保留原排版的简介页"],
     embedContents: ["嵌入目錄頁", "嵌入目录页"],
-    contentsHint: ["在 EPUB 中加入可跳轉的目錄頁。", "在 EPUB 中加入可跳转的目录页。"],
+    contentsHint: ["在 EPUB 中加入可跳轉的目錄頁", "在 EPUB 中加入可跳转的目录页"],
     exportPreferences: ["匯出偏好", "导出偏好"],
     defaultMode: ["預設", "默认"],
     overrideMode: ["覆寫", "覆盖"],
     autoMode: ["自動偵測", "自动检测"],
-    defaultHint: ["使用下載視窗的預設選項。", "使用下载窗口的默认选项。"],
-    overrideHint: ["每次開啟下載視窗時套用下方選項。", "每次打开下载窗口时应用下方选项。"],
-    autoHint: ["原文的簡繁與網站目前的語言不同時，套用下方選項。", "原文的简繁与网站当前的语言不同时，应用下方选项。"],
+    defaultHint: ["使用下載視窗的預設選項", "使用下载窗口的默认选项"],
+    overrideHint: ["每次開啟下載視窗時套用下方選項", "每次打开下载窗口时应用下方选项"],
+    autoHint: ["原文的簡繁與網站目前的語言不同時，套用下方選項", "原文的简繁与网站当前的语言不同时，应用下方选项"],
     exportLanguage: ["匯出語言", "导出语言"],
     readingSection: ["線上閱讀", "在线阅读"],
-    readingMode: ["閱讀轉換模式", "阅读转换模式"],
+    readingMode: ["簡繁轉換", "简繁转换"],
+    chapterMode: ["僅正文", "仅正文"],
+    siteMode: ["全站覆寫", "全站覆盖"],
+    defaultScopeHint: ["沿用網站原有的簡繁設定", "沿用网站原有的简繁设置"],
+    chapterScopeHint: ["只轉換小說章節正文", "只转换小说章节正文"],
+    siteScopeHint: ["轉換網頁文字與瀏覽器分頁標題", "转换网页文字和浏览器标签页标题"],
+    hideComments: ["隱藏留言區", "屏蔽评论区"],
+    hideCommentsHint: ["隱藏小說詳情頁與章節頁的留言和回應", "隐藏小说详情页和章节页的评论及回复"],
+    hideSocialIcons: ["隱藏社群圖示", "屏蔽社群图标"],
+    hideSocialIconsHint: ["隱藏網站頂欄的 Discord 與 QQ 入口", "隐藏网站顶栏的 Discord 和 QQ 入口"],
+    readingLanguage: ["閱讀語言", "阅读语言"],
+    readingAutoHint: ["辨識章節原文的簡繁，與閱讀語言不同時用 OpenCC 轉換", "识别章节原文的简繁，与阅读语言不同时用 OpenCC 转换"],
+    readingOverrideHint: ["用 OpenCC 將每章正文轉為下方設定的語言", "用 OpenCC 将每章正文转为下方设置的语言"],
     networkSection: ["網路效能", "网络性能"],
     speed: ["下載速度", "下载速度"],
     economy: ["省資源", "省资源"],
@@ -666,20 +556,20 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     unavailable: ["暫未開放", "暂未开放"],
     updateSection: ["檢查更新", "检查更新"],
     resetPreferences: ["恢復預設設定", "恢复默认设置"],
-    resetWarning: ["這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定。", "这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置。"],
-    resetLocalWarning: ["這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定。", "这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置。"],
+    resetWarning: ["這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定", "这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置"],
+    resetLocalWarning: ["這將清除本站的 ESJ Helper 自訂偏好，並恢復預設設定", "这将清除本站的 ESJ Helper 自定义偏好，并恢复默认设置"],
     resetCancel: ["取消", "取消"],
     resetConfirm: ["確認", "确认"],
-    resetDone: ["已恢復預設設定。", "已恢复默认设置。"],
-    resetLocal: ["已恢復本站的預設設定。", "已恢复本站的默认设置。"],
+    resetDone: ["已恢復預設設定", "已恢复默认设置"],
+    resetLocal: ["已恢復本站的預設設定", "已恢复本站的默认设置"],
     installed: ["目前版本", "当前版本"],
     viewUpdate: ["查看新版", "查看新版"],
-    saveLocal: ["此腳本管理器的偏好目前僅保存在本站。", "此脚本管理器的偏好目前仅保存在本站。"],
-    saveFailed: ["無法儲存偏好，目前只在這個頁面生效。", "无法保存偏好，目前只在这个页面生效。"]
+    saveLocal: ["此腳本管理器的偏好目前僅保存在本站", "此脚本管理器的偏好目前仅保存在本站"],
+    saveFailed: ["無法儲存偏好，目前只在這個頁面生效", "无法保存偏好，目前只在这个页面生效"]
   };
-  function modeOptions(name) {
-    return ["default", "auto", "override"].map((mode) => `<label>
-    <input name="${name}" type="radio" value="${mode}" ${mode === "default" ? "checked" : ""}>
+  function modeOptions(name, modes = ["default", "auto", "override"]) {
+    return modes.map((mode, index) => `<label>
+    <input name="${name}" type="radio" value="${mode}" ${index === 0 ? "checked" : ""}>
     <span data-label="${mode}Mode"></span>
   </label>`).join("");
   }
@@ -732,13 +622,46 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         </form>
       </div>
     </section>
-    <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-reading-heading">
+    <section class="card esj-settings-card" aria-labelledby="esj-reading-heading">
       <div class="card-header"><h2 class="h6" id="esj-reading-heading" data-label="readingSection"></h2></div>
       <div class="card-body">
-        <fieldset aria-label="" data-reading-modes disabled>
-          <div class="esj-setting-modes">${modeOptions("readingMode")}</div>
-        </fieldset>
-        <p class="esj-setting-hint mb-0" data-label="unavailable"></p>
+        <form id="esj-reading-preferences">
+          <fieldset data-preference-fields disabled>
+            <div class="esj-setting-options esj-embed-options">
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="hideComments"></strong><small data-label="hideCommentsHint"></small></span>
+                <input name="hideComments" class="esj-setting-switch" type="checkbox" role="switch">
+              </label>
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="hideSocialIcons"></strong><small data-label="hideSocialIconsHint"></small></span>
+                <input name="hideSocialIcons" class="esj-setting-switch" type="checkbox" role="switch">
+              </label>
+            </div>
+            <fieldset class="esj-reading-choices" aria-describedby="esj-reading-scope-hint">
+              <legend data-label="readingMode"></legend>
+              <div class="esj-setting-modes">${modeOptions("readingScope", ["default", "chapter", "site"])}</div>
+              <p class="esj-setting-hint mb-0" id="esj-reading-scope-hint"></p>
+              <div class="esj-reading-details" data-reading-modes hidden>
+                <div class="esj-setting-modes">${modeOptions("readingMode", ["auto", "override"])}</div>
+                <p class="esj-setting-hint" id="esj-reading-mode-hint"></p>
+              </div>
+              <fieldset class="esj-setting-options esj-reading-details" data-reading-options hidden>
+                <label class="esj-setting-row">
+                  <span data-label="readingLanguage"></span>
+                  <select class="form-control" name="readingScript">
+                    <option value="simplified" data-label="simplified"></option>
+                    <option value="traditional" data-label="traditional"></option>
+                  </select>
+                </label>
+                <label class="esj-setting-row">
+                  <span data-label="convertIdioms"></span>
+                  <input name="readingIdioms" class="esj-setting-switch" type="checkbox" role="switch">
+                </label>
+              </fieldset>
+            </fieldset>
+          </fieldset>
+          <p class="esj-setting-hint" role="status" data-save-status></p>
+        </form>
       </div>
     </section>
     <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-network-heading">
@@ -784,10 +707,16 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     </dialog>`;
     const form = container.querySelector("#esj-export-preferences");
     const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
-    const preferenceFields = form.querySelector("[data-preference-fields]");
+    const readingForm = container.querySelector("#esj-reading-preferences");
+    const { hideComments, hideSocialIcons, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
+    const preferenceFields = container.querySelectorAll("[data-preference-fields]");
     const modeHint = form.querySelector("#esj-export-mode-hint");
     const options = form.querySelector("[data-option-group]");
-    const saveStatus = form.querySelector("[data-save-status]");
+    const readingHint = readingForm.querySelector("#esj-reading-mode-hint");
+    const scopeHint = readingForm.querySelector("#esj-reading-scope-hint");
+    const readingModes = readingForm.querySelector("[data-reading-modes]");
+    const readingOptions = readingForm.querySelector("[data-reading-options]");
+    let saveStatus = form.querySelector("[data-save-status]");
     const resetStatus = container.querySelector("[data-reset-status]");
     const resetButton = container.querySelector("[data-reset-preferences]");
     const resetDialog = container.querySelector(".esj-reset-dialog");
@@ -801,12 +730,16 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     let loadRevision = 0;
     let saveRevision = 0;
     let updateMessage;
-    function refreshExportOptions() {
+    function refreshOptions() {
       const original = script.value === "original";
       options.disabled = exportMode.value === "default";
       engine.disabled = original;
       idioms.closest("[data-idioms-row]").hidden = engine.value !== "opencc" || original;
       modeHint.textContent = labels[exportMode.value + "Hint"][languageIndex];
+      readingModes.hidden = readingScope.value !== "chapter";
+      readingOptions.hidden = readingScope.value === "default";
+      scopeHint.textContent = labels[readingScope.value + "ScopeHint"][languageIndex];
+      readingHint.textContent = labels[readingMode.value === "override" ? "readingOverrideHint" : "readingAutoHint"][languageIndex];
     }
     function refreshPreferenceStatus() {
       saveStatus.textContent = labels[saveMessage]?.[languageIndex] ?? "";
@@ -823,19 +756,29 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       else saveMessage = message;
       refreshPreferenceStatus();
     }
-    form.addEventListener("change", () => {
+    function saveForm(event) {
+      saveStatus.textContent = "";
+      saveStatus = event.currentTarget.querySelector("[data-save-status]");
       void persistPreferences({
         embedSynopsis: embedSynopsis.checked,
         embedContents: embedContents.checked,
         exportMode: exportMode.value,
         script: script.value,
         engine: engine.value,
-        idioms: idioms.checked
+        idioms: idioms.checked,
+        hideComments: hideComments.checked,
+        hideSocialIcons: hideSocialIcons.checked,
+        readingScope: readingScope.value,
+        readingMode: readingMode.value,
+        readingScript: readingScript.value,
+        readingIdioms: readingIdioms.checked
       });
-      refreshExportOptions();
-    });
+      refreshOptions();
+    }
+    form.addEventListener("change", saveForm);
+    readingForm.addEventListener("change", saveForm);
     function refreshUpdateResult() {
-      updateStatus.textContent = updateMessage?.message[languageIndex] ?? "";
+      updateStatus.textContent = updateMessage?.message[languageIndex]?.replace(/。/g, "") ?? "";
       updateLink.href = updatePageUrl(languageIndex === 1);
       updateLink.hidden = updateMessage?.available !== true;
       updateResult.hidden = !updateMessage;
@@ -855,7 +798,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       script.value = preferences.script;
       engine.value = preferences.engine;
       idioms.checked = preferences.idioms;
-      refreshExportOptions();
+      hideComments.checked = preferences.hideComments;
+      hideSocialIcons.checked = preferences.hideSocialIcons;
+      readingScope.value = preferences.readingScope;
+      readingMode.value = preferences.readingMode;
+      readingScript.value = preferences.readingScript;
+      readingIdioms.checked = preferences.readingIdioms;
+      refreshOptions();
     }
     resetButton.addEventListener("click", () => {
       resetDialog.showModal();
@@ -870,18 +819,19 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     });
     async function loadPreferences() {
       const revision = ++loadRevision;
-      preferenceFields.disabled = resetButton.disabled = true;
+      resetButton.disabled = true;
+      for (const fieldset of preferenceFields) fieldset.disabled = true;
       const preferences = await readPreferences();
       if (revision !== loadRevision) return;
       applyPreferences(preferences);
-      preferenceFields.disabled = resetButton.disabled = false;
+      resetButton.disabled = false;
+      for (const fieldset of preferenceFields) fieldset.disabled = false;
     }
     observeInterfaceLanguage(() => {
       languageIndex = readInterfaceLanguage() === "zh-Hans" ? 1 : 0;
       for (const node of container.querySelectorAll("[data-label]")) node.textContent = labels[node.dataset.label][languageIndex];
       options.setAttribute("aria-label", labels.exportPreferences[languageIndex]);
-      container.querySelector("[data-reading-modes]").setAttribute("aria-label", labels.readingMode[languageIndex]);
-      refreshExportOptions();
+      refreshOptions();
       refreshPreferenceStatus();
       refreshUpdateResult();
     });
@@ -944,7 +894,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     }
     update();
   }
-  function mountSettingsPage(updates) {
+  function mountSettingsPage(updates, pageTitle) {
     const content = document.querySelector("body > .offcanvas-wrapper");
     if (!content || document.getElementById(settingsPageId)) return;
     const mobileMenu = document.querySelector("#mobile-menu .offcanvas-menu > ul.menu");
@@ -1007,7 +957,8 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
     #${settingsPageId} .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
-    #${settingsPageId} .esj-export-choices legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
+    #${settingsPageId} :is(.esj-export-choices, .esj-reading-choices) legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
+    #${settingsPageId} .esj-reading-details { margin-top: 12px; }
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
     #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
@@ -1049,7 +1000,6 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     document.head.append(css);
     const heading = page.querySelector("h1");
     const { loadPreferences, closeResetDialog } = mountSettingsControls(page.querySelector(".esj-settings-panels"), updates);
-    let previousTitle;
     observeInterfaceLanguage(() => {
       const language = readInterfaceLanguage();
       const simplified = language === "zh-Hans";
@@ -1059,7 +1009,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         link.lang = language;
         label.textContent = heading.textContent;
       }
-      if (!page.hidden) document.title = heading.textContent + " - ESJ Zone";
+      if (!page.hidden) pageTitle.setViewTitle(heading.textContent + " - ESJ Zone");
     });
     if (mobileMenu && desktopMenu) mountResponsiveNavigation(desktopMenu);
     function showRoute() {
@@ -1076,13 +1026,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       }
       if (showSettings) {
         void loadPreferences();
-        previousTitle = document.title;
-        document.title = heading.textContent + " - ESJ Zone";
+        pageTitle.setViewTitle(heading.textContent + " - ESJ Zone");
         closeMobileMenu();
+        document.querySelector(".customizer.open > .customizer-toggle")?.click();
         window.scrollTo(0, 0);
         heading.focus({ preventScroll: true });
       } else {
-        document.title = previousTitle;
+        pageTitle.setViewTitle(void 0);
       }
     }
     document.addEventListener("click", (event) => {
@@ -1110,6 +1060,170 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       if (!document.hidden && !page.hidden) void loadPreferences();
     });
     showRoute();
+  }
+
+  // src/ui/settings.js
+  function mountSettingsFooter(updates) {
+    const panel = document.querySelector(".customizer .customizer-body");
+    const toggle = panel?.parentElement.querySelector(".customizer-toggle");
+    if (!toggle || document.getElementById("esj-helper-settings")) return;
+    const languageSwitch = panel.querySelector(".customizer-text-switch > .trans[data-encode]")?.parentElement;
+    const updateDot = document.createElement("span");
+    updateDot.className = "esj-helper-update-dot";
+    updateDot.hidden = true;
+    updateDot.setAttribute("role", "img");
+    updateDot.setAttribute("aria-label", "有新版本");
+    toggle.appendChild(updateDot);
+    const panelStyle = document.createElement("style");
+    panelStyle.textContent = `
+      .customizer .customizer-body.esj-helper-customizer {
+        box-sizing: border-box;
+        max-height: calc(100vh - 85px);
+        max-height: calc(100dvh - 85px);
+        overflow-y: auto;
+      }
+      .esj-helper-customizer .esj-customizer-reading-hint {
+        margin: -8px 0 12px;
+        color: #c2cdd8;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .esj-helper-customizer .esj-customizer-reading-hint[hidden] { display: none; }
+      .customizer-toggle > .esj-helper-update-dot:not([hidden]) {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        width: 7px;
+        height: 7px;
+        box-sizing: border-box;
+        border: 1px solid #374250;
+        border-radius: 50%;
+        background: #ff5151;
+        pointer-events: none;
+      }
+    `;
+    document.head.appendChild(panelStyle);
+    panel.classList.add("esj-helper-customizer");
+    const readingHint = document.createElement("p");
+    readingHint.className = "esj-customizer-reading-hint";
+    readingHint.hidden = true;
+    const readingHintText = readingHint.attachShadow({ mode: "open" });
+    languageSwitch?.after(readingHint);
+    const footer = document.createElement("div");
+    footer.id = "esj-helper-settings";
+    const root = footer.attachShadow({ mode: "open" });
+    root.innerHTML = `
+      <style>
+        :host { display: block; color: #e0e6ec; font: inherit; }
+        p { margin: 0; font-size: 13px; line-height: 1.5; }
+        .version { border-top: 1px solid rgba(255,255,255,.16); padding-top: 12px; font-weight: 600; }
+        .actions {
+          display: flex; align-items: center; gap: 6px; margin: 2px 0;
+          -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+        }
+        .actions button, .actions a {
+          display: inline-flex; align-items: center; box-sizing: border-box;
+          flex: none; padding: 5px 0; min-height: 32px; border: 0; background: none;
+          color: inherit; font: inherit; font-size: 13px; white-space: nowrap; text-decoration: none; cursor: pointer;
+        }
+        .separator { flex: 0 0 1px; height: 13px; background: #c2cdd8; }
+        #check-update { gap: 4px; text-align: left; }
+        .update-action-dot { flex: 0 0 7px; height: 7px; border-radius: 50%; background: #ff5151; }
+        .actions button:hover, .actions a:hover, .result a:hover { text-decoration: underline; }
+        button:focus-visible, a:focus-visible { outline: 2px solid #cfdeed; outline-offset: 3px; }
+        button:disabled { opacity: .6; cursor: wait; }
+        .result { color: #c2cdd8; }
+        .result:not([hidden]) { margin-top: 3px; }
+        .result span { white-space: pre-line; }
+        [hidden] { display: none; }
+        .result a:not([hidden]) { display: inline-block; margin-inline-start: 6px; color: #e5effb; }
+      </style>
+      <p class="version">ESJ Helper V${SCRIPT_VERSION}</p>
+      <div class="actions">
+        <button type="button" id="diagnostics"></button>
+        <span class="separator" aria-hidden="true"></span>
+        <button type="button" id="check-update"><span class="update-label"></span><span class="update-action-dot" aria-hidden="true" hidden></span></button>
+      </div>
+      <div class="actions"><a id="more-settings"></a></div>
+      <p class="result" role="status" hidden>
+        <span></span>
+        <a target="_blank" rel="noopener noreferrer" hidden>查看新版</a>
+      </p>`;
+    panel.appendChild(footer);
+    const diagnostics = root.getElementById("diagnostics");
+    const checkUpdate = root.getElementById("check-update");
+    const moreSettings = root.getElementById("more-settings");
+    moreSettings.href = getSettingsUrl();
+    const updateLabel = checkUpdate.querySelector(".update-label");
+    const updateActionDot = checkUpdate.querySelector(".update-action-dot");
+    const result = root.querySelector(".result");
+    const resultText = result.querySelector("span");
+    const updateLink = result.querySelector("a");
+    const controls = [diagnostics, checkUpdate];
+    let renderResult;
+    let showUpdateLink = false;
+    updates.subscribe(refreshUpdateIndicators);
+    function refreshUpdateIndicators() {
+      const hasUpdate = updates.hasUpdate();
+      const simplified = footer.lang === "zh-Hans";
+      const label = simplified ? "检查更新" : "檢查更新";
+      const notice = simplified ? "[发现新版本]" : "[發現新版本]";
+      updateLabel.textContent = hasUpdate ? label + notice : label;
+      updateDot.hidden = updateActionDot.hidden = !hasUpdate;
+    }
+    function refresh() {
+      const lang = readInterfaceLanguage();
+      const simplified = lang === "zh-Hans";
+      footer.lang = readingHint.lang = lang;
+      diagnostics.textContent = simplified ? "诊断" : "診斷";
+      moreSettings.textContent = translations.moreSettings[Number(simplified)];
+      readingHintText.textContent = simplified ? "简繁转换已由插件接管" : "簡繁轉換已由外掛接管";
+      refreshUpdateIndicators();
+      if (renderResult) resultText.textContent = renderResult(simplified);
+      updateLink.href = updatePageUrl(simplified);
+      updateLink.hidden = !showUpdateLink;
+    }
+    async function runCheck(pending, work) {
+      showUpdateLink = false;
+      renderResult = pending;
+      controls.forEach((control) => {
+        control.disabled = true;
+      });
+      result.hidden = false;
+      refresh();
+      try {
+        renderResult = await work();
+      } finally {
+        refresh();
+        controls.forEach((control) => {
+          control.disabled = false;
+        });
+      }
+    }
+    diagnostics.addEventListener("click", () => runCheck(
+      (simple) => simple ? "正在诊断…" : "正在診斷…",
+      async () => {
+        const available = await loadOpenCC().then(() => true, () => false);
+        return (simple) => simple ? `网页注入已加载
+OpenCC依赖库${available ? "已加载" : "加载失败"}` : `網頁注入已載入
+OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
+      }
+    ));
+    checkUpdate.addEventListener("click", () => runCheck(
+      (simple) => updatePending[Number(simple)],
+      async () => {
+        const { message, available } = await checkForUpdate(updates);
+        showUpdateLink = available === true;
+        return (simple) => message[Number(simple)];
+      }
+    ));
+    observeInterfaceLanguage(refresh);
+    window.addEventListener("pageshow", updates.autoCheckUpdate);
+    document.addEventListener("visibilitychange", updates.autoCheckUpdate);
+    updates.autoCheckUpdate();
+    return (scope) => {
+      readingHint.hidden = scope === "default";
+    };
   }
 
   // src/ui/dialog-view.js
@@ -1454,7 +1568,10 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     const content = new DOMParser().parseFromString(html, "text/html").querySelector(".forum-content");
     if (!content) return "originalUnknown";
     content.querySelectorAll("script, style, noscript").forEach((node) => node.remove());
-    const sample = content.textContent.slice(0, 6e3);
+    return classifyTextScript(content.textContent, tables);
+  }
+  function classifyTextScript(text, tables) {
+    const sample = text.slice(0, 6e3);
     const kana = sample.match(/[\u3041-\u3096\u30a1-\u30fa]/g)?.length || 0;
     if (kana >= 5 && kana * 4 >= (sample.match(/\p{Script=Han}/gu)?.length || 0)) return "originalUnknown";
     let simplified = 0;
@@ -1470,6 +1587,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     if (minority >= 3 && minority * 4 >= majority) return "originalMixed";
     if (majority < 3 || majority < minority * 3) return "originalUnknown";
     return simplified > traditional ? "originalSimplified" : "originalTraditional";
+  }
+  async function detectTextScript(text) {
+    try {
+      return classifyTextScript(text, await getConversionTables());
+    } catch {
+      return "originalUnknown";
+    }
   }
   var chapterScriptSamples = /* @__PURE__ */ new Map();
   async function detectOriginalScript(chapters) {
@@ -1578,6 +1702,98 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     return { failedChapters };
   }
 
+  // src/conversion/text.js
+  function alignConvertedText(before, after) {
+    const anchors = [[0, 0]];
+    let start = 0;
+    let endBefore = before.length, endAfter = after.length;
+    while (start < endBefore && start < endAfter && before[start] === after[start]) start++;
+    if (start) anchors.push([start, start]);
+    while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
+      endBefore--;
+      endAfter--;
+    }
+    const width = endAfter - start + 1, height = endBefore - start + 1;
+    if (width > 1 && height > 1 && width * height <= 32768) {
+      const common = new Uint16Array(width * height);
+      for (let row = height - 2; row >= 0; row--) {
+        for (let column = width - 2; column >= 0; column--) {
+          const cell = row * width + column;
+          common[cell] = before[start + row] === after[start + column] ? common[cell + width + 1] + 1 : Math.max(common[cell + 1], common[cell + width]);
+        }
+      }
+      for (let row = 0, column = 0; row < height - 1 && column < width - 1; ) {
+        const cell = row * width + column;
+        if (before[start + row] === after[start + column]) {
+          anchors.push([start + ++row, start + ++column]);
+        } else if (common[cell + 1] > common[cell + width]) {
+          column++;
+        } else {
+          row++;
+        }
+      }
+    }
+    anchors.push([endBefore, endAfter], [before.length, after.length]);
+    return anchors;
+  }
+  function convertTextRun(text, convert) {
+    if (text.length === 1) return [convert(text[0])];
+    const parts = text.map((value) => Array.from(convert(value)));
+    const before = parts.flat();
+    const after = Array.from(convert(text.join("")));
+    const anchors = before.length === after.length ? [[0, 0], [before.length, after.length]] : alignConvertedText(before, after);
+    let inputOffset = 0, outputOffset = 0, anchor = 0;
+    return parts.map((part, index) => {
+      inputOffset += part.length;
+      while (anchor + 1 < anchors.length - 1 && inputOffset >= anchors[anchor + 1][0]) anchor++;
+      const [left, leftOut] = anchors[anchor];
+      const [right, rightOut] = anchors[anchor + 1];
+      const boundary = index === text.length - 1 || right === left ? rightOut : leftOut + Math.round((inputOffset - left) * (rightOut - leftOut) / (right - left));
+      const converted = after.slice(outputOffset, boundary).join("");
+      outputOffset = boundary;
+      return converted;
+    });
+  }
+  function chapterTextRuns(element, extraExcluded) {
+    const inline = "a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr";
+    const baseExcluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
+    const excluded2 = extraExcluded ? `${baseExcluded},${extraExcluded}` : baseExcluded;
+    const runs = [];
+    let nodes = [];
+    function flush() {
+      if (nodes.length) runs.push(nodes);
+      nodes = [];
+    }
+    function visit(container) {
+      for (const node of container.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          nodes.push(node);
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          if (node.matches(excluded2)) {
+            flush();
+          } else if (node.matches(inline)) {
+            visit(node);
+          } else {
+            flush();
+            visit(node);
+            flush();
+          }
+        }
+      }
+    }
+    if (!element.matches(excluded2)) visit(element);
+    flush();
+    return runs;
+  }
+  function convertChapterText(element, convert) {
+    for (const nodes of chapterTextRuns(element)) {
+      const values = convertTextRun(nodes.map((node) => node.data), convert);
+      nodes.forEach((node, index) => {
+        node.data = values[index];
+      });
+    }
+  }
+
   // src/export/epub/chapter.js
   var XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
   var XMLNS = "http://www.w3.org/2000/xmlns/";
@@ -1632,88 +1848,6 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       }
       node.remove();
     }
-  }
-  function alignConvertedText(before, after) {
-    const anchors = [[0, 0]];
-    let start = 0;
-    let endBefore = before.length, endAfter = after.length;
-    while (start < endBefore && start < endAfter && before[start] === after[start]) start++;
-    if (start) anchors.push([start, start]);
-    while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
-      endBefore--;
-      endAfter--;
-    }
-    const width = endAfter - start + 1, height = endBefore - start + 1;
-    if (width > 1 && height > 1 && width * height <= 32768) {
-      const common = new Uint16Array(width * height);
-      for (let row = height - 2; row >= 0; row--) {
-        for (let column = width - 2; column >= 0; column--) {
-          const cell = row * width + column;
-          common[cell] = before[start + row] === after[start + column] ? common[cell + width + 1] + 1 : Math.max(common[cell + 1], common[cell + width]);
-        }
-      }
-      for (let row = 0, column = 0; row < height - 1 && column < width - 1; ) {
-        const cell = row * width + column;
-        if (before[start + row] === after[start + column]) {
-          anchors.push([start + ++row, start + ++column]);
-        } else if (common[cell + 1] > common[cell + width]) {
-          column++;
-        } else {
-          row++;
-        }
-      }
-    }
-    anchors.push([endBefore, endAfter], [before.length, after.length]);
-    return anchors;
-  }
-  function convertInlineText(nodes, convert) {
-    if (!nodes.length) return;
-    if (nodes.length === 1) {
-      nodes[0].data = convert(nodes[0].data);
-      return;
-    }
-    const parts = nodes.map((node) => Array.from(convert(node.data)));
-    const before = parts.flat();
-    const after = Array.from(convert(nodes.map((node) => node.data).join("")));
-    const anchors = before.length === after.length ? [[0, 0], [before.length, after.length]] : alignConvertedText(before, after);
-    let inputOffset = 0, outputOffset = 0, anchor = 0;
-    for (const [index, node] of nodes.entries()) {
-      inputOffset += parts[index].length;
-      while (anchor + 1 < anchors.length - 1 && inputOffset >= anchors[anchor + 1][0]) anchor++;
-      const [left, leftOut] = anchors[anchor];
-      const [right, rightOut] = anchors[anchor + 1];
-      const boundary = index === nodes.length - 1 || right === left ? rightOut : leftOut + Math.round((inputOffset - left) * (rightOut - leftOut) / (right - left));
-      node.data = after.slice(outputOffset, boundary).join("");
-      outputOffset = boundary;
-    }
-  }
-  function convertChapterText(element, convert) {
-    const inline = "a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr";
-    const excluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
-    const nodes = [];
-    function flush() {
-      convertInlineText(nodes, convert);
-      nodes.length = 0;
-    }
-    function visit(container) {
-      for (const node of container.childNodes) {
-        if (node.nodeType === Node.TEXT_NODE) {
-          nodes.push(node);
-        } else if (node.nodeType === Node.ELEMENT_NODE) {
-          if (node.matches(excluded)) {
-            flush();
-          } else if (node.matches(inline)) {
-            visit(node);
-          } else {
-            flush();
-            visit(node);
-            flush();
-          }
-        }
-      }
-    }
-    if (!element.matches(excluded)) visit(element);
-    flush();
   }
   function parseHtml(html, imgCounter, imgMap, convert) {
     const doc = new DOMParser().parseFromString(html, "text/html");
@@ -2575,12 +2709,237 @@ ${navPoints}  </navMap>
     });
   }
 
+  // src/site/page-text.js
+  var excluded = [
+    "input",
+    "textarea",
+    '[contenteditable]:not([contenteditable="false"])',
+    "noscript",
+    "#esj-helper-settings",
+    "#esj-helper-settings-page",
+    "#esj-download-panel",
+    "#esj-download-trigger",
+    ".esj-helper-settings-link",
+    ".esj-footer-settings-link"
+  ].join(",");
+  var hasChinese = /\p{Script=Han}/u;
+  async function readNativeTextSources(readPage, encoding) {
+    if (encoding !== "1" && encoding !== "2") return;
+    const [page, tables] = await Promise.all([readPage(), getConversionTables()]);
+    const table = encoding === "1" ? tables.simplified : tables.traditional;
+    const sources = /* @__PURE__ */ new Map();
+    for (const nodes of chapterTextRuns(page.body, excluded)) {
+      const text = nodes.map((node) => node.data);
+      if (!text.some((value) => hasChinese.test(value))) continue;
+      const display = text.map((value) => Array.from(value, (char) => table.get(char) ?? char).join(""));
+      const key = JSON.stringify(display);
+      if (!sources.has(key)) sources.set(key, text);
+      else if (JSON.stringify(sources.get(key)) !== JSON.stringify(text)) sources.set(key, null);
+    }
+    return sources;
+  }
+  function preparePageTextChanges(body, convert, sources) {
+    const changes = [];
+    for (const nodes of chapterTextRuns(body, excluded)) {
+      const text = nodes.map((node) => node.data);
+      if (!text.some((value) => hasChinese.test(value))) continue;
+      const original = sources?.get(JSON.stringify(text)) ?? text;
+      const values = convertTextRun(original, convert);
+      for (const [index, node] of nodes.entries()) {
+        if (node.data !== values[index]) changes.push({ node, before: node.data, after: values[index] });
+      }
+    }
+    return changes;
+  }
+
+  // src/site/reading.js
+  var chapterBodySelector = ".offcanvas-wrapper .forum-content";
+  var socialShortcut = '.discord, .qq, a[href*="discord.gg/"], a[href*="discord.com/invite/"], a[href*="qq.com/"], a[href^="mqqapi:"]';
+  function markSocialShortcuts() {
+    for (const item of document.querySelectorAll(".navbar .toolbar .tools > *")) {
+      if (item.matches(socialShortcut) || item.querySelector(":scope > a")?.matches(socialShortcut)) {
+        item.classList.add("esj-community-shortcut");
+      }
+    }
+  }
+  function isNovelChapter() {
+    const bookId = /^\/forum\/(\d+)\/\d+\.html$/.exec(location.pathname)?.[1];
+    const book = document.querySelector(".offcanvas-wrapper .entry-navigation a.view-all[href]");
+    return Boolean(bookId && book?.pathname === `/detail/${bookId}.html`);
+  }
+  async function fetchOriginalPage() {
+    const url = new URL(location.pathname + location.search, location.origin);
+    return readResponse(url, { credentials: "same-origin" }, SAMPLE_TIMEOUT, async (response) => {
+      if (response.url && new URL(response.url).pathname !== url.pathname) throw new Error("Unexpected page URL");
+      return new DOMParser().parseFromString(await response.text(), "text/html");
+    });
+  }
+  function prepareTextChanges(body, original, convert) {
+    const translated = convert ? original.cloneNode(true) : original;
+    if (convert) convertChapterText(translated, convert);
+    const liveRuns = chapterTextRuns(body);
+    const outputRuns = chapterTextRuns(translated);
+    if (liveRuns.length !== outputRuns.length) throw new Error("Chapter text structure changed");
+    const changes = [];
+    for (const [index, live] of liveRuns.entries()) {
+      const output = outputRuns[index];
+      if (live.length !== output.length) throw new Error("Chapter text structure changed");
+      for (const [offset, node] of live.entries()) {
+        const converted = output[offset];
+        if (node.parentElement.localName !== converted.parentElement.localName) throw new Error("Chapter text structure changed");
+        if (node.data !== converted.data) changes.push({ node, before: node.data, after: converted.data });
+      }
+    }
+    return changes;
+  }
+  function mountOnlineReading(pageTitle, setReadingScope) {
+    const isChapter = isNovelChapter();
+    const chapter = isChapter ? document.querySelector(chapterBodySelector) : null;
+    const body = chapter?.querySelector("#oops") ? null : chapter;
+    const hasNovelComments = isChapter || Boolean(document.querySelector(".offcanvas-wrapper .book-detail"));
+    const css = document.createElement("style");
+    css.textContent = `
+    body.esj-hide-novel-comments > .offcanvas-wrapper :is(
+      #reply, .commentEditor, .comments-section, #page-selection-top, #page-selection-bottom, a[href="#reply"], a[href="#comments"]
+    ),
+    body.esj-hide-community-shortcuts .navbar .toolbar .esj-community-shortcut {
+      display: none !important;
+    }
+  `;
+    document.head.append(css);
+    markSocialShortcuts();
+    let preferences = defaultPreferences;
+    let originalPage;
+    let originalBody;
+    let readingKey;
+    let revision = 0;
+    let changes = [];
+    function restoreText() {
+      for (const { node, before, after } of changes) {
+        if (node.data === after) node.data = before;
+      }
+      changes = [];
+    }
+    function getOriginalPage() {
+      originalPage || (originalPage = fetchOriginalPage().catch((error) => {
+        originalPage = void 0;
+        throw error;
+      }));
+      return originalPage;
+    }
+    function getOriginalBody() {
+      originalBody || (originalBody = activeSiteEncoding() === "0" ? Promise.resolve(body.cloneNode(true)) : getOriginalPage().then((page) => {
+        const original = page.querySelector(chapterBodySelector);
+        if (!original || original.querySelector("#oops")) throw new Error("Original chapter unavailable");
+        return original;
+      }).catch((error) => {
+        originalBody = void 0;
+        throw error;
+      }));
+      return originalBody;
+    }
+    async function updateReading() {
+      const { readingScope, readingMode, readingScript, readingIdioms } = preferences;
+      const encoding = activeSiteEncoding();
+      const key = `${readingScope}:${readingMode}:${readingScript}:${encoding}:${readingIdioms}`;
+      if (readingKey === key) return;
+      readingKey = key;
+      const request = ++revision;
+      restoreText();
+      if (readingScope !== "site") pageTitle.setConverter(void 0);
+      if (readingScope === "default" || readingScope === "chapter" && !body?.isConnected) return;
+      try {
+        if (readingScope === "site") {
+          const [convert, sources] = await Promise.all([
+            getOpenCCConverter(readingScript, readingIdioms),
+            readNativeTextSources(getOriginalPage, encoding).catch(() => void 0)
+          ]);
+          if (request !== revision) return;
+          changes = preparePageTextChanges(document.body, convert, sources);
+          pageTitle.setConverter(convert);
+        } else {
+          const original = await getOriginalBody();
+          if (request !== revision) return;
+          let needsConversion = true;
+          if (readingMode === "auto") {
+            const detected = await detectTextScript(original.textContent);
+            if (request !== revision || !["originalSimplified", "originalTraditional"].includes(detected)) return;
+            const originalScript = detected === "originalSimplified" ? "simplified" : "traditional";
+            needsConversion = originalScript !== readingScript;
+          }
+          const convert = needsConversion ? await getOpenCCConverter(readingScript, readingIdioms) : null;
+          if (request !== revision || !body.isConnected) return;
+          changes = prepareTextChanges(body, original, convert);
+        }
+        for (const { node, after } of changes) node.data = after;
+      } catch (error) {
+        if (request !== revision) return;
+        readingKey = void 0;
+        pageTitle.setConverter(void 0);
+        console.warn("ESJ Helper: online reading conversion unavailable", error);
+      }
+    }
+    async function refreshPreferences() {
+      preferences = await readPreferences();
+      setReadingScope?.(preferences.readingScope);
+      document.body.classList.toggle("esj-hide-novel-comments", hasNovelComments && preferences.hideComments);
+      document.body.classList.toggle("esj-hide-community-shortcuts", preferences.hideSocialIcons);
+      void updateReading();
+    }
+    document.querySelector(".customizer-text-switch")?.addEventListener("click", (event) => {
+      if (!event.target.closest?.(".trans[data-encode]") || preferences.readingScope === "default") return;
+      revision++;
+      readingKey = void 0;
+      restoreText();
+      setTimeout(updateReading, 0);
+    }, true);
+    observeInterfaceLanguage(updateReading);
+    observePreferenceChanges(refreshPreferences);
+    window.addEventListener("pageshow", refreshPreferences);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void refreshPreferences();
+    });
+    void refreshPreferences();
+  }
+
+  // src/site/page-title.js
+  function createPageTitle() {
+    let original = document.title;
+    let rendered = original;
+    let viewTitle;
+    let convert;
+    function render() {
+      if (document.title !== rendered) original = document.title;
+      let title = viewTitle ?? original;
+      try {
+        if (viewTitle === void 0 && convert) title = convert(original);
+      } catch {
+      }
+      rendered = title;
+      if (document.title !== rendered) document.title = rendered;
+    }
+    const element = document.querySelector("title");
+    if (element) new MutationObserver(render).observe(element, { childList: true, characterData: true, subtree: true });
+    return {
+      setViewTitle(title) {
+        viewTitle = title;
+        render();
+      },
+      setConverter(converter) {
+        convert = converter;
+        render();
+      }
+    };
+  }
+
   // src/main.js
   function main() {
     restoreSiteLanguage();
     const updates = createUpdateChecker();
-    mountSettingsFooter(updates);
-    mountSettingsPage(updates);
+    const pageTitle = createPageTitle();
+    const setReadingScope = mountSettingsFooter(updates);
+    mountSettingsPage(updates, pageTitle);
+    mountOnlineReading(pageTitle, setReadingScope);
     if (!location.pathname.startsWith("/detail/")) return;
     const actions = document.querySelector(".book-detail .sp-buttons");
     if (!actions) return;

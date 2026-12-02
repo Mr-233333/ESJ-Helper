@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
 // @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
 // @namespace    https://github.com/Mr-233333/ESJ-Helper
-// @version      2.5.1-alpha.3
+// @version      2.5.1-alpha.4
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
@@ -172,7 +172,7 @@
   }
 
   // src/updates.js
-  var SCRIPT_VERSION = "2.5.1-alpha.3";
+  var SCRIPT_VERSION = "2.5.1-alpha.4";
   var RELEASE_META_URL = "https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js";
   var UPDATE_CACHE_KEY = "esj-helper-release-check";
   var UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -1067,7 +1067,7 @@
     const panel = document.querySelector(".customizer .customizer-body");
     const toggle = panel?.parentElement.querySelector(".customizer-toggle");
     if (!toggle || document.getElementById("esj-helper-settings")) return;
-    const languageSwitch = panel.querySelector(".customizer-text-switch");
+    const languageSwitch = panel.querySelector(".customizer-text-switch > .trans[data-encode]")?.parentElement;
     const updateDot = document.createElement("span");
     updateDot.className = "esj-helper-update-dot";
     updateDot.hidden = true;
@@ -1082,6 +1082,13 @@
         max-height: calc(100dvh - 85px);
         overflow-y: auto;
       }
+      .esj-helper-customizer .esj-customizer-reading-hint {
+        margin: -8px 0 12px;
+        color: #c2cdd8;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .esj-helper-customizer .esj-customizer-reading-hint[hidden] { display: none; }
       .customizer-toggle > .esj-helper-update-dot:not([hidden]) {
         position: absolute;
         top: 8px;
@@ -1097,6 +1104,11 @@
     `;
     document.head.appendChild(panelStyle);
     panel.classList.add("esj-helper-customizer");
+    const readingHint = document.createElement("p");
+    readingHint.className = "esj-customizer-reading-hint";
+    readingHint.hidden = true;
+    const readingHintText = readingHint.attachShadow({ mode: "open" });
+    languageSwitch?.after(readingHint);
     const footer = document.createElement("div");
     footer.id = "esj-helper-settings";
     const root = footer.attachShadow({ mode: "open" });
@@ -1104,7 +1116,6 @@
       <style>
         :host { display: block; color: #e0e6ec; font: inherit; }
         p { margin: 0; font-size: 13px; line-height: 1.5; }
-        .reading-hint { margin: -8px 0 12px; color: #c2cdd8; }
         .version { border-top: 1px solid rgba(255,255,255,.16); padding-top: 12px; font-weight: 600; }
         .actions {
           display: flex; align-items: center; gap: 6px; margin: 2px 0;
@@ -1127,7 +1138,6 @@
         [hidden] { display: none; }
         .result a:not([hidden]) { display: inline-block; margin-inline-start: 6px; color: #e5effb; }
       </style>
-      <p class="reading-hint" hidden></p>
       <p class="version">ESJ Helper V${SCRIPT_VERSION}</p>
       <div class="actions">
         <button type="button" id="diagnostics"></button>
@@ -1143,7 +1153,6 @@
     const diagnostics = root.getElementById("diagnostics");
     const checkUpdate = root.getElementById("check-update");
     const moreSettings = root.getElementById("more-settings");
-    const readingHint = root.querySelector(".reading-hint");
     moreSettings.href = getSettingsUrl();
     const updateLabel = checkUpdate.querySelector(".update-label");
     const updateActionDot = checkUpdate.querySelector(".update-action-dot");
@@ -1165,10 +1174,10 @@
     function refresh() {
       const lang = readInterfaceLanguage();
       const simplified = lang === "zh-Hans";
-      footer.lang = lang;
+      footer.lang = readingHint.lang = lang;
       diagnostics.textContent = simplified ? "诊断" : "診斷";
       moreSettings.textContent = translations.moreSettings[Number(simplified)];
-      readingHint.textContent = simplified ? "简繁转换已由插件接管" : "簡繁轉換已由外掛接管";
+      readingHintText.textContent = simplified ? "简繁转换已由插件接管" : "簡繁轉換已由外掛接管";
       refreshUpdateIndicators();
       if (renderResult) resultText.textContent = renderResult(simplified);
       updateLink.href = updatePageUrl(simplified);
@@ -1213,7 +1222,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     document.addEventListener("visibilitychange", updates.autoCheckUpdate);
     updates.autoCheckUpdate();
     return (scope) => {
-      readingHint.hidden = !languageSwitch || scope === "default";
+      readingHint.hidden = scope === "default";
     };
   }
 
