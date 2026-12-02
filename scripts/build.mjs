@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
-const prereleaseVersions = { '--alpha': '2.4.3-alpha.6', '--beta': '2.4.3-beta.3' };
+const prereleaseVersions = { '--alpha': '2.6.0-alpha.1', '--beta': '2.4.3-beta.3' };
 const prereleaseVersion = args.length === 1 && Object.hasOwn(prereleaseVersions, args[0]) ? prereleaseVersions[args[0]] : null;
 if (args.length && !prereleaseVersion) throw new Error('Usage: node scripts/build.mjs [--alpha|--beta]');
 

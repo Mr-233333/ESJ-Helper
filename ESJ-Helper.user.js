@@ -514,7 +514,12 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     exportMode: "default",
     script: "original",
     engine: "site",
-    idioms: false
+    idioms: false,
+    hideComments: false,
+    hideSocialIcons: false,
+    readingMode: "default",
+    readingScript: "interface",
+    readingIdioms: false
   });
   function userscriptStorage() {
     if (typeof GM !== "undefined" && typeof GM?.getValue === "function" && typeof GM?.setValue === "function") {
@@ -525,6 +530,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     }
   }
   var sharedStorage = userscriptStorage();
+  var preferenceChanges = new EventTarget();
   var hasSharedPreferenceStorage = Boolean(sharedStorage);
   var unsavedPreferences;
   var preferenceQueue = Promise.resolve();
@@ -544,7 +550,12 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         exportMode: ["override", "auto"].includes(data.exportMode) ? data.exportMode : defaultPreferences.exportMode,
         script: ["simplified", "traditional"].includes(data.script) ? data.script : defaultPreferences.script,
         engine: data.engine === "opencc" ? "opencc" : defaultPreferences.engine,
-        idioms: data.idioms === true
+        idioms: data.idioms === true,
+        hideComments: data.hideComments === true,
+        hideSocialIcons: data.hideSocialIcons === true,
+        readingMode: ["override", "auto"].includes(data.readingMode) ? data.readingMode : defaultPreferences.readingMode,
+        readingScript: ["simplified", "traditional"].includes(data.readingScript) ? data.readingScript : defaultPreferences.readingScript,
+        readingIdioms: data.readingIdioms === true
       };
     } catch {
       return null;
@@ -585,7 +596,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         unsavedPreferences = preferences;
         return "temporary";
       }
+    }).then((status) => {
+      preferenceChanges.dispatchEvent(new Event("change"));
+      return status;
     });
+  }
+  function observePreferenceChanges(refresh) {
+    preferenceChanges.addEventListener("change", refresh);
   }
 
   // src/ui/messages.js
@@ -658,6 +675,15 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     exportLanguage: ["匯出語言", "导出语言"],
     readingSection: ["線上閱讀", "在线阅读"],
     readingMode: ["閱讀轉換模式", "阅读转换模式"],
+    hideComments: ["隱藏留言區", "屏蔽评论区"],
+    hideCommentsHint: ["隱藏小說詳情頁與章節頁的留言和回應表單。", "隐藏小说详情页和章节页的评论及回复表单。"],
+    hideSocialIcons: ["隱藏 Discord／QQ 圖示", "屏蔽 Discord／QQ 图标"],
+    hideSocialIconsHint: ["隱藏網站頂欄的 Discord 與 QQ 入口。", "隐藏网站顶栏的 Discord 和 QQ 入口。"],
+    readingLanguage: ["閱讀語言", "阅读语言"],
+    followSite: ["跟隨網站", "跟随网站"],
+    readingDefaultHint: ["使用網站原有的簡繁轉換。", "使用网站原有的简繁转换。"],
+    readingAutoHint: ["章節原文與網站目前的簡繁不同時，用 OpenCC 轉換正文。", "章节原文与网站当前的简繁不同时，用 OpenCC 转换正文。"],
+    readingOverrideHint: ["用 OpenCC 將每章正文轉為下方設定的語言。", "用 OpenCC 将每章正文转为下方设置的语言。"],
     networkSection: ["網路效能", "网络性能"],
     speed: ["下載速度", "下载速度"],
     economy: ["省資源", "省资源"],
@@ -732,13 +758,43 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
         </form>
       </div>
     </section>
-    <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-reading-heading">
+    <section class="card esj-settings-card" aria-labelledby="esj-reading-heading">
       <div class="card-header"><h2 class="h6" id="esj-reading-heading" data-label="readingSection"></h2></div>
       <div class="card-body">
-        <fieldset aria-label="" data-reading-modes disabled>
-          <div class="esj-setting-modes">${modeOptions("readingMode")}</div>
-        </fieldset>
-        <p class="esj-setting-hint mb-0" data-label="unavailable"></p>
+        <form id="esj-reading-preferences">
+          <fieldset data-preference-fields disabled>
+            <div class="esj-setting-options esj-embed-options">
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="hideComments"></strong><small data-label="hideCommentsHint"></small></span>
+                <input name="hideComments" class="esj-setting-switch" type="checkbox" role="switch">
+              </label>
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="hideSocialIcons"></strong><small data-label="hideSocialIconsHint"></small></span>
+                <input name="hideSocialIcons" class="esj-setting-switch" type="checkbox" role="switch">
+              </label>
+            </div>
+            <fieldset class="esj-reading-choices" aria-describedby="esj-reading-mode-hint">
+              <legend data-label="readingMode"></legend>
+              <div class="esj-setting-modes">${modeOptions("readingMode")}</div>
+              <p class="esj-setting-hint" id="esj-reading-mode-hint"></p>
+              <fieldset class="esj-setting-options" data-reading-options>
+                <label class="esj-setting-row">
+                  <span data-label="readingLanguage"></span>
+                  <select class="form-control" name="readingScript">
+                    <option value="interface" data-label="followSite"></option>
+                    <option value="simplified" data-label="simplified"></option>
+                    <option value="traditional" data-label="traditional"></option>
+                  </select>
+                </label>
+                <label class="esj-setting-row">
+                  <span data-label="convertIdioms"></span>
+                  <input name="readingIdioms" class="esj-setting-switch" type="checkbox" role="switch">
+                </label>
+              </fieldset>
+            </fieldset>
+          </fieldset>
+          <p class="esj-setting-hint" role="status" data-save-status></p>
+        </form>
       </div>
     </section>
     <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-network-heading">
@@ -784,10 +840,14 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     </dialog>`;
     const form = container.querySelector("#esj-export-preferences");
     const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
-    const preferenceFields = form.querySelector("[data-preference-fields]");
+    const readingForm = container.querySelector("#esj-reading-preferences");
+    const { hideComments, hideSocialIcons, readingMode, readingScript, readingIdioms } = readingForm.elements;
+    const preferenceFields = container.querySelectorAll("[data-preference-fields]");
     const modeHint = form.querySelector("#esj-export-mode-hint");
     const options = form.querySelector("[data-option-group]");
-    const saveStatus = form.querySelector("[data-save-status]");
+    const readingHint = readingForm.querySelector("#esj-reading-mode-hint");
+    const readingOptions = readingForm.querySelector("[data-reading-options]");
+    let saveStatus = form.querySelector("[data-save-status]");
     const resetStatus = container.querySelector("[data-reset-status]");
     const resetButton = container.querySelector("[data-reset-preferences]");
     const resetDialog = container.querySelector(".esj-reset-dialog");
@@ -801,12 +861,18 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     let loadRevision = 0;
     let saveRevision = 0;
     let updateMessage;
-    function refreshExportOptions() {
+    function refreshOptions() {
       const original = script.value === "original";
       options.disabled = exportMode.value === "default";
       engine.disabled = original;
       idioms.closest("[data-idioms-row]").hidden = engine.value !== "opencc" || original;
       modeHint.textContent = labels[exportMode.value + "Hint"][languageIndex];
+      readingOptions.disabled = readingMode.value === "default";
+      readingHint.textContent = labels[{
+        default: "readingDefaultHint",
+        auto: "readingAutoHint",
+        override: "readingOverrideHint"
+      }[readingMode.value]][languageIndex];
     }
     function refreshPreferenceStatus() {
       saveStatus.textContent = labels[saveMessage]?.[languageIndex] ?? "";
@@ -823,17 +889,26 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       else saveMessage = message;
       refreshPreferenceStatus();
     }
-    form.addEventListener("change", () => {
+    function saveForm(event) {
+      saveStatus.textContent = "";
+      saveStatus = event.currentTarget.querySelector("[data-save-status]");
       void persistPreferences({
         embedSynopsis: embedSynopsis.checked,
         embedContents: embedContents.checked,
         exportMode: exportMode.value,
         script: script.value,
         engine: engine.value,
-        idioms: idioms.checked
+        idioms: idioms.checked,
+        hideComments: hideComments.checked,
+        hideSocialIcons: hideSocialIcons.checked,
+        readingMode: readingMode.value,
+        readingScript: readingScript.value,
+        readingIdioms: readingIdioms.checked
       });
-      refreshExportOptions();
-    });
+      refreshOptions();
+    }
+    form.addEventListener("change", saveForm);
+    readingForm.addEventListener("change", saveForm);
     function refreshUpdateResult() {
       updateStatus.textContent = updateMessage?.message[languageIndex] ?? "";
       updateLink.href = updatePageUrl(languageIndex === 1);
@@ -855,7 +930,12 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       script.value = preferences.script;
       engine.value = preferences.engine;
       idioms.checked = preferences.idioms;
-      refreshExportOptions();
+      hideComments.checked = preferences.hideComments;
+      hideSocialIcons.checked = preferences.hideSocialIcons;
+      readingMode.value = preferences.readingMode;
+      readingScript.value = preferences.readingScript;
+      readingIdioms.checked = preferences.readingIdioms;
+      refreshOptions();
     }
     resetButton.addEventListener("click", () => {
       resetDialog.showModal();
@@ -870,18 +950,19 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     });
     async function loadPreferences() {
       const revision = ++loadRevision;
-      preferenceFields.disabled = resetButton.disabled = true;
+      resetButton.disabled = true;
+      for (const fieldset of preferenceFields) fieldset.disabled = true;
       const preferences = await readPreferences();
       if (revision !== loadRevision) return;
       applyPreferences(preferences);
-      preferenceFields.disabled = resetButton.disabled = false;
+      resetButton.disabled = false;
+      for (const fieldset of preferenceFields) fieldset.disabled = false;
     }
     observeInterfaceLanguage(() => {
       languageIndex = readInterfaceLanguage() === "zh-Hans" ? 1 : 0;
       for (const node of container.querySelectorAll("[data-label]")) node.textContent = labels[node.dataset.label][languageIndex];
       options.setAttribute("aria-label", labels.exportPreferences[languageIndex]);
-      container.querySelector("[data-reading-modes]").setAttribute("aria-label", labels.readingMode[languageIndex]);
-      refreshExportOptions();
+      refreshOptions();
       refreshPreferenceStatus();
       refreshUpdateResult();
     });
@@ -1007,7 +1088,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
     #${settingsPageId} .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
-    #${settingsPageId} .esj-export-choices legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
+    #${settingsPageId} :is(.esj-export-choices, .esj-reading-choices) legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
     #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
@@ -1454,7 +1535,10 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     const content = new DOMParser().parseFromString(html, "text/html").querySelector(".forum-content");
     if (!content) return "originalUnknown";
     content.querySelectorAll("script, style, noscript").forEach((node) => node.remove());
-    const sample = content.textContent.slice(0, 6e3);
+    return classifyTextScript(content.textContent, tables);
+  }
+  function classifyTextScript(text, tables) {
+    const sample = text.slice(0, 6e3);
     const kana = sample.match(/[\u3041-\u3096\u30a1-\u30fa]/g)?.length || 0;
     if (kana >= 5 && kana * 4 >= (sample.match(/\p{Script=Han}/gu)?.length || 0)) return "originalUnknown";
     let simplified = 0;
@@ -1470,6 +1554,13 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     if (minority >= 3 && minority * 4 >= majority) return "originalMixed";
     if (majority < 3 || majority < minority * 3) return "originalUnknown";
     return simplified > traditional ? "originalSimplified" : "originalTraditional";
+  }
+  async function detectTextScript(text) {
+    try {
+      return classifyTextScript(text, await getConversionTables());
+    } catch {
+      return "originalUnknown";
+    }
   }
   var chapterScriptSamples = /* @__PURE__ */ new Map();
   async function detectOriginalScript(chapters) {
@@ -1578,61 +1669,7 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     return { failedChapters };
   }
 
-  // src/export/epub/chapter.js
-  var XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
-  var XMLNS = "http://www.w3.org/2000/xmlns/";
-  function chapterHtml(element) {
-    for (const node of element.querySelectorAll("*")) {
-      if (!XML_NAME.test(node.localName)) {
-        node.replaceWith(...node.childNodes);
-        continue;
-      }
-      for (const attr of Array.from(node.attributes)) {
-        if (!XML_NAME.test(attr.localName) || attr.name === "xmlns" || attr.namespaceURI === XMLNS) {
-          node.removeAttributeNode(attr);
-        }
-      }
-    }
-    const doc = element.ownerDocument;
-    const comments = doc.createTreeWalker(element, NodeFilter.SHOW_COMMENT);
-    for (let comment = comments.nextNode(); comment; ) {
-      const next = comments.nextNode();
-      comment.remove();
-      comment = next;
-    }
-    for (const rule of element.querySelectorAll("hr")) {
-      if (rule.parentElement.matches("em,strong,b,i,s,span,a,p")) {
-        const separator = doc.createElement("span");
-        separator.setAttribute("role", "separator");
-        separator.style.cssText = "display:block;border-top:1px solid";
-        rule.replaceWith(separator);
-      }
-    }
-    trimChapterEnd(element);
-    const chapter = doc.createElement("div");
-    chapter.className = "chapter";
-    while (element.firstChild) chapter.appendChild(element.firstChild);
-    return new XMLSerializer().serializeToString(chapter).replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "");
-  }
-  function trimChapterEnd(container) {
-    while (container.lastChild) {
-      const node = container.lastChild;
-      if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.data.replace(/[\s\u200b]+$/, "");
-        if (text) {
-          node.data = text;
-          return;
-        }
-      } else if (node.nodeType === Node.ELEMENT_NODE) {
-        if (!node.matches("br,p,div,span,b,strong,i,em,u,s,sub,sup,font,center,blockquote,section,article")) return;
-        trimChapterEnd(node);
-        if (node.hasChildNodes()) return;
-      } else if (node.nodeType !== Node.COMMENT_NODE) {
-        return;
-      }
-      node.remove();
-    }
-  }
+  // src/conversion/text.js
   function alignConvertedText(before, after) {
     const anchors = [[0, 0]];
     let start = 0;
@@ -1687,13 +1724,14 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
       outputOffset = boundary;
     }
   }
-  function convertChapterText(element, convert) {
+  function chapterTextRuns(element) {
     const inline = "a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr";
     const excluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
-    const nodes = [];
+    const runs = [];
+    let nodes = [];
     function flush() {
-      convertInlineText(nodes, convert);
-      nodes.length = 0;
+      if (nodes.length) runs.push(nodes);
+      nodes = [];
     }
     function visit(container) {
       for (const node of container.childNodes) {
@@ -1714,6 +1752,66 @@ OpenCC依賴庫${available ? "已載入" : "載入失敗"}`;
     }
     if (!element.matches(excluded)) visit(element);
     flush();
+    return runs;
+  }
+  function convertChapterText(element, convert) {
+    for (const nodes of chapterTextRuns(element)) convertInlineText(nodes, convert);
+  }
+
+  // src/export/epub/chapter.js
+  var XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
+  var XMLNS = "http://www.w3.org/2000/xmlns/";
+  function chapterHtml(element) {
+    for (const node of element.querySelectorAll("*")) {
+      if (!XML_NAME.test(node.localName)) {
+        node.replaceWith(...node.childNodes);
+        continue;
+      }
+      for (const attr of Array.from(node.attributes)) {
+        if (!XML_NAME.test(attr.localName) || attr.name === "xmlns" || attr.namespaceURI === XMLNS) {
+          node.removeAttributeNode(attr);
+        }
+      }
+    }
+    const doc = element.ownerDocument;
+    const comments = doc.createTreeWalker(element, NodeFilter.SHOW_COMMENT);
+    for (let comment = comments.nextNode(); comment; ) {
+      const next = comments.nextNode();
+      comment.remove();
+      comment = next;
+    }
+    for (const rule of element.querySelectorAll("hr")) {
+      if (rule.parentElement.matches("em,strong,b,i,s,span,a,p")) {
+        const separator = doc.createElement("span");
+        separator.setAttribute("role", "separator");
+        separator.style.cssText = "display:block;border-top:1px solid";
+        rule.replaceWith(separator);
+      }
+    }
+    trimChapterEnd(element);
+    const chapter = doc.createElement("div");
+    chapter.className = "chapter";
+    while (element.firstChild) chapter.appendChild(element.firstChild);
+    return new XMLSerializer().serializeToString(chapter).replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "");
+  }
+  function trimChapterEnd(container) {
+    while (container.lastChild) {
+      const node = container.lastChild;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.data.replace(/[\s\u200b]+$/, "");
+        if (text) {
+          node.data = text;
+          return;
+        }
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (!node.matches("br,p,div,span,b,strong,i,em,u,s,sub,sup,font,center,blockquote,section,article")) return;
+        trimChapterEnd(node);
+        if (node.hasChildNodes()) return;
+      } else if (node.nodeType !== Node.COMMENT_NODE) {
+        return;
+      }
+      node.remove();
+    }
   }
   function parseHtml(html, imgCounter, imgMap, convert) {
     const doc = new DOMParser().parseFromString(html, "text/html");
@@ -2575,12 +2673,143 @@ ${navPoints}  </navMap>
     });
   }
 
+  // src/site/reading.js
+  var chapterBodySelector = ".offcanvas-wrapper .forum-content";
+  var socialShortcut = '.discord, .qq, a[href*="discord.gg/"], a[href*="discord.com/invite/"], a[href*="qq.com/"], a[href^="mqqapi:"]';
+  function markSocialShortcuts() {
+    for (const item of document.querySelectorAll(".navbar .toolbar .tools > *")) {
+      if (item.matches(socialShortcut) || item.querySelector(":scope > a")?.matches(socialShortcut)) {
+        item.classList.add("esj-community-shortcut");
+      }
+    }
+  }
+  function isNovelChapter() {
+    const bookId = /^\/forum\/(\d+)\/\d+\.html$/.exec(location.pathname)?.[1];
+    const book = document.querySelector(".offcanvas-wrapper .entry-navigation a.view-all[href]");
+    return Boolean(bookId && book?.pathname === `/detail/${bookId}.html`);
+  }
+  async function fetchOriginalBody() {
+    const url = new URL(location.pathname + location.search, location.origin);
+    return readResponse(url, { credentials: "same-origin" }, SAMPLE_TIMEOUT, async (response) => {
+      if (response.url && new URL(response.url).pathname !== url.pathname) throw new Error("Unexpected chapter URL");
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const body = doc.querySelector(chapterBodySelector);
+      if (!body || body.querySelector("#oops")) throw new Error("Original chapter unavailable");
+      return body;
+    });
+  }
+  function prepareTextChanges(body, original, convert) {
+    const translated = original.cloneNode(true);
+    convertChapterText(translated, convert);
+    const liveRuns = chapterTextRuns(body);
+    const outputRuns = chapterTextRuns(translated);
+    if (liveRuns.length !== outputRuns.length) throw new Error("Chapter text structure changed");
+    const changes = [];
+    for (const [index, live] of liveRuns.entries()) {
+      const output = outputRuns[index];
+      if (live.length !== output.length) throw new Error("Chapter text structure changed");
+      for (const [offset, node] of live.entries()) {
+        const converted = output[offset];
+        if (node.parentElement.localName !== converted.parentElement.localName) throw new Error("Chapter text structure changed");
+        if (node.data !== converted.data) changes.push({ node, before: node.data, after: converted.data });
+      }
+    }
+    return changes;
+  }
+  function mountOnlineReading() {
+    const isChapter = isNovelChapter();
+    const chapter = isChapter ? document.querySelector(chapterBodySelector) : null;
+    const body = chapter?.querySelector("#oops") ? null : chapter;
+    const hasNovelComments = isChapter || Boolean(document.querySelector(".offcanvas-wrapper .book-detail"));
+    const css = document.createElement("style");
+    css.textContent = `
+    body.esj-hide-novel-comments > .offcanvas-wrapper :is(
+      #reply, .commentEditor, .comments-section, #page-selection-top, #page-selection-bottom, a[href="#reply"], a[href="#comments"]
+    ),
+    body.esj-hide-community-shortcuts .navbar .toolbar .esj-community-shortcut {
+      display: none !important;
+    }
+  `;
+    document.head.append(css);
+    markSocialShortcuts();
+    let preferences = defaultPreferences;
+    let originalBody;
+    let readingKey;
+    let revision = 0;
+    let changes = [];
+    function restoreText() {
+      for (const { node, before, after } of changes) {
+        if (node.data === after) node.data = before;
+      }
+      changes = [];
+    }
+    function getOriginalBody() {
+      originalBody || (originalBody = activeSiteEncoding() === "0" ? Promise.resolve(body.cloneNode(true)) : fetchOriginalBody().catch((error) => {
+        originalBody = void 0;
+        throw error;
+      }));
+      return originalBody;
+    }
+    async function updateChapter() {
+      if (!body?.isConnected) return;
+      const { readingMode, readingScript, readingIdioms } = preferences;
+      const interfaceScript = readInterfaceLanguage() === "zh-Hans" ? "simplified" : "traditional";
+      const target = readingScript === "interface" ? interfaceScript : readingScript;
+      const key = `${readingMode}:${target}:${interfaceScript}:${readingIdioms}`;
+      if (readingKey === key) return;
+      readingKey = key;
+      const request = ++revision;
+      restoreText();
+      if (readingMode === "default") return;
+      try {
+        const original = await getOriginalBody();
+        if (request !== revision) return;
+        if (readingMode === "auto") {
+          const detected = await detectTextScript(original.textContent);
+          const otherScript = interfaceScript === "simplified" ? "originalTraditional" : "originalSimplified";
+          if (request !== revision || detected !== otherScript) return;
+        }
+        const convert = await getOpenCCConverter(target, readingIdioms);
+        if (request !== revision || !body.isConnected) return;
+        changes = prepareTextChanges(body, original, convert);
+        for (const { node, after } of changes) node.data = after;
+      } catch (error) {
+        if (request !== revision) return;
+        readingKey = void 0;
+        console.warn("ESJ Helper: online reading conversion unavailable", error);
+      }
+    }
+    async function refreshPreferences() {
+      preferences = await readPreferences();
+      document.body.classList.toggle("esj-hide-novel-comments", hasNovelComments && preferences.hideComments);
+      document.body.classList.toggle("esj-hide-community-shortcuts", preferences.hideSocialIcons);
+      void updateChapter();
+    }
+    if (body) {
+      document.querySelector(".customizer-text-switch")?.addEventListener("click", (event) => {
+        if (!event.target.closest?.(".trans[data-encode]") || preferences.readingMode === "default") return;
+        revision++;
+        readingKey = void 0;
+        restoreText();
+        setTimeout(updateChapter, 0);
+      }, true);
+      observeInterfaceLanguage(updateChapter);
+    }
+    observePreferenceChanges(refreshPreferences);
+    window.addEventListener("pageshow", refreshPreferences);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void refreshPreferences();
+    });
+    void refreshPreferences();
+  }
+
   // src/main.js
   function main() {
     restoreSiteLanguage();
     const updates = createUpdateChecker();
     mountSettingsFooter(updates);
     mountSettingsPage(updates);
+    mountOnlineReading();
     if (!location.pathname.startsWith("/detail/")) return;
     const actions = document.querySelector(".book-detail .sp-buttons");
     if (!actions) return;

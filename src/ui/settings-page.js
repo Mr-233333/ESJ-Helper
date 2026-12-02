@@ -132,7 +132,7 @@ export function mountSettingsPage(updates) {
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
     #${settingsPageId} .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
-    #${settingsPageId} .esj-export-choices legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
+    #${settingsPageId} :is(.esj-export-choices, .esj-reading-choices) legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
     #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }

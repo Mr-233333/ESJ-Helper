@@ -1,0 +1,151 @@
+import { detectTextScript } from '../conversion/detect.js';
+import { getOpenCCConverter } from '../conversion/opencc.js';
+import { chapterTextRuns, convertChapterText } from '../conversion/text.js';
+import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
+import { defaultPreferences, observePreferenceChanges, readPreferences } from '../preferences.js';
+import { activeSiteEncoding, observeInterfaceLanguage, readInterfaceLanguage } from './language.js';
+
+const chapterBodySelector = '.offcanvas-wrapper .forum-content';
+const socialShortcut = '.discord, .qq, a[href*="discord.gg/"], a[href*="discord.com/invite/"], a[href*="qq.com/"], a[href^="mqqapi:"]';
+
+function markSocialShortcuts() {
+  for (const item of document.querySelectorAll('.navbar .toolbar .tools > *')) {
+    if (item.matches(socialShortcut) || item.querySelector(':scope > a')?.matches(socialShortcut)) {
+      item.classList.add('esj-community-shortcut');
+    }
+  }
+}
+
+function isNovelChapter() {
+  const bookId = /^\/forum\/(\d+)\/\d+\.html$/.exec(location.pathname)?.[1];
+  const book = document.querySelector('.offcanvas-wrapper .entry-navigation a.view-all[href]');
+  return Boolean(bookId && book?.pathname === `/detail/${bookId}.html`);
+}
+
+async function fetchOriginalBody() {
+  const url = new URL(location.pathname + location.search, location.origin);
+  return readResponse(url, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, async response => {
+    if (response.url && new URL(response.url).pathname !== url.pathname) throw new Error('Unexpected chapter URL');
+    const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+    const body = doc.querySelector(chapterBodySelector);
+    if (!body || body.querySelector('#oops')) throw new Error('Original chapter unavailable');
+    return body;
+  });
+}
+
+function prepareTextChanges(body, original, convert) {
+  const translated = original.cloneNode(true);
+  convertChapterText(translated, convert);
+  const liveRuns = chapterTextRuns(body);
+  const outputRuns = chapterTextRuns(translated);
+  if (liveRuns.length !== outputRuns.length) throw new Error('Chapter text structure changed');
+
+  const changes = [];
+  for (const [index, live] of liveRuns.entries()) {
+    const output = outputRuns[index];
+    if (live.length !== output.length) throw new Error('Chapter text structure changed');
+    for (const [offset, node] of live.entries()) {
+      const converted = output[offset];
+      if (node.parentElement.localName !== converted.parentElement.localName) throw new Error('Chapter text structure changed');
+      if (node.data !== converted.data) changes.push({ node, before: node.data, after: converted.data });
+    }
+  }
+  return changes;
+}
+
+export function mountOnlineReading() {
+  const isChapter = isNovelChapter();
+  const chapter = isChapter ? document.querySelector(chapterBodySelector) : null;
+  const body = chapter?.querySelector('#oops') ? null : chapter;
+  const hasNovelComments = isChapter || Boolean(document.querySelector('.offcanvas-wrapper .book-detail'));
+  const css = document.createElement('style');
+  css.textContent = `
+    body.esj-hide-novel-comments > .offcanvas-wrapper :is(
+      #reply, .commentEditor, .comments-section, #page-selection-top, #page-selection-bottom, a[href="#reply"], a[href="#comments"]
+    ),
+    body.esj-hide-community-shortcuts .navbar .toolbar .esj-community-shortcut {
+      display: none !important;
+    }
+  `;
+  document.head.append(css);
+  markSocialShortcuts();
+
+  let preferences = defaultPreferences;
+  let originalBody;
+  let readingKey;
+  let revision = 0;
+  let changes = [];
+
+  function restoreText() {
+    for (const { node, before, after } of changes) {
+      if (node.data === after) node.data = before;
+    }
+    changes = [];
+  }
+
+  function getOriginalBody() {
+    originalBody ||= activeSiteEncoding() === '0'
+      ? Promise.resolve(body.cloneNode(true))
+      : fetchOriginalBody().catch(error => {
+        originalBody = undefined;
+        throw error;
+      });
+    return originalBody;
+  }
+
+  async function updateChapter() {
+    if (!body?.isConnected) return;
+    const { readingMode, readingScript, readingIdioms } = preferences;
+    const interfaceScript = readInterfaceLanguage() === 'zh-Hans' ? 'simplified' : 'traditional';
+    const target = readingScript === 'interface' ? interfaceScript : readingScript;
+    const key = `${readingMode}:${target}:${interfaceScript}:${readingIdioms}`;
+    if (readingKey === key) return;
+    readingKey = key;
+    const request = ++revision;
+    restoreText();
+    if (readingMode === 'default') return;
+
+    try {
+      const original = await getOriginalBody();
+      if (request !== revision) return;
+      if (readingMode === 'auto') {
+        const detected = await detectTextScript(original.textContent);
+        const otherScript = interfaceScript === 'simplified' ? 'originalTraditional' : 'originalSimplified';
+        if (request !== revision || detected !== otherScript) return;
+      }
+      const convert = await getOpenCCConverter(target, readingIdioms);
+      if (request !== revision || !body.isConnected) return;
+      changes = prepareTextChanges(body, original, convert);
+      for (const { node, after } of changes) node.data = after;
+    } catch (error) {
+      if (request !== revision) return;
+      readingKey = undefined;
+      console.warn('ESJ Helper: online reading conversion unavailable', error);
+    }
+  }
+
+  async function refreshPreferences() {
+    preferences = await readPreferences();
+    document.body.classList.toggle('esj-hide-novel-comments', hasNovelComments && preferences.hideComments);
+    document.body.classList.toggle('esj-hide-community-shortcuts', preferences.hideSocialIcons);
+    void updateChapter();
+  }
+
+  if (body) {
+    // 先还原助手改过的文字，让原生齿轮处理自己的正文。
+    document.querySelector('.customizer-text-switch')?.addEventListener('click', event => {
+      if (!event.target.closest?.('.trans[data-encode]') || preferences.readingMode === 'default') return;
+      revision++;
+      readingKey = undefined;
+      restoreText();
+      setTimeout(updateChapter, 0);
+    }, true);
+    observeInterfaceLanguage(updateChapter);
+  }
+  observePreferenceChanges(refreshPreferences);
+  window.addEventListener('pageshow', refreshPreferences);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void refreshPreferences();
+  });
+  void refreshPreferences();
+}

@@ -21,6 +21,15 @@ const labels = {
   exportLanguage: ['匯出語言', '导出语言'],
   readingSection: ['線上閱讀', '在线阅读'],
   readingMode: ['閱讀轉換模式', '阅读转换模式'],
+  hideComments: ['隱藏留言區', '屏蔽评论区'],
+  hideCommentsHint: ['隱藏小說詳情頁與章節頁的留言和回應表單。', '隐藏小说详情页和章节页的评论及回复表单。'],
+  hideSocialIcons: ['隱藏 Discord／QQ 圖示', '屏蔽 Discord／QQ 图标'],
+  hideSocialIconsHint: ['隱藏網站頂欄的 Discord 與 QQ 入口。', '隐藏网站顶栏的 Discord 和 QQ 入口。'],
+  readingLanguage: ['閱讀語言', '阅读语言'],
+  followSite: ['跟隨網站', '跟随网站'],
+  readingDefaultHint: ['使用網站原有的簡繁轉換。', '使用网站原有的简繁转换。'],
+  readingAutoHint: ['章節原文與網站目前的簡繁不同時，用 OpenCC 轉換正文。', '章节原文与网站当前的简繁不同时，用 OpenCC 转换正文。'],
+  readingOverrideHint: ['用 OpenCC 將每章正文轉為下方設定的語言。', '用 OpenCC 将每章正文转为下方设置的语言。'],
   networkSection: ['網路效能', '网络性能'],
   speed: ['下載速度', '下载速度'],
   economy: ['省資源', '省资源'],
@@ -97,13 +106,43 @@ export function mountSettingsControls(container, updates) {
         </form>
       </div>
     </section>
-    <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-reading-heading">
+    <section class="card esj-settings-card" aria-labelledby="esj-reading-heading">
       <div class="card-header"><h2 class="h6" id="esj-reading-heading" data-label="readingSection"></h2></div>
       <div class="card-body">
-        <fieldset aria-label="" data-reading-modes disabled>
-          <div class="esj-setting-modes">${modeOptions('readingMode')}</div>
-        </fieldset>
-        <p class="esj-setting-hint mb-0" data-label="unavailable"></p>
+        <form id="esj-reading-preferences">
+          <fieldset data-preference-fields disabled>
+            <div class="esj-setting-options esj-embed-options">
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="hideComments"></strong><small data-label="hideCommentsHint"></small></span>
+                <input name="hideComments" class="esj-setting-switch" type="checkbox" role="switch">
+              </label>
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="hideSocialIcons"></strong><small data-label="hideSocialIconsHint"></small></span>
+                <input name="hideSocialIcons" class="esj-setting-switch" type="checkbox" role="switch">
+              </label>
+            </div>
+            <fieldset class="esj-reading-choices" aria-describedby="esj-reading-mode-hint">
+              <legend data-label="readingMode"></legend>
+              <div class="esj-setting-modes">${modeOptions('readingMode')}</div>
+              <p class="esj-setting-hint" id="esj-reading-mode-hint"></p>
+              <fieldset class="esj-setting-options" data-reading-options>
+                <label class="esj-setting-row">
+                  <span data-label="readingLanguage"></span>
+                  <select class="form-control" name="readingScript">
+                    <option value="interface" data-label="followSite"></option>
+                    <option value="simplified" data-label="simplified"></option>
+                    <option value="traditional" data-label="traditional"></option>
+                  </select>
+                </label>
+                <label class="esj-setting-row">
+                  <span data-label="convertIdioms"></span>
+                  <input name="readingIdioms" class="esj-setting-switch" type="checkbox" role="switch">
+                </label>
+              </fieldset>
+            </fieldset>
+          </fieldset>
+          <p class="esj-setting-hint" role="status" data-save-status></p>
+        </form>
       </div>
     </section>
     <section class="card esj-settings-card esj-settings-unavailable" aria-labelledby="esj-network-heading">
@@ -150,10 +189,14 @@ export function mountSettingsControls(container, updates) {
 
   const form = container.querySelector('#esj-export-preferences');
   const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
-  const preferenceFields = form.querySelector('[data-preference-fields]');
+  const readingForm = container.querySelector('#esj-reading-preferences');
+  const { hideComments, hideSocialIcons, readingMode, readingScript, readingIdioms } = readingForm.elements;
+  const preferenceFields = container.querySelectorAll('[data-preference-fields]');
   const modeHint = form.querySelector('#esj-export-mode-hint');
   const options = form.querySelector('[data-option-group]');
-  const saveStatus = form.querySelector('[data-save-status]');
+  const readingHint = readingForm.querySelector('#esj-reading-mode-hint');
+  const readingOptions = readingForm.querySelector('[data-reading-options]');
+  let saveStatus = form.querySelector('[data-save-status]');
   const resetStatus = container.querySelector('[data-reset-status]');
   const resetButton = container.querySelector('[data-reset-preferences]');
   const resetDialog = container.querySelector('.esj-reset-dialog');
@@ -168,12 +211,16 @@ export function mountSettingsControls(container, updates) {
   let saveRevision = 0;
   let updateMessage;
 
-  function refreshExportOptions() {
+  function refreshOptions() {
     const original = script.value === 'original';
     options.disabled = exportMode.value === 'default';
     engine.disabled = original;
     idioms.closest('[data-idioms-row]').hidden = engine.value !== 'opencc' || original;
     modeHint.textContent = labels[exportMode.value + 'Hint'][languageIndex];
+    readingOptions.disabled = readingMode.value === 'default';
+    readingHint.textContent = labels[{
+      default: 'readingDefaultHint', auto: 'readingAutoHint', override: 'readingOverrideHint'
+    }[readingMode.value]][languageIndex];
   }
 
   function refreshPreferenceStatus() {
@@ -193,7 +240,9 @@ export function mountSettingsControls(container, updates) {
     refreshPreferenceStatus();
   }
 
-  form.addEventListener('change', () => {
+  function saveForm(event) {
+    saveStatus.textContent = '';
+    saveStatus = event.currentTarget.querySelector('[data-save-status]');
     void persistPreferences({
       embedSynopsis: embedSynopsis.checked,
       embedContents: embedContents.checked,
@@ -201,9 +250,16 @@ export function mountSettingsControls(container, updates) {
       script: script.value,
       engine: engine.value,
       idioms: idioms.checked,
+      hideComments: hideComments.checked,
+      hideSocialIcons: hideSocialIcons.checked,
+      readingMode: readingMode.value,
+      readingScript: readingScript.value,
+      readingIdioms: readingIdioms.checked,
     });
-    refreshExportOptions();
-  });
+    refreshOptions();
+  }
+  form.addEventListener('change', saveForm);
+  readingForm.addEventListener('change', saveForm);
 
   function refreshUpdateResult() {
     updateStatus.textContent = updateMessage?.message[languageIndex] ?? '';
@@ -228,7 +284,12 @@ export function mountSettingsControls(container, updates) {
     script.value = preferences.script;
     engine.value = preferences.engine;
     idioms.checked = preferences.idioms;
-    refreshExportOptions();
+    hideComments.checked = preferences.hideComments;
+    hideSocialIcons.checked = preferences.hideSocialIcons;
+    readingMode.value = preferences.readingMode;
+    readingScript.value = preferences.readingScript;
+    readingIdioms.checked = preferences.readingIdioms;
+    refreshOptions();
   }
 
   resetButton.addEventListener('click', () => {
@@ -246,19 +307,20 @@ export function mountSettingsControls(container, updates) {
 
   async function loadPreferences() {
     const revision = ++loadRevision;
-    preferenceFields.disabled = resetButton.disabled = true;
+    resetButton.disabled = true;
+    for (const fieldset of preferenceFields) fieldset.disabled = true;
     const preferences = await readPreferences();
     if (revision !== loadRevision) return;
     applyPreferences(preferences);
-    preferenceFields.disabled = resetButton.disabled = false;
+    resetButton.disabled = false;
+    for (const fieldset of preferenceFields) fieldset.disabled = false;
   }
 
   observeInterfaceLanguage(() => {
     languageIndex = readInterfaceLanguage() === 'zh-Hans' ? 1 : 0;
     for (const node of container.querySelectorAll('[data-label]')) node.textContent = labels[node.dataset.label][languageIndex];
     options.setAttribute('aria-label', labels.exportPreferences[languageIndex]);
-    container.querySelector('[data-reading-modes]').setAttribute('aria-label', labels.readingMode[languageIndex]);
-    refreshExportOptions();
+    refreshOptions();
     refreshPreferenceStatus();
     refreshUpdateResult();
   });

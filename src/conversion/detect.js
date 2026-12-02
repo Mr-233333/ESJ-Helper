@@ -5,7 +5,11 @@ function classifyChapterScript(html, tables) {
   const content = new DOMParser().parseFromString(html, 'text/html').querySelector('.forum-content');
   if (!content) return 'originalUnknown';
   content.querySelectorAll('script, style, noscript').forEach(node => node.remove());
-  const sample = content.textContent.slice(0, 6000);
+  return classifyTextScript(content.textContent, tables);
+}
+
+function classifyTextScript(text, tables) {
+  const sample = text.slice(0, 6000);
   const kana = sample.match(/[\u3041-\u3096\u30a1-\u30fa]/g)?.length || 0;
   if (kana >= 5 && kana * 4 >= (sample.match(/\p{Script=Han}/gu)?.length || 0)) return 'originalUnknown';
 
@@ -22,6 +26,14 @@ function classifyChapterScript(html, tables) {
   if (minority >= 3 && minority * 4 >= majority) return 'originalMixed';
   if (majority < 3 || majority < minority * 3) return 'originalUnknown';
   return simplified > traditional ? 'originalSimplified' : 'originalTraditional';
+}
+
+export async function detectTextScript(text) {
+  try {
+    return classifyTextScript(text, await getConversionTables());
+  } catch {
+    return 'originalUnknown';
+  }
 }
 
 const chapterScriptSamples = new Map();

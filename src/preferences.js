@@ -7,6 +7,11 @@ export const defaultPreferences = Object.freeze({
   script: 'original',
   engine: 'site',
   idioms: false,
+  hideComments: false,
+  hideSocialIcons: false,
+  readingMode: 'default',
+  readingScript: 'interface',
+  readingIdioms: false,
 });
 
 function userscriptStorage() {
@@ -19,6 +24,7 @@ function userscriptStorage() {
 }
 
 const sharedStorage = userscriptStorage();
+const preferenceChanges = new EventTarget();
 export const hasSharedPreferenceStorage = Boolean(sharedStorage);
 let unsavedPreferences;
 let preferenceQueue = Promise.resolve();
@@ -40,6 +46,11 @@ function parsePreferences(value) {
       script: ['simplified', 'traditional'].includes(data.script) ? data.script : defaultPreferences.script,
       engine: data.engine === 'opencc' ? 'opencc' : defaultPreferences.engine,
       idioms: data.idioms === true,
+      hideComments: data.hideComments === true,
+      hideSocialIcons: data.hideSocialIcons === true,
+      readingMode: ['override', 'auto'].includes(data.readingMode) ? data.readingMode : defaultPreferences.readingMode,
+      readingScript: ['simplified', 'traditional'].includes(data.readingScript) ? data.readingScript : defaultPreferences.readingScript,
+      readingIdioms: data.readingIdioms === true,
     };
   } catch { return null; }
 }
@@ -77,5 +88,12 @@ export function savePreferences(preferences) {
       unsavedPreferences = preferences;
       return 'temporary';
     }
+  }).then(status => {
+    preferenceChanges.dispatchEvent(new Event('change'));
+    return status;
   });
+}
+
+export function observePreferenceChanges(refresh) {
+  preferenceChanges.addEventListener('change', refresh);
 }

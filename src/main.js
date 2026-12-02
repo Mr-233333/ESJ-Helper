@@ -4,12 +4,14 @@ import { mountDownloadDialog } from './ui/dialog.js';
 import { loadOpenCC } from './conversion/opencc.js';
 import { createUpdateChecker } from './updates.js';
 import { restoreSiteLanguage } from './site/language.js';
+import { mountOnlineReading } from './site/reading.js';
 
 function main() {
   restoreSiteLanguage();
   const updates = createUpdateChecker();
   mountSettingsFooter(updates);
   mountSettingsPage(updates);
+  mountOnlineReading();
   if (!location.pathname.startsWith('/detail/')) return;
 
   const actions = document.querySelector('.book-detail .sp-buttons');
