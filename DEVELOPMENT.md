@@ -6,9 +6,10 @@
 npm ci
 npm run build
 npm run build:alpha
+npm run build:beta
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 的当前测试版本是 `2.5.4-alpha.2`，生成 `ESJ-Helper.alpha.user.js`。公开 Pre-release 使用 Beta，通过 `npm run build:beta` 生成 `ESJ-Helper.beta.user.js`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建普通与 Alpha 产物。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 已同步正式版 `2.5.3` 的版本元数据。当前 Pre-release 为 `2.5.4-beta.1`，生成 `ESJ-Helper.beta.user.js`，功能与 `2.5.4-alpha.2` 一致。对应 Alpha 产物 `ESJ-Helper.alpha.user.js` 保留供对照。各产物的元数据和齿轮面板使用同一版本值。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
@@ -23,7 +24,7 @@ npm run build:alpha
 
 ## 安装与手动对照
 
-在测试环境中打开 Alpha 安装链接。2.5.0 起使用 GitHub 仓库地址作为命名空间。安装前核对候选脚本的名称和命名空间，管理器可能把旧标识和新标识识别为两份脚本。每次只启用一个版本。Safari Userscripts 4.x 按文件名保存脚本偏好，换版本时覆盖同名文件可以延续偏好。切回基准时重新安装标签中的脚本。[安装当前 dev Alpha](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
+在测试环境中安装候选脚本。2.5.0 起使用 GitHub 仓库地址作为命名空间。安装前核对候选脚本的名称和命名空间，管理器可能把旧标识和新标识识别为两份脚本。每次只启用一个版本。Safari Userscripts 4.x 按文件名保存脚本偏好，换版本时覆盖同名文件可以延续偏好。切回基准时重新安装标签中的脚本。[安装 Beta 1](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.5.4-beta.1/ESJ-Helper.beta.user.js) · [安装 Alpha 2 对照版](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.5.4-beta.1/ESJ-Helper.alpha.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
 
 用慢速网络打开书籍详情页，核对齿轮和下载入口出现后可以正常使用。选择站点简体或繁体后打开另一页，再用浏览器返回，确认语言、齿轮提示和设置页路由保持正常，页面只保有一套助手控件。实际脚本管理器的注入时机、授权接口和文件保存需在 Android Via、iPadOS Safari Userscripts 和桌面 Tampermonkey 分别验收。
 
