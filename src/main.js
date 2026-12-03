@@ -4,16 +4,20 @@ import { mountDownloadDialog } from './ui/dialog.js';
 import { loadOpenCC } from './conversion/opencc.js';
 import { createUpdateChecker } from './updates.js';
 import { connectSiteLanguage, restoreSiteLanguage } from './site/language.js';
-import { markSocialShortcuts, mountOnlineReading } from './site/reading.js';
+import { chapterBookPath, chapterNavigationSelector, isNovelChapterLink, mountOnlineReading } from './site/reading.js';
 import { createPageTitle } from './site/page-title.js';
+import { mountEarlyStyles } from './site/early-styles.js';
 import { watchMountTargets, whenDocumentNode, whenSiteReady } from './site/startup.js';
 import { mountUiTypography } from './ui/typography.js';
 
 function start() {
   if (!mountUiTypography()) return;
+  mountEarlyStyles();
   const updates = createUpdateChecker();
   const pageTitle = createPageTitle();
   const isDetail = location.pathname.startsWith('/detail/');
+  const bookPath = chapterBookPath();
+  const siteReady = new Promise(whenSiteReady);
   let gearPanel;
   let gearToggle;
   let gear;
@@ -50,13 +54,19 @@ function start() {
     const earlyTargets = [['.customizer', watchGear]];
     if (isDetail) earlyTargets.push(['.book-detail .sp-buttons', actions => {
       downloadActions = actions;
-      mountDownloadDialog(actions);
+      mountDownloadDialog(actions, siteReady);
       // A failed prefetch still permits original text and native conversion.
       loadOpenCC().catch(() => {});
     }]);
+    if (isDetail || bookPath) earlyTargets.push(['body > .offcanvas-wrapper', content => {
+      const selector = isDetail ? '.book-detail' : `${chapterNavigationSelector}[href*="${bookPath}"]`;
+      watchMountTargets(content, [[selector, element => {
+        if (isDetail || isNovelChapterLink(element, bookPath)) content.classList.add('esj-novel-comments');
+      }]]);
+    }]);
     watchMountTargets(body, earlyTargets);
 
-    whenSiteReady(() => {
+    siteReady.then(() => {
       restoreSiteLanguage();
       // The parser can have appended native controls after the early mounts.
       gear?.finishLayout();
@@ -64,7 +74,6 @@ function start() {
       if (trigger?.nextElementSibling) downloadActions.append(trigger);
 
       watchMountTargets(body, [
-        ['.navbar .toolbar .tools', markSocialShortcuts],
         ['body > .offcanvas-wrapper', content => {
           const settings = mountSettingsPage(updates, pageTitle, content);
           const refreshReading = mountOnlineReading(pageTitle, scope => {
@@ -76,9 +85,8 @@ function start() {
             ['.navbar .site-menu > ul', menu => settings.addNavigation(menu, false)]
           ]);
           const contentTargets = [['.site-footer .footer-copyright', settings.addFooterLink]];
-          if (isDetail) contentTargets.push(['.book-detail', refreshReading]);
-          if (/^\/forum\/\d+\/\d+\.html$/.test(location.pathname)) {
-            contentTargets.push(['.entry-navigation a.view-all[href]', refreshReading], ['.forum-content', refreshReading]);
+          if (bookPath) {
+            contentTargets.push([chapterNavigationSelector, refreshReading], ['.forum-content', refreshReading]);
           }
           watchMountTargets(content, contentTargets);
         }]

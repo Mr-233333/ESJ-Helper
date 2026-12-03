@@ -38,8 +38,11 @@ export function whenSiteReady(mount) {
   }
 }
 
+const lateMountWindow = 5000;
+
 export function watchMountTargets(root, targets) {
   const pending = new Map(targets);
+  let timeout;
   const observer = new MutationObserver(records => {
     for (const { addedNodes } of records) {
       for (const node of addedNodes) {
@@ -52,6 +55,7 @@ export function watchMountTargets(root, targets) {
 
   function stop() {
     observer.disconnect();
+    clearTimeout(timeout);
   }
 
   function discover(find) {
@@ -63,7 +67,7 @@ export function watchMountTargets(root, targets) {
     }
     if (!pending.size) {
       stop();
-      window.removeEventListener('load', scan);
+      document.removeEventListener('DOMContentLoaded', settle);
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('pagehide', stop);
     }
@@ -73,10 +77,16 @@ export function watchMountTargets(root, targets) {
     discover(selector => root.querySelector(selector));
   }
 
+  function settle() {
+    clearTimeout(timeout);
+    scan();
+    if (pending.size) timeout = setTimeout(stop, lateMountWindow);
+  }
+
   function resume(event) {
     if (!event.persisted) return;
     observer.observe(root, { childList: true, subtree: true });
-    scan();
+    settle();
   }
 
   scan();
@@ -84,5 +94,6 @@ export function watchMountTargets(root, targets) {
   observer.observe(root, { childList: true, subtree: true });
   window.addEventListener('pagehide', stop);
   window.addEventListener('pageshow', resume);
-  if (document.readyState !== 'complete') window.addEventListener('load', scan, { once: true });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', settle, { once: true });
+  else timeout = setTimeout(stop, lateMountWindow);
 }

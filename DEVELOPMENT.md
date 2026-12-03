@@ -8,12 +8,13 @@ npm run build
 npm run build:alpha
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 的测试构建使用 Alpha，当前验收版本为 `2.5.3-alpha.1`，生成 `ESJ-Helper.alpha.user.js`。公开 Pre-release 使用 Beta，通过 `npm run build:beta` 生成 `ESJ-Helper.beta.user.js`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建普通与 Alpha 产物。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 的测试构建使用 Alpha，当前验收版本为 `2.5.3-alpha.2`，生成 `ESJ-Helper.alpha.user.js`。公开 Pre-release 使用 Beta，通过 `npm run build:beta` 生成 `ESJ-Helper.beta.user.js`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建普通与 Alpha 产物。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
-- `src/main.js` 在 `document-start` 等待 `head` 以安装字体隔离和取得初始化标记。`body` 出现后，齿轮、站点简繁按钮和详情页下载入口按节点独立挂载，详情页随即预加载 OpenCC。等原生站点完成就绪回调后，再恢复其简繁偏好，启用设置页和在线阅读。
-- `src/site/startup.js` 在等待期间检查新增节点及其子树。找到全部目标后释放观察器，离页时暂停尚未完成的观察，BFCache 恢复时重新检查待挂载节点。`src/site/language.js` 在简繁按钮出现后只观察按钮组，并向各界面同步语言。
+- `src/main.js` 在 `document-start` 等待 `head`，先安装字体隔离和屏蔽样式。`body` 出现后，齿轮、站点简繁按钮和详情页下载入口按节点独立挂载，详情页随即预加载 OpenCC。点击下载时等站点就绪后才读取完整目录。原生就绪之后恢复站点简繁偏好，启用设置页和在线阅读。
+- `src/site/early-styles.js` 用顶栏局部 CSS 屏蔽 Discord 和 QQ。在详情页识别书籍区域，在章节页核对回整合链接与当前书籍，再隐藏已确认页面的评论。`src/preferences.js` 继续以 GM 存储为准。镜像的同步缓存只保留两个屏蔽布尔值和 30 分钟有效期。缓存状态最多等待 GM 确认两秒，等待超时恢复默认显示，GM 返回后再校正。无 GM 存储时直接读取站点本地偏好。
+- `src/site/startup.js` 在等待期间检查新增节点及其子树。目标齐全后立即释放观察器。缺失目标在 `DOMContentLoaded` 或脚本晚注入后的五秒停止观察。离页时暂停等待，BFCache 恢复时重新检查。`src/site/language.js` 在简繁按钮出现后只观察按钮组，并向各界面同步语言。
 - `src/site/` 管理站点语言、在线阅读、原始目录、选区和章节请求。`src/platform/` 提供带超时的请求、有序并发、脚本管理器跨域图片请求和文件下载。
 - `src/conversion/` 管理默认引擎、OpenCC 和简繁检测。诊断、预览和导出共用 OpenCC 加载状态。页面桥接函数会被序列化并在网页中执行，其函数体须自包含。
 - `src/export/` 接收选区、书籍信息、转换函数和进度回调。`epub/` 中的插图编号和 ZIP 实例属于单次导出。篇章对象由同组章节共享，NCX 依赖对象身份识别同名但不同的篇章。
@@ -24,6 +25,10 @@ npm run build:alpha
 在测试环境中打开 Alpha 安装链接。2.5.0 起使用 GitHub 仓库地址作为命名空间。安装前核对候选脚本的名称和命名空间，管理器可能把旧标识和新标识识别为两份脚本。每次只启用一个版本。Safari Userscripts 4.x 按文件名保存脚本偏好，换版本时覆盖同名文件可以延续偏好。切回基准时重新安装标签中的脚本。[安装当前 dev Alpha](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
 
 用慢速网络打开书籍详情页，核对齿轮和下载入口出现后可以正常使用。选择站点简体或繁体后打开另一页，再用浏览器返回，确认语言、齿轮提示和设置页路由保持正常，页面只保有一套助手控件。实际脚本管理器的注入时机、授权接口和文件保存需在 Android Via、iPadOS Safari Userscripts 和桌面 Tampermonkey 分别验收。
+
+开启「屏蔽评论区」及「屏蔽社群图标」并普通刷新，再用慢速网络打开详情页和章节页，检查第一次渲染及返回页面时的可见状态。普通论坛帖子应保留评论，顶栏应保留搜索和账号。关掉开关或恢复默认设置后，元素应立即恢复。首次进入另一镜像时，等待共享偏好读取，再刷新一次检查该镜像的缓存。用慢速页面测试提前点击下载，待窗口出现后核对最后一章已在选区内。
+
+在有本地偏好的测试页中，模拟目录响应延迟 1.7 秒，每种页面对照运行三轮。从目标节点出现到采样到隐藏的中位数，Chromium 从约 1.71 秒降到约 1–2 毫秒，桌面 WebKit 从 1.81–1.95 秒降到 23–47 毫秒。首次进入没有缓存的镜像仍需等待 GM 返回。旧版 WebKit 能隐藏未知外层容器中的邀请链接，该容器本身可能占位。
 
 在桌面 Tampermonkey、Android Via 和 iPadOS Safari Userscripts 上，用同一本书、同一选区分别检查基准与候选版本。记录设备、管理器版本、镜像、预期与实际结果。
 

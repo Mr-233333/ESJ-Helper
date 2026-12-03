@@ -14,7 +14,7 @@ import { exportEpub } from '../export/epub/index.js';
 const languageCodes = { original: 'zh', simplified: 'zh-Hans', traditional: 'zh-Hant' };
 const detectedLanguageCodes = { originalSimplified: 'zh-Hans', originalTraditional: 'zh-Hant' };
 
-export function mountDownloadDialog(actions) {
+export function mountDownloadDialog(actions, siteReady) {
   const {
     trigger, triggerLabel, root, dialog, dialogTitle, form, fields, close, moreSettings,
     titleInput, authorInput, rangeHint, rangePreview, status, from, to,
@@ -158,6 +158,9 @@ export function mountDownloadDialog(actions) {
 
   trigger.addEventListener('click', async () => {
     const request = ++previewRequest;
+    // The actions can arrive before the parser reaches the full chapter list.
+    await siteReady;
+    if (previewRequest !== request) return;
     syncInterface();
     catalog = collectChapters();
     form.reset();

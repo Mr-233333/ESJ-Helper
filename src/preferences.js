@@ -1,4 +1,6 @@
 const storageKey = 'esj-helper-preferences';
+const earlyStyleKey = 'esj-helper-early-styles';
+const earlyStyleMaxAge = 30 * 60 * 1000;
 
 export const downloadConcurrencyTiers = {
   chapterConcurrency: [2, 4, 6],
@@ -78,33 +80,65 @@ function readLocalPreferences() {
   try { return parsePreferences(localStorage.getItem(storageKey)); } catch { return null; }
 }
 
+function earlyStyles(preferences) {
+  return { hideComments: preferences.hideComments, hideSocialIcons: preferences.hideSocialIcons };
+}
+
+export function readEarlyStylePreferences() {
+  if (!sharedStorage) return earlyStyles(readLocalPreferences() ?? defaultPreferences);
+  try {
+    const cached = JSON.parse(localStorage.getItem(earlyStyleKey));
+    const now = Date.now();
+    if (typeof cached?.hideComments === 'boolean' && typeof cached.hideSocialIcons === 'boolean' &&
+        Number.isFinite(cached.expiresAt) && cached.expiresAt > now && cached.expiresAt <= now + earlyStyleMaxAge) {
+      return { ...earlyStyles(cached), expiresAt: cached.expiresAt };
+    }
+  } catch { /* Early styles can wait for shared storage. */ }
+  return earlyStyles(defaultPreferences);
+}
+
+function cacheEarlyStyles(preferences) {
+  if (!sharedStorage) return;
+  try {
+    if (preferences?.hideComments || preferences?.hideSocialIcons) {
+      localStorage.setItem(earlyStyleKey, JSON.stringify({ ...earlyStyles(preferences), expiresAt: Date.now() + earlyStyleMaxAge }));
+    } else {
+      localStorage.removeItem(earlyStyleKey);
+    }
+  } catch { /* Shared preferences also work without site storage. */ }
+}
+
 export function readPreferences() {
   return queuePreferenceAction(async () => {
     if (unsavedPreferences) return unsavedPreferences;
     if (sharedStorage) {
       try {
         const shared = parsePreferences(await sharedStorage.read());
-        if (shared) return shared;
-        const legacy = readLocalPreferences();
+        const legacy = shared ? null : readLocalPreferences();
         // A mirror with no preferences should not claim the shared store before migration.
         if (legacy) await sharedStorage.write(JSON.stringify(legacy));
-        return legacy ?? defaultPreferences;
-      } catch { /* Keep using site-local preferences if shared storage cannot be reached. */ }
+        const preferences = shared ?? legacy ?? defaultPreferences;
+        cacheEarlyStyles(preferences);
+        return preferences;
+      } catch { cacheEarlyStyles(); }
     }
     return readLocalPreferences() ?? defaultPreferences;
   });
 }
 
 export function savePreferences(preferences) {
+  preferenceChanges.dispatchEvent(new CustomEvent('early-styles', { detail: earlyStyles(preferences) }));
   return queuePreferenceAction(async () => {
     try {
       const value = JSON.stringify(preferences);
       if (sharedStorage) await sharedStorage.write(value);
       else localStorage.setItem(storageKey, value);
       unsavedPreferences = undefined;
+      cacheEarlyStyles(preferences);
       return sharedStorage ? 'shared' : 'local';
     } catch {
       unsavedPreferences = preferences;
+      cacheEarlyStyles();
       return 'temporary';
     }
   }).then(status => {
@@ -115,4 +149,8 @@ export function savePreferences(preferences) {
 
 export function observePreferenceChanges(refresh) {
   preferenceChanges.addEventListener('change', refresh);
+}
+
+export function observeEarlyStyleChanges(apply) {
+  preferenceChanges.addEventListener('early-styles', event => apply(event.detail));
 }

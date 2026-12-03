@@ -7,20 +7,22 @@ import { activeSiteEncoding, observeInterfaceLanguage } from './language.js';
 import { preparePageTextChanges, readNativeTextSources } from './page-text.js';
 
 const chapterBodySelector = '.offcanvas-wrapper .forum-content';
-const socialShortcut = '.discord, .qq, a[href*="discord.gg/"], a[href*="discord.com/invite/"], a[href*="qq.com/"], a[href^="mqqapi:"]';
+export const chapterNavigationSelector = '.entry-navigation a.view-all[href]:not(.forum-content *, .comments-section *)';
 
-export function markSocialShortcuts(toolbar) {
-  for (const item of toolbar.children) {
-    if (item.matches(socialShortcut) || item.querySelector(':scope > a')?.matches(socialShortcut)) {
-      item.classList.add('esj-community-shortcut');
-    }
-  }
+export function chapterBookPath() {
+  const bookId = /^\/forum\/(\d+)\/\d+\.html$/.exec(location.pathname)?.[1];
+  return bookId ? `/detail/${bookId}.html` : undefined;
+}
+
+export function isNovelChapterLink(link, bookPath) {
+  return Boolean(bookPath && link?.pathname === bookPath &&
+    (link.origin === location.origin || (/^https?:$/.test(link.protocol) && /^(?:www\.)?esjzone\.(?:cc|one)$/.test(link.hostname))));
 }
 
 function isNovelChapter() {
-  const bookId = /^\/forum\/(\d+)\/\d+\.html$/.exec(location.pathname)?.[1];
-  const book = document.querySelector('.offcanvas-wrapper .entry-navigation a.view-all[href]');
-  return Boolean(bookId && book?.pathname === `/detail/${bookId}.html`);
+  const bookPath = chapterBookPath();
+  return Boolean(bookPath && [...document.querySelectorAll(`.offcanvas-wrapper ${chapterNavigationSelector}`)]
+    .some(link => isNovelChapterLink(link, bookPath)));
 }
 
 async function fetchOriginalPage() {
@@ -52,17 +54,6 @@ function prepareTextChanges(body, original, convert) {
 }
 
 export function mountOnlineReading(pageTitle, setReadingScope) {
-  const css = document.createElement('style');
-  css.textContent = `
-    body.esj-hide-novel-comments > .offcanvas-wrapper :is(
-      #reply, .commentEditor, .comments-section, #page-selection-top, #page-selection-bottom, a[href="#reply"], a[href="#comments"]
-    ),
-    body.esj-hide-community-shortcuts .navbar .toolbar .esj-community-shortcut {
-      display: none !important;
-    }
-  `;
-  document.head.append(css);
-
   let preferences = defaultPreferences;
   let body;
   let originalPage;
@@ -147,7 +138,6 @@ export function mountOnlineReading(pageTitle, setReadingScope) {
   async function refreshPreferences() {
     preferences = await readPreferences();
     setReadingScope?.(preferences.readingScope);
-    document.body.classList.toggle('esj-hide-community-shortcuts', preferences.hideSocialIcons);
     refreshStructure();
   }
 
@@ -160,8 +150,6 @@ export function mountOnlineReading(pageTitle, setReadingScope) {
       originalBody = undefined;
       readingKey = undefined;
     }
-    const hasNovelComments = isChapter || Boolean(document.querySelector('.offcanvas-wrapper .book-detail'));
-    document.body.classList.toggle('esj-hide-novel-comments', hasNovelComments && preferences.hideComments);
     void updateReading();
   }
 
