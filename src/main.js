@@ -1,30 +1,123 @@
 import { mountSettingsFooter } from './ui/settings.js';
-import { mountSettingsPage } from './ui/settings-page.js';
+import { mountSettingsPage, mountSettingsPageStyles, prepareSettingsRoute } from './ui/settings-page.js';
+import { mountSettingsNavigation, mountSettingsNavigationStyles } from './ui/settings-navigation.js';
 import { mountDownloadDialog } from './ui/dialog.js';
 import { loadOpenCC } from './conversion/opencc.js';
 import { createUpdateChecker } from './updates.js';
-import { restoreSiteLanguage } from './site/language.js';
-import { mountOnlineReading } from './site/reading.js';
+import { connectSiteLanguage, restoreSiteLanguage } from './site/language.js';
+import { chapterBookPath, chapterNavigationSelector, isNovelChapterLink, mountOnlineReading } from './site/reading.js';
 import { createPageTitle } from './site/page-title.js';
+import { mountEarlyStyles, mountLegacyCommunityWrappers } from './site/early-styles.js';
+import { watchMountTargets, whenDocumentNode, whenSiteReady } from './site/startup.js';
 import { mountUiTypography } from './ui/typography.js';
 
-function main() {
-  // Some userscript managers ignore @noframes.
-  if (window.self !== window.top) return;
-  mountUiTypography();
-  restoreSiteLanguage();
+function start(finishSettingsRoute) {
+  if (!mountUiTypography()) {
+    finishSettingsRoute?.();
+    return;
+  }
+  mountEarlyStyles();
+  mountSettingsPageStyles();
+  mountSettingsNavigationStyles();
   const updates = createUpdateChecker();
   const pageTitle = createPageTitle();
-  const setReadingScope = mountSettingsFooter(updates);
-  mountSettingsPage(updates, pageTitle);
-  mountOnlineReading(pageTitle, setReadingScope);
-  if (!location.pathname.startsWith('/detail/')) return;
+  const isDetail = location.pathname.startsWith('/detail/');
+  const bookPath = chapterBookPath();
+  const siteReady = new Promise(whenSiteReady);
+  let gearPanel;
+  let gearToggle;
+  let gear;
+  let languageControls;
+  let readingScope = 'default';
+  let downloadActions;
 
-  const actions = document.querySelector('.book-detail .sp-buttons');
-  if (!actions) return;
-  mountDownloadDialog(actions);
-  // 后台预加载失败时，原文和站内转换仍可使用。
-  loadOpenCC().catch(() => {});
+  function mountGear() {
+    if (!gearPanel || !gearToggle) return;
+    gear = mountSettingsFooter(updates, gearPanel, gearToggle);
+    gear.setReadingScope(readingScope);
+    if (languageControls) gear.attachReadingHint(languageControls);
+  }
+
+  function watchGear(customizer) {
+    watchMountTargets(customizer, [
+      ['.customizer-body', panel => {
+        gearPanel = panel;
+        mountGear();
+      }],
+      ['.customizer-toggle', toggle => {
+        gearToggle = toggle;
+        mountGear();
+      }],
+      ['.customizer-body .customizer-text-switch > .trans[data-encode]', option => {
+        languageControls = option.parentElement;
+        connectSiteLanguage(languageControls);
+        gear?.attachReadingHint(languageControls);
+      }]
+    ]);
+  }
+
+  whenDocumentNode(() => document.body, body => {
+    const setNavigationActive = mountSettingsNavigation(body);
+    const earlyTargets = [
+      ['.customizer', watchGear],
+      ['.navbar .toolbar .tools', mountLegacyCommunityWrappers],
+      ['body > .offcanvas-wrapper', content => {
+        if (isDetail || bookPath) {
+          const selector = isDetail ? '.book-detail' : `${chapterNavigationSelector}[href*="${bookPath}"]`;
+          watchMountTargets(content, [[selector, element => {
+            if (isDetail || isNovelChapterLink(element, bookPath)) content.classList.add('esj-novel-comments');
+          }]]);
+        }
+        let addFooterLink;
+        try {
+          addFooterLink = mountSettingsPage(updates, pageTitle, content, setNavigationActive);
+          watchMountTargets(content, [['.site-footer .footer-copyright', addFooterLink]]);
+        } catch (error) {
+          console.warn('ESJ Helper: settings page unavailable', error);
+        } finally {
+          finishSettingsRoute?.(Boolean(addFooterLink));
+        }
+      }]
+    ];
+    if (isDetail) earlyTargets.push(['.book-detail .sp-buttons', actions => {
+      downloadActions = actions;
+      mountDownloadDialog(actions, siteReady);
+      // A failed prefetch still permits original text and native conversion.
+      loadOpenCC().catch(() => {});
+    }]);
+    watchMountTargets(body, earlyTargets);
+
+    siteReady.then(() => {
+      restoreSiteLanguage();
+      // The parser can have appended native controls after the early mounts.
+      gear?.finishLayout();
+      const trigger = document.getElementById('esj-download-trigger');
+      if (trigger?.nextElementSibling) downloadActions.append(trigger);
+
+      watchMountTargets(body, [
+        ['body > .offcanvas-wrapper', content => {
+          const refreshReading = mountOnlineReading(pageTitle, scope => {
+            readingScope = scope;
+            gear?.setReadingScope(scope);
+          });
+          if (bookPath) {
+            watchMountTargets(content, [[chapterNavigationSelector, refreshReading], ['.forum-content', refreshReading]]);
+          }
+        }]
+      ]);
+    });
+  });
 }
 
-main();
+// Some userscript managers ignore @noframes.
+if (window.self === window.top) {
+  const finishSettingsRoute = prepareSettingsRoute();
+  whenDocumentNode(() => document.head, () => {
+    try {
+      start(finishSettingsRoute);
+    } catch (error) {
+      finishSettingsRoute?.();
+      throw error;
+    }
+  });
+}

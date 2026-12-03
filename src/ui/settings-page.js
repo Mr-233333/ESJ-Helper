@@ -1,107 +1,64 @@
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
+import { whenDocumentNode } from '../site/startup.js';
 import { SCRIPT_VERSION } from '../updates.js';
 import { mountSettingsControls } from './settings-controls.js';
+import { closeMobileMenu, getSettingsUrl, settingsHash, settingsLabel } from './settings-navigation.js';
 
-const settingsHash = '#esj-helper-settings-view';
 const settingsPageId = 'esj-helper-settings-page';
 const settingsOpen = 'esj-helper-settings-open';
-const compactNavigation = 'esj-helper-compact-nav';
+const settingsRouteStyleId = 'esj-helper-settings-route-style';
+const settingsRouteStyles = `
+    :root.${settingsOpen} body > .offcanvas-wrapper > :not(#${settingsPageId}),
+    :root.${settingsOpen} body > .navbar > .customizer,
+    :root.${settingsOpen} body > .navbar > .customizer-backdrop,
+    :root.${settingsOpen} body > .scroll-to-top-btn,
+    :root.${settingsOpen} body > .scroll-to-end-btn { display: none !important; }
+`;
 
-export function getSettingsUrl() {
-  return new URL(settingsHash, location.href).href;
-}
+export function prepareSettingsRoute() {
+  if (location.hash !== settingsHash) return;
+  let root;
+  let timeout;
+  let waiting = true;
 
-function closeMobileMenu() {
-  document.querySelector('body.offcanvas-open > .site-backdrop')?.click();
-}
-
-function addSettingsEntry(menu, mobile) {
-  if (!menu) return null;
-  const nativeLinks = menu.querySelectorAll(':scope > li > a, :scope > li > span > a');
-  const announcement = [...nativeLinks].find(link => link.textContent.trim() === '站方公告');
-  announcement?.querySelector(':scope > span')?.style.removeProperty('font-size');
-
-  const activeItems = menu.querySelectorAll(':scope > li.active');
-  const item = document.createElement('li');
-  const link = document.createElement('a');
-  const span = document.createElement('span');
-  link.href = getSettingsUrl();
-  link.className = 'esj-helper-settings-link';
-  if (mobile) {
-    span.append(link);
-    item.append(span);
-    link.addEventListener('click', closeMobileMenu);
-  } else {
-    link.append(span);
-    item.append(link);
-  }
-  menu.append(item);
-  new MutationObserver(() => {
-    if (item.parentElement === menu && menu.lastElementChild !== item) menu.append(item);
-  }).observe(menu, { childList: true });
-  return { item, link, label: mobile ? link : span, activeItems };
-}
-
-function mountResponsiveNavigation(menu) {
-  const navbar = menu.closest('.navbar');
-  const branding = navbar.querySelector('.site-branding');
-  const toggle = branding?.querySelector('.menu-toggle[href="#mobile-menu"]');
-  const toolbar = navbar.querySelector('.toolbar');
-  if (!toggle || !toolbar) return;
-
-  function update() {
-    const { width, left, right } = menu.getBoundingClientRect();
-    const logoRight = branding.getBoundingClientRect().right - toggle.getBoundingClientRect().width;
-    const toolbarLeft = toolbar.getBoundingClientRect().left;
-    navbar.classList.toggle(compactNavigation, width > 0 && (left < logoRight + 8 || right > toolbarLeft - 8));
+  function finish(mounted = false) {
+    if (!waiting) return;
+    waiting = false;
+    clearTimeout(timeout);
+    // Successful setup keeps the same root class and stylesheet in effect.
+    if (!mounted) root?.classList.remove(settingsOpen);
+    window.removeEventListener('hashchange', leaveRoute);
+    window.removeEventListener('pagehide', recover);
   }
 
-  if (typeof ResizeObserver === 'function') {
-    const resize = new ResizeObserver(update);
-    for (const element of [navbar, branding, menu, toolbar]) resize.observe(element);
-  } else {
-    window.addEventListener('resize', update);
+  function recover() {
+    finish();
   }
-  update();
+
+  function leaveRoute() {
+    if (location.hash !== settingsHash) recover();
+  }
+
+  whenDocumentNode(() => document.documentElement, element => {
+    if (!waiting || location.hash !== settingsHash || document.getElementById(settingsRouteStyleId)) return;
+    const css = document.createElement('style');
+    css.id = settingsRouteStyleId;
+    css.textContent = settingsRouteStyles;
+    (document.head || element).append(css);
+    root = element;
+    root.classList.add(settingsOpen);
+    timeout = setTimeout(recover, 4000);
+    window.addEventListener('hashchange', leaveRoute);
+    window.addEventListener('pagehide', recover);
+  });
+  return finish;
 }
 
-export function mountSettingsPage(updates, pageTitle) {
-  const content = document.querySelector('body > .offcanvas-wrapper');
-  if (!content || document.getElementById(settingsPageId)) return;
-
-  const mobileMenu = document.querySelector('#mobile-menu .offcanvas-menu > ul.menu');
-  const desktopMenu = document.querySelector('.navbar .site-menu > ul');
-  const entries = [addSettingsEntry(mobileMenu, true), addSettingsEntry(desktopMenu, false)].filter(Boolean);
-
-  const copyright = content.querySelector('.site-footer .footer-copyright');
-  if (copyright) {
-    const link = document.createElement('a');
-    link.className = 'esj-footer-settings-link';
-    link.href = getSettingsUrl();
-    link.textContent = `ESJ Helper V${SCRIPT_VERSION}`;
-    copyright.prepend(link, document.createElement('br'));
-  }
-
-  const page = document.createElement('main');
-  page.id = settingsPageId;
-  page.hidden = true;
-  page.innerHTML = `
-    <div class="page-title">
-      <div class="container"><div class="column">
-        <h1 id="esj-helper-settings-title" tabindex="-1"></h1>
-      </div></div>
-    </div>
-    <div class="container padding-bottom-3x esj-settings-panels"></div>`;
-  page.setAttribute('aria-labelledby', 'esj-helper-settings-title');
-  content.append(page);
-
+export function mountSettingsPageStyles() {
   const css = document.createElement('style');
-  css.textContent = `
-    body.${settingsOpen} > .offcanvas-wrapper > :not(#${settingsPageId}),
-    body.${settingsOpen} > .navbar > .customizer,
-    body.${settingsOpen} > .navbar > .customizer-backdrop,
-    body.${settingsOpen} > .scroll-to-top-btn,
-    body.${settingsOpen} > .scroll-to-end-btn,
+  const needsRouteStyles = !document.getElementById(settingsRouteStyleId);
+  if (needsRouteStyles) css.id = settingsRouteStyleId;
+  css.textContent = `${needsRouteStyles ? settingsRouteStyles : ''}
     #${settingsPageId}[hidden],
     #${settingsPageId} [hidden] { display: none !important; }
 
@@ -162,46 +119,41 @@ export function mountSettingsPage(updates, pageTitle) {
     #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
     .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
     .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
-    .navbar.${compactNavigation} .site-menu { visibility: hidden; pointer-events: none; }
-    .navbar.${compactNavigation} .offcanvas-toggle.menu-toggle { display: table-cell; }
-    .site-menu a.esj-helper-settings-link,
-    .offcanvas-menu a.esj-helper-settings-link {
-      text-transform: none;
-      white-space: nowrap;
-    }
   `;
   document.head.append(css);
+}
+
+export function mountSettingsPage(updates, pageTitle, content, setNavigationActive) {
+  const page = document.createElement('main');
+  page.id = settingsPageId;
+  page.hidden = true;
+  page.innerHTML = `
+    <div class="page-title">
+      <div class="container"><div class="column">
+        <h1 id="esj-helper-settings-title" tabindex="-1"></h1>
+      </div></div>
+    </div>
+    <div class="container padding-bottom-3x esj-settings-panels"></div>`;
+  page.setAttribute('aria-labelledby', 'esj-helper-settings-title');
 
   const heading = page.querySelector('h1');
   const { loadPreferences, closeResetDialog } = mountSettingsControls(page.querySelector('.esj-settings-panels'), updates);
 
-  observeInterfaceLanguage(() => {
+  function syncInterface() {
     const language = readInterfaceLanguage();
-    const simplified = language === 'zh-Hans';
     page.lang = language;
-    heading.textContent = simplified ? 'ESJ Helper 设置' : 'ESJ Helper 設定';
-    for (const { link, label } of entries) {
-      link.lang = language;
-      label.textContent = heading.textContent;
-    }
+    heading.textContent = settingsLabel(language);
     if (!page.hidden) pageTitle.setViewTitle(heading.textContent + ' - ESJ Zone');
-  });
-
-  if (mobileMenu && desktopMenu) mountResponsiveNavigation(desktopMenu);
+  }
 
   function showRoute() {
     const showSettings = location.hash === settingsHash;
+    document.documentElement.classList.toggle(settingsOpen, showSettings);
     if (showSettings === !page.hidden) return;
     if (!showSettings) closeResetDialog();
 
-    document.body.classList.toggle(settingsOpen, showSettings);
     page.hidden = !showSettings;
-    for (const { item, link, activeItems } of entries) {
-      item.classList.toggle('active', showSettings);
-      for (const activeItem of activeItems) activeItem.classList.toggle('active', !showSettings);
-      if (showSettings) link.setAttribute('aria-current', 'page');
-      else link.removeAttribute('aria-current');
-    }
+    setNavigationActive(showSettings);
     if (showSettings) {
       void loadPreferences();
       pageTitle.setViewTitle(heading.textContent + ' - ESJ Zone');
@@ -214,6 +166,19 @@ export function mountSettingsPage(updates, pageTitle) {
     }
   }
 
+  syncInterface();
+  content.append(page);
+  try {
+    showRoute();
+  } catch (error) {
+    document.documentElement.classList.remove(settingsOpen);
+    page.remove();
+    setNavigationActive(false);
+    pageTitle.setViewTitle(undefined);
+    throw error;
+  }
+
+  observeInterfaceLanguage(syncInterface);
   document.addEventListener('click', event => {
     if (page.hidden || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target.closest?.(`
@@ -241,5 +206,11 @@ export function mountSettingsPage(updates, pageTitle) {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && !page.hidden) void loadPreferences();
   });
-  showRoute();
+  return copyright => {
+    const link = document.createElement('a');
+    link.className = 'esj-footer-settings-link';
+    link.href = getSettingsUrl();
+    link.textContent = `ESJ Helper V${SCRIPT_VERSION}`;
+    copyright.prepend(link, document.createElement('br'));
+  };
 }

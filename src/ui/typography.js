@@ -2,7 +2,11 @@
 export const uiFontFamily = '"Maven Pro", Helvetica, Arial, sans-serif';
 
 export function mountUiTypography() {
+  const id = 'esj-helper-ui-typography';
+  if (document.getElementById(id)) return false;
   const style = document.createElement('style');
+  // The DOM marker is shared by userscripts running in different JavaScript worlds.
+  style.id = id;
   style.textContent = `
     #esj-helper-settings-page,
     #esj-helper-settings-page :where(:not(i, svg, svg *, [class*="icon-"], [class*="pe-7s-"], [class*="socicon-"], [data-icon])),
@@ -26,4 +30,5 @@ export function mountUiTypography() {
     }
   `;
   document.head.append(style);
+  return true;
 }
