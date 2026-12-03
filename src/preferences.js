@@ -128,6 +128,7 @@ export function readPreferences() {
 
 export function savePreferences(preferences) {
   preferenceChanges.dispatchEvent(new CustomEvent('early-styles', { detail: earlyStyles(preferences) }));
+  preferenceChanges.dispatchEvent(new CustomEvent('change', { detail: preferences }));
   return queuePreferenceAction(async () => {
     try {
       const value = JSON.stringify(preferences);
@@ -141,14 +142,11 @@ export function savePreferences(preferences) {
       cacheEarlyStyles();
       return 'temporary';
     }
-  }).then(status => {
-    preferenceChanges.dispatchEvent(new Event('change'));
-    return status;
   });
 }
 
-export function observePreferenceChanges(refresh) {
-  preferenceChanges.addEventListener('change', refresh);
+export function observePreferenceChanges(apply) {
+  preferenceChanges.addEventListener('change', event => apply(event.detail));
 }
 
 export function observeEarlyStyleChanges(apply) {

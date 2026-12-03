@@ -1,10 +1,11 @@
-import { detectTextScript } from '../conversion/detect.js';
-import { getOpenCCConverter } from '../conversion/opencc.js';
+import { classifyTextScript } from '../conversion/detect.js';
+import { getOpenCCConverter, loadOpenCC } from '../conversion/opencc.js';
+import { getConversionTables } from '../conversion/site.js';
 import { chapterTextRuns, convertChapterText } from '../conversion/text.js';
 import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
 import { defaultPreferences, observePreferenceChanges, readPreferences } from '../preferences.js';
 import { activeSiteEncoding, observeInterfaceLanguage } from './language.js';
-import { preparePageTextChanges, readNativeTextSources } from './page-text.js';
+import { hasMappedChapter, preparePageTextChanges, readNativeTextSources } from './page-text.js';
 
 const chapterBodySelector = '.offcanvas-wrapper .forum-content';
 export const chapterNavigationSelector = '.entry-navigation a.view-all[href]:not(.forum-content *, .comments-section *)';
@@ -53,14 +54,19 @@ function prepareTextChanges(body, original, convert) {
   return changes;
 }
 
-export function mountOnlineReading(pageTitle, setReadingScope) {
+export function mountOnlineReading(pageTitle, setReadingScope, initialPreferences) {
   let preferences = defaultPreferences;
+  let preferencesRevision = 0;
+  let siteReady = false;
+  let chapterConfirmed = false;
   let body;
   let originalPage;
   let originalBody;
   let readingKey;
   let revision = 0;
   let changes = [];
+  let titleKey;
+  let titleTask;
 
   function restoreText() {
     for (const { node, before, after } of changes) {
@@ -91,58 +97,96 @@ export function mountOnlineReading(pageTitle, setReadingScope) {
     return originalBody;
   }
 
+  function updateTitle() {
+    const { readingScope, readingScript, readingIdioms } = preferences;
+    if (readingScope !== 'site') {
+      titleKey = titleTask = undefined;
+      pageTitle.setConverter(undefined);
+      return;
+    }
+    const key = `${readingScript}:${readingIdioms}`;
+    if (titleKey === key) return;
+    titleKey = key;
+    const task = titleTask = getOpenCCConverter(readingScript, readingIdioms);
+    task.then(convert => {
+      if (task === titleTask) pageTitle.setConverter(convert);
+    }, () => {
+      if (task !== titleTask) return;
+      titleKey = titleTask = undefined;
+      pageTitle.setConverter(undefined);
+    });
+  }
+
+  function prewarmChapter() {
+    if (siteReady || !chapterConfirmed || preferences.readingScope !== 'chapter' || preferences.readingMode !== 'override') return;
+    const chapter = document.querySelector(chapterBodySelector);
+    if (chapter && !chapter.querySelector('#oops') && !hasMappedChapter(chapter)) void loadOpenCC().catch(() => {});
+  }
+
   async function updateReading() {
     const { readingScope, readingMode, readingScript, readingIdioms } = preferences;
     const encoding = activeSiteEncoding();
-    const key = `${readingScope}:${readingMode}:${readingScript}:${encoding}:${readingIdioms}`;
+    const mapped = readingScope !== 'default' && hasMappedChapter(body);
+    const key = `${readingScope}:${readingMode}:${readingScript}:${encoding}:${readingIdioms}:${mapped}`;
     if (readingKey === key) return;
     readingKey = key;
     const request = ++revision;
     restoreText();
-    if (readingScope !== 'site') pageTitle.setConverter(undefined);
-    if (readingScope === 'default' || (readingScope === 'chapter' && !body?.isConnected)) return;
+    if (readingScope === 'default' || (readingScope === 'chapter' && (!body?.isConnected || mapped))) return;
 
     try {
       if (readingScope === 'site') {
         const [convert, sources] = await Promise.all([
-          getOpenCCConverter(readingScript, readingIdioms),
-          readNativeTextSources(getOriginalPage, encoding).catch(() => undefined)
+          titleTask ?? getOpenCCConverter(readingScript, readingIdioms),
+          readNativeTextSources(getOriginalPage, encoding, mapped).catch(() => undefined)
         ]);
         if (request !== revision) return;
-        changes = preparePageTextChanges(document.body, convert, sources);
-        pageTitle.setConverter(convert);
+        changes = preparePageTextChanges(document.body, convert, sources, mapped || hasMappedChapter(body));
       } else {
         const chapter = body;
-        const original = await getOriginalBody();
-        if (request !== revision) return;
-        let needsConversion = true;
+        let original, convert;
         if (readingMode === 'auto') {
-          const detected = await detectTextScript(original.textContent);
-          if (request !== revision || !['originalSimplified', 'originalTraditional'].includes(detected)) return;
+          let tables;
+          [original, tables] = await Promise.all([getOriginalBody(), getConversionTables().catch(() => undefined)]);
+          if (request !== revision || !tables || hasMappedChapter(original) || hasMappedChapter(chapter)) return;
+          const detected = classifyTextScript(original.textContent, tables);
+          if (detected !== 'originalSimplified' && detected !== 'originalTraditional') return;
           const originalScript = detected === 'originalSimplified' ? 'simplified' : 'traditional';
-          needsConversion = originalScript !== readingScript;
+          if (originalScript !== readingScript) convert = await getOpenCCConverter(readingScript, readingIdioms);
+        } else {
+          [original, convert] = await Promise.all([getOriginalBody(), getOpenCCConverter(readingScript, readingIdioms)]);
         }
-        const convert = needsConversion ? await getOpenCCConverter(readingScript, readingIdioms) : null;
-        if (request !== revision || !chapter.isConnected) return;
+        if (request !== revision || !chapter.isConnected || hasMappedChapter(original) || hasMappedChapter(chapter)) return;
         changes = prepareTextChanges(chapter, original, convert);
       }
       for (const { node, after } of changes) node.data = after;
     } catch (error) {
       if (request !== revision) return;
       readingKey = undefined;
-      pageTitle.setConverter(undefined);
       console.warn('ESJ Helper: online reading conversion unavailable', error);
     }
   }
 
-  async function refreshPreferences() {
-    preferences = await readPreferences();
+  function applyPreferences(next) {
+    preferences = next;
     setReadingScope?.(preferences.readingScope);
+    updateTitle();
     refreshStructure();
   }
 
+  async function refreshPreferences(result = readPreferences()) {
+    const request = ++preferencesRevision;
+    const next = await result;
+    if (request === preferencesRevision) applyPreferences(next);
+  }
+
   function refreshStructure() {
-    const isChapter = isNovelChapter();
+    if (!siteReady) {
+      prewarmChapter();
+      return;
+    }
+    const isChapter = preferences.readingScope === 'site' ||
+      (preferences.readingScope === 'chapter' && (chapterConfirmed || isNovelChapter()));
     const chapter = isChapter ? document.querySelector(chapterBodySelector) : null;
     const nextBody = chapter?.querySelector('#oops') ? null : chapter;
     if (nextBody !== body) {
@@ -159,14 +203,36 @@ export function mountOnlineReading(pageTitle, setReadingScope) {
     revision++;
     readingKey = undefined;
     restoreText();
-    setTimeout(updateReading, 0);
+    if (preferences.readingScope === 'site') {
+      titleKey = titleTask = undefined;
+      pageTitle.setConverter(undefined);
+    }
+    setTimeout(() => {
+      updateTitle();
+      refreshStructure();
+    }, 0);
   }, true);
-  observeInterfaceLanguage(updateReading);
-  observePreferenceChanges(refreshPreferences);
-  window.addEventListener('pageshow', refreshPreferences);
+  observeInterfaceLanguage(refreshStructure);
+  observePreferenceChanges(next => {
+    preferencesRevision++;
+    applyPreferences(next);
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) void refreshPreferences();
+  });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void refreshPreferences();
   });
-  void refreshPreferences();
-  return refreshStructure;
+  void refreshPreferences(initialPreferences);
+  return {
+    confirmChapter() {
+      chapterConfirmed = true;
+      refreshStructure();
+    },
+    refreshStructure,
+    start() {
+      siteReady = true;
+      refreshStructure();
+    }
+  };
 }

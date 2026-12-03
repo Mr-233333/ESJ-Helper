@@ -25,6 +25,7 @@ export function createPageTitle() {
       render();
     },
     setConverter(converter) {
+      if (convert === converter && document.title === rendered) return;
       convert = converter;
       render();
     }
