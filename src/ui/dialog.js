@@ -1,5 +1,5 @@
 import { createDialogView } from './dialog-view.js';
-import { getSettingsUrl } from './settings-page.js';
+import { getSettingsUrl } from './settings-navigation.js';
 import { translations } from './messages.js';
 import { activeSiteEncoding, observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { collectChapters, getBookInfo, readOriginalDetail, selectChapters } from '../site/catalog.js';

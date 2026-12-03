@@ -1,18 +1,22 @@
 import { mountSettingsFooter } from './ui/settings.js';
-import { mountSettingsPage } from './ui/settings-page.js';
+import { mountSettingsPage, mountSettingsPageStyles, prepareSettingsRoute } from './ui/settings-page.js';
+import { mountSettingsNavigation, mountSettingsNavigationStyles } from './ui/settings-navigation.js';
 import { mountDownloadDialog } from './ui/dialog.js';
 import { loadOpenCC } from './conversion/opencc.js';
 import { createUpdateChecker } from './updates.js';
 import { connectSiteLanguage, restoreSiteLanguage } from './site/language.js';
 import { chapterBookPath, chapterNavigationSelector, isNovelChapterLink, mountOnlineReading } from './site/reading.js';
 import { createPageTitle } from './site/page-title.js';
-import { mountEarlyStyles } from './site/early-styles.js';
+import { mountEarlyStyles, mountLegacyCommunityWrappers } from './site/early-styles.js';
 import { watchMountTargets, whenDocumentNode, whenSiteReady } from './site/startup.js';
 import { mountUiTypography } from './ui/typography.js';
 
 function start() {
   if (!mountUiTypography()) return;
   mountEarlyStyles();
+  mountSettingsPageStyles();
+  mountSettingsNavigationStyles();
+  const releaseSettingsRoute = prepareSettingsRoute();
   const updates = createUpdateChecker();
   const pageTitle = createPageTitle();
   const isDetail = location.pathname.startsWith('/detail/');
@@ -51,18 +55,32 @@ function start() {
   }
 
   whenDocumentNode(() => document.body, body => {
-    const earlyTargets = [['.customizer', watchGear]];
+    const setNavigationActive = mountSettingsNavigation(body);
+    const earlyTargets = [
+      ['.customizer', watchGear],
+      ['.navbar .toolbar .tools', mountLegacyCommunityWrappers],
+      ['body > .offcanvas-wrapper', content => {
+        if (isDetail || bookPath) {
+          const selector = isDetail ? '.book-detail' : `${chapterNavigationSelector}[href*="${bookPath}"]`;
+          watchMountTargets(content, [[selector, element => {
+            if (isDetail || isNovelChapterLink(element, bookPath)) content.classList.add('esj-novel-comments');
+          }]]);
+        }
+        try {
+          const addFooterLink = mountSettingsPage(updates, pageTitle, content, setNavigationActive);
+          watchMountTargets(content, [['.site-footer .footer-copyright', addFooterLink]]);
+        } catch (error) {
+          console.warn('ESJ Helper: settings page unavailable', error);
+        } finally {
+          releaseSettingsRoute();
+        }
+      }]
+    ];
     if (isDetail) earlyTargets.push(['.book-detail .sp-buttons', actions => {
       downloadActions = actions;
       mountDownloadDialog(actions, siteReady);
       // A failed prefetch still permits original text and native conversion.
       loadOpenCC().catch(() => {});
-    }]);
-    if (isDetail || bookPath) earlyTargets.push(['body > .offcanvas-wrapper', content => {
-      const selector = isDetail ? '.book-detail' : `${chapterNavigationSelector}[href*="${bookPath}"]`;
-      watchMountTargets(content, [[selector, element => {
-        if (isDetail || isNovelChapterLink(element, bookPath)) content.classList.add('esj-novel-comments');
-      }]]);
     }]);
     watchMountTargets(body, earlyTargets);
 
@@ -75,20 +93,13 @@ function start() {
 
       watchMountTargets(body, [
         ['body > .offcanvas-wrapper', content => {
-          const settings = mountSettingsPage(updates, pageTitle, content);
           const refreshReading = mountOnlineReading(pageTitle, scope => {
             readingScope = scope;
             gear?.setReadingScope(scope);
           });
-          watchMountTargets(body, [
-            ['#mobile-menu .offcanvas-menu > ul.menu', menu => settings.addNavigation(menu, true)],
-            ['.navbar .site-menu > ul', menu => settings.addNavigation(menu, false)]
-          ]);
-          const contentTargets = [['.site-footer .footer-copyright', settings.addFooterLink]];
           if (bookPath) {
-            contentTargets.push([chapterNavigationSelector, refreshReading], ['.forum-content', refreshReading]);
+            watchMountTargets(content, [[chapterNavigationSelector, refreshReading], ['.forum-content', refreshReading]]);
           }
-          watchMountTargets(content, contentTargets);
         }]
       ]);
     });

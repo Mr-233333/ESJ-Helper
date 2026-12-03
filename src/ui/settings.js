@@ -2,7 +2,7 @@ import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/languag
 import { SCRIPT_VERSION } from '../updates.js';
 import { loadOpenCC } from '../conversion/opencc.js';
 import { translations } from './messages.js';
-import { getSettingsUrl } from './settings-page.js';
+import { getSettingsUrl } from './settings-navigation.js';
 import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js';
 import { uiFontFamily } from './typography.js';
 
