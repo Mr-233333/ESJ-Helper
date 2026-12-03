@@ -212,3 +212,9 @@ npm run badges:version
 `dev` 上的 Actions 只在临时目录生成样例并输出 SHA-256。`main` 上会按日、手动触发或在徽章相关文件发生变化时重新读取数据，只提交像素确有变化的徽章 PNG。安装量接口暂时不可用时会重试一次，最终失败会在 Actions 中显示。版本徽章仍可更新。
 
 正式发布时，先更新 `src/userscript-header.txt`，再运行 `npm run build`。此命令同时生成 `ESJ-Helper.user.js` 和 `assets/badges/version.png`，版本徽章生成无需访问 Sleazy Fork。把脚本、版本徽章、两份 README 的版本说明与缓存参数、更新日志一并纳入发布提交。完成上述验收后再打正式标签和发布。Beta 构建使用 `npm run build:beta`。
+
+## 发布说明验收
+
+- 正式版以上一正式版为对照。Beta 以上一同系列的公开 Beta 为对照，同系列首个 Beta 以上一正式版为对照。按对应标签之间的实际变更核对每条说明。
+- 正式版和 GitHub Pre-release 的正文只列用户可感知的功能变化、修复和兼容性改进。每条用相关的 emoji 开头，例如 📥 导出、🔤 简繁转换、🛠️ 修复。
+- 构建基准、Alpha 或 Beta 晋升过程、验收状态和构建校验结果记入开发与验收记录。发布前预览正文，确认只包含带 emoji 的实际变更条目。
