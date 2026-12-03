@@ -6,11 +6,7 @@ import { getSettingsUrl } from './settings-page.js';
 import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js';
 import { uiFontFamily } from './typography.js';
 
-export function mountSettingsFooter(updates) {
-  const panel = document.querySelector('.customizer .customizer-body');
-  const toggle = panel?.parentElement.querySelector('.customizer-toggle');
-  if (!toggle || document.getElementById('esj-helper-settings')) return;
-  const languageSwitch = panel.querySelector('.customizer-text-switch > .trans[data-encode]')?.parentElement;
+export function mountSettingsFooter(updates, panel, toggle) {
   const updateDot = document.createElement('span');
   updateDot.className = 'esj-helper-update-dot';
   updateDot.hidden = true;
@@ -56,7 +52,6 @@ export function mountSettingsFooter(updates) {
   // Shadow DOM shields selectors, but text still inherits the host's font.
   readingHintText.style.fontFamily = uiFontFamily;
   readingHint.attachShadow({ mode: 'open' }).append(readingHintText);
-  languageSwitch?.after(readingHint);
 
   const footer = document.createElement('div');
   footer.id = 'esj-helper-settings';
@@ -174,7 +169,15 @@ export function mountSettingsFooter(updates) {
   window.addEventListener('pageshow', updates.autoCheckUpdate);
   document.addEventListener('visibilitychange', updates.autoCheckUpdate);
   updates.autoCheckUpdate();
-  return scope => {
-    readingHint.hidden = scope === 'default';
+  return {
+    attachReadingHint(languageSwitch) {
+      languageSwitch.after(readingHint);
+    },
+    setReadingScope(scope) {
+      readingHint.hidden = scope === 'default';
+    },
+    finishLayout() {
+      if (footer.nextElementSibling) panel.append(footer);
+    }
   };
 }

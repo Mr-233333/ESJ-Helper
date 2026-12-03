@@ -9,8 +9,8 @@ import { preparePageTextChanges, readNativeTextSources } from './page-text.js';
 const chapterBodySelector = '.offcanvas-wrapper .forum-content';
 const socialShortcut = '.discord, .qq, a[href*="discord.gg/"], a[href*="discord.com/invite/"], a[href*="qq.com/"], a[href^="mqqapi:"]';
 
-function markSocialShortcuts() {
-  for (const item of document.querySelectorAll('.navbar .toolbar .tools > *')) {
+export function markSocialShortcuts(toolbar) {
+  for (const item of toolbar.children) {
     if (item.matches(socialShortcut) || item.querySelector(':scope > a')?.matches(socialShortcut)) {
       item.classList.add('esj-community-shortcut');
     }
@@ -52,10 +52,6 @@ function prepareTextChanges(body, original, convert) {
 }
 
 export function mountOnlineReading(pageTitle, setReadingScope) {
-  const isChapter = isNovelChapter();
-  const chapter = isChapter ? document.querySelector(chapterBodySelector) : null;
-  const body = chapter?.querySelector('#oops') ? null : chapter;
-  const hasNovelComments = isChapter || Boolean(document.querySelector('.offcanvas-wrapper .book-detail'));
   const css = document.createElement('style');
   css.textContent = `
     body.esj-hide-novel-comments > .offcanvas-wrapper :is(
@@ -66,9 +62,9 @@ export function mountOnlineReading(pageTitle, setReadingScope) {
     }
   `;
   document.head.append(css);
-  markSocialShortcuts();
 
   let preferences = defaultPreferences;
+  let body;
   let originalPage;
   let originalBody;
   let readingKey;
@@ -125,6 +121,7 @@ export function mountOnlineReading(pageTitle, setReadingScope) {
         changes = preparePageTextChanges(document.body, convert, sources);
         pageTitle.setConverter(convert);
       } else {
+        const chapter = body;
         const original = await getOriginalBody();
         if (request !== revision) return;
         let needsConversion = true;
@@ -135,8 +132,8 @@ export function mountOnlineReading(pageTitle, setReadingScope) {
           needsConversion = originalScript !== readingScript;
         }
         const convert = needsConversion ? await getOpenCCConverter(readingScript, readingIdioms) : null;
-        if (request !== revision || !body.isConnected) return;
-        changes = prepareTextChanges(body, original, convert);
+        if (request !== revision || !chapter.isConnected) return;
+        changes = prepareTextChanges(chapter, original, convert);
       }
       for (const { node, after } of changes) node.data = after;
     } catch (error) {
@@ -150,14 +147,27 @@ export function mountOnlineReading(pageTitle, setReadingScope) {
   async function refreshPreferences() {
     preferences = await readPreferences();
     setReadingScope?.(preferences.readingScope);
-    document.body.classList.toggle('esj-hide-novel-comments', hasNovelComments && preferences.hideComments);
     document.body.classList.toggle('esj-hide-community-shortcuts', preferences.hideSocialIcons);
+    refreshStructure();
+  }
+
+  function refreshStructure() {
+    const isChapter = isNovelChapter();
+    const chapter = isChapter ? document.querySelector(chapterBodySelector) : null;
+    const nextBody = chapter?.querySelector('#oops') ? null : chapter;
+    if (nextBody !== body) {
+      body = nextBody;
+      originalBody = undefined;
+      readingKey = undefined;
+    }
+    const hasNovelComments = isChapter || Boolean(document.querySelector('.offcanvas-wrapper .book-detail'));
+    document.body.classList.toggle('esj-hide-novel-comments', hasNovelComments && preferences.hideComments);
     void updateReading();
   }
 
   // 先还原助手改过的文字，让原生齿轮处理页面。
-  document.querySelector('.customizer-text-switch')?.addEventListener('click', event => {
-    if (!event.target.closest?.('.trans[data-encode]') || preferences.readingScope === 'default') return;
+  document.addEventListener('click', event => {
+    if (!event.target.closest?.('.customizer-text-switch > .trans[data-encode]') || preferences.readingScope === 'default') return;
     revision++;
     readingKey = undefined;
     restoreText();
@@ -170,4 +180,5 @@ export function mountOnlineReading(pageTitle, setReadingScope) {
     if (!document.hidden) void refreshPreferences();
   });
   void refreshPreferences();
+  return refreshStructure;
 }

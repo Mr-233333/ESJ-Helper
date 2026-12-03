@@ -65,23 +65,8 @@ function mountResponsiveNavigation(menu) {
   update();
 }
 
-export function mountSettingsPage(updates, pageTitle) {
-  const content = document.querySelector('body > .offcanvas-wrapper');
-  if (!content || document.getElementById(settingsPageId)) return;
-
-  const mobileMenu = document.querySelector('#mobile-menu .offcanvas-menu > ul.menu');
-  const desktopMenu = document.querySelector('.navbar .site-menu > ul');
-  const entries = [addSettingsEntry(mobileMenu, true), addSettingsEntry(desktopMenu, false)].filter(Boolean);
-
-  const copyright = content.querySelector('.site-footer .footer-copyright');
-  if (copyright) {
-    const link = document.createElement('a');
-    link.className = 'esj-footer-settings-link';
-    link.href = getSettingsUrl();
-    link.textContent = `ESJ Helper V${SCRIPT_VERSION}`;
-    copyright.prepend(link, document.createElement('br'));
-  }
-
+export function mountSettingsPage(updates, pageTitle, content) {
+  const entries = [];
   const page = document.createElement('main');
   page.id = settingsPageId;
   page.hidden = true;
@@ -180,14 +165,22 @@ export function mountSettingsPage(updates, pageTitle) {
     const simplified = language === 'zh-Hans';
     page.lang = language;
     heading.textContent = simplified ? 'ESJ Helper 设置' : 'ESJ Helper 設定';
-    for (const { link, label } of entries) {
-      link.lang = language;
-      label.textContent = heading.textContent;
-    }
+    for (const entry of entries) syncLabel(entry);
     if (!page.hidden) pageTitle.setViewTitle(heading.textContent + ' - ESJ Zone');
   });
 
-  if (mobileMenu && desktopMenu) mountResponsiveNavigation(desktopMenu);
+  function syncLabel({ link, label }) {
+    link.lang = page.lang;
+    label.textContent = heading.textContent;
+  }
+
+  function syncActiveEntry({ item, link, activeItems }) {
+    const open = !page.hidden;
+    item.classList.toggle('active', open);
+    for (const activeItem of activeItems) activeItem.classList.toggle('active', !open);
+    if (open) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
 
   function showRoute() {
     const showSettings = location.hash === settingsHash;
@@ -196,12 +189,7 @@ export function mountSettingsPage(updates, pageTitle) {
 
     document.body.classList.toggle(settingsOpen, showSettings);
     page.hidden = !showSettings;
-    for (const { item, link, activeItems } of entries) {
-      item.classList.toggle('active', showSettings);
-      for (const activeItem of activeItems) activeItem.classList.toggle('active', !showSettings);
-      if (showSettings) link.setAttribute('aria-current', 'page');
-      else link.removeAttribute('aria-current');
-    }
+    for (const entry of entries) syncActiveEntry(entry);
     if (showSettings) {
       void loadPreferences();
       pageTitle.setViewTitle(heading.textContent + ' - ESJ Zone');
@@ -242,4 +230,25 @@ export function mountSettingsPage(updates, pageTitle) {
     if (!document.hidden && !page.hidden) void loadPreferences();
   });
   showRoute();
+
+  let desktopMenu;
+  let hasMobileMenu = false;
+  return {
+    addNavigation(menu, mobile) {
+      const entry = addSettingsEntry(menu, mobile);
+      entries.push(entry);
+      syncLabel(entry);
+      syncActiveEntry(entry);
+      if (mobile) hasMobileMenu = true;
+      else desktopMenu = menu;
+      if (hasMobileMenu && desktopMenu) mountResponsiveNavigation(desktopMenu);
+    },
+    addFooterLink(copyright) {
+      const link = document.createElement('a');
+      link.className = 'esj-footer-settings-link';
+      link.href = getSettingsUrl();
+      link.textContent = `ESJ Helper V${SCRIPT_VERSION}`;
+      copyright.prepend(link, document.createElement('br'));
+    }
+  };
 }

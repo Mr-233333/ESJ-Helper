@@ -14,8 +14,10 @@ export function createPageTitle() {
     if (document.title !== rendered) document.title = rendered;
   }
 
-  const element = document.querySelector('title');
-  if (element) new MutationObserver(render).observe(element, { childList: true, characterData: true, subtree: true });
+  // Native scripts can add or replace the title element after injection.
+  new MutationObserver(() => {
+    if (document.title !== rendered) render();
+  }).observe(document.head, { childList: true, characterData: true, subtree: true });
 
   return {
     setViewTitle(title) {

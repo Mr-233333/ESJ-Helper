@@ -22,7 +22,7 @@
 // @grant        GM.setValue
 // @grant        unsafeWindow
 // @connect      *
-// @run-at       document-idle
+// @run-at       document-start
 // @noframes
 // ==/UserScript==
 
