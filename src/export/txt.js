@@ -1,9 +1,10 @@
 import { fetchRaw } from '../site/chapters.js';
+import { hasMappedChapter } from '../site/mapped-text.js';
 import { downloadFile } from '../platform/download.js';
 import { runPool } from '../platform/task-pool.js';
 
 // 提取纯文本（TXT 用）
-function parseText(html) {
+function parseText(html, convert) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const el = doc.querySelector('.forum-content');
   if (!el) return null;
@@ -15,7 +16,8 @@ function parseText(html) {
     const t = clone.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
     chunks.push(t);
   });
-  return chunks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  const text = chunks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  return convert && !hasMappedChapter(el) ? convert(text) : text;
 }
 
 export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask) {
@@ -28,9 +30,9 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
     const title = convert ? convert(ch.title) : ch.title;
     try {
       const html = await fetchRaw(ch);
-      const text = parseText(html);
+      const text = parseText(html, convert);
       if (text === null) throw new Error('未找到正文');
-      return title + '\n\n' + (convert ? convert(text) : text);
+      return title + '\n\n' + text;
     } catch (e) {
       failedChapters++;
       return title + '\n\n[抓取失败: ' + (e && e.message) + ' ' + ch.url + ']';

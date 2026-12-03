@@ -3,14 +3,17 @@ export function createPageTitle() {
   let rendered = original;
   let viewTitle;
   let convert;
+  let convertedSource;
+  let convertedTitle;
 
   function render() {
     if (document.title !== rendered) original = document.title;
-    let title = viewTitle ?? original;
-    try {
-      if (viewTitle === undefined && convert) title = convert(original);
-    } catch { /* 保留網站原有的標題。 */ }
-    rendered = title;
+    if (viewTitle === undefined && convert && convertedSource !== original) {
+      convertedSource = original;
+      convertedTitle = original;
+      try { convertedTitle = convert(original); } catch { /* 保留網站原有的標題。 */ }
+    }
+    rendered = viewTitle ?? (convert ? convertedTitle : original);
     if (document.title !== rendered) document.title = rendered;
   }
 
@@ -25,8 +28,12 @@ export function createPageTitle() {
       render();
     },
     setConverter(converter) {
-      if (convert === converter && document.title === rendered) return;
+      if (convert === converter) {
+        if (document.title !== rendered) render();
+        return;
+      }
       convert = converter;
+      convertedSource = undefined;
       render();
     }
   };

@@ -14,7 +14,7 @@ import { exportEpub } from '../export/epub/index.js';
 const languageCodes = { original: 'zh', simplified: 'zh-Hans', traditional: 'zh-Hant' };
 const detectedLanguageCodes = { originalSimplified: 'zh-Hans', originalTraditional: 'zh-Hant' };
 
-export function mountDownloadDialog(actions, siteReady) {
+export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   const {
     trigger, triggerLabel, root, dialog, dialogTitle, form, fields, close, moreSettings,
     titleInput, authorInput, rangeHint, rangePreview, status, from, to,
@@ -168,7 +168,8 @@ export function mountDownloadDialog(actions, siteReady) {
     applyConversionOptions(defaultPreferences);
     showBookDetails(getBookInfo());
     const total = catalog.chapters.length;
-    const needsOriginal = total && activeSiteEncoding() !== '0';
+    const helperConverted = hasSiteConversion();
+    const needsOriginal = total && (helperConverted || activeSiteEncoding() !== '0');
     fields.disabled = true;
     setStatus(total ? (needsOriginal ? () => text('loadingOriginal') : undefined) : () => text('noChapters'), !total);
     dialog.showModal();
@@ -180,6 +181,10 @@ export function mountDownloadDialog(actions, siteReady) {
     applyConversionOptions(preferences.exportMode === 'override' ? preferences : defaultPreferences);
     if (needsOriginal) {
       const missing = !original || [...catalog.chapters, ...catalog.extras].some(chapter => !original.chapters.has(chapter.url));
+      if (missing && helperConverted) {
+        setStatus(() => text('originalRequired'), true);
+        return;
+      }
       if (original) {
         // 保留当前目录顺序和章节范围，通过链接取回原始的章名及篇章标题。
         catalog = collectChapters(document, original.chapters);

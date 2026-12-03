@@ -3,13 +3,14 @@ import { readResponse, CHAPTER_TIMEOUT } from '../platform/request.js';
 const tablePath = '/assets/js/chinese_convert.js';
 const tableCacheKey = 'esj-helper-conversion-tables';
 const tableCacheVersion = 1;
+const tableRetryKey = `${tableCacheKey}-retry-${tableCacheVersion}`;
 const day = 24 * 60 * 60 * 1000;
 const tableMaxAge = 7 * day;
 const tableStaleLimit = 30 * day;
 const tableRetryDelay = 60 * 1000;
 let cachedTables;
-let tablesUntil = 0;
 let pendingTables;
+let retryAt = 0;
 
 function makeConversionMap(source, target) {
   const map = new Map();
@@ -47,7 +48,7 @@ function writeCachedTables(tables, savedAt) {
 }
 
 function buildTables(simplified, traditional) {
-  if (typeof simplified !== 'string' || !simplified.length || simplified.length !== traditional?.length) {
+  if (typeof simplified !== 'string' || typeof traditional !== 'string' || !simplified.length || simplified.length !== traditional.length) {
     throw new Error('無法讀取站內簡繁字表');
   }
   return {
@@ -66,9 +67,10 @@ async function fetchConversionTables(revalidate) {
   return buildTables(simplified, traditional);
 }
 
-function remember(tables, until) {
-  cachedTables = tables;
-  tablesUntil = until;
+function remember(tables) {
+  const savedAt = Date.now();
+  cachedTables = { tables, savedAt };
+  writeCachedTables(tables, savedAt);
   return tables;
 }
 
@@ -76,30 +78,76 @@ function nativeSite() {
   return typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 }
 
-async function loadConversionTables() {
-  const now = Date.now();
-  const saved = readCachedTables(now);
-  if (saved && now < saved.savedAt + tableMaxAge) return remember(saved.tables, saved.savedAt + tableMaxAge);
+function readPageTables() {
+  const site = nativeSite();
   try {
-    const tables = await fetchConversionTables(Boolean(saved));
-    const savedAt = Date.now();
-    writeCachedTables(tables, savedAt);
-    return remember(tables, savedAt + tableMaxAge);
-  } catch (error) {
-    if (saved && Date.now() < saved.savedAt + tableStaleLimit) {
-      return remember(saved.tables, Math.min(Date.now() + tableRetryDelay, saved.savedAt + tableStaleLimit));
+    if (typeof site.JTPYStr === 'function' && typeof site.FTPYStr === 'function') {
+      return buildTables(site.JTPYStr(), site.FTPYStr());
     }
+  } catch { /* An isolated userscript may expose only part of the page's window. */ }
+  if (typeof document === 'undefined' || !document.head || !document.querySelector('script[src*="/assets/js/chinese_convert.js"]')) return;
+  const bridge = document.createElement('script');
+  bridge.textContent = `(${function copyPageTables() {
     try {
-      const site = nativeSite();
-      return remember(buildTables(site.JTPYStr(), site.FTPYStr()), Date.now() + tableRetryDelay);
-    } catch { throw error; }
-  }
+      const target = document.currentScript;
+      target.dataset.simplified = window.JTPYStr();
+      target.dataset.traditional = window.FTPYStr();
+    } catch { /* Use the HTTPS asset when the page dictionary is unavailable. */ }
+  }.toString()})();`;
+  try {
+    document.head.appendChild(bridge);
+    return buildTables(bridge.dataset.simplified, bridge.dataset.traditional);
+  } catch { /* A page policy may block inline scripts. */ }
+  finally { bridge.remove(); }
 }
 
-export function getConversionTables() {
-  if (Date.now() < tablesUntil) return Promise.resolve(cachedTables);
-  pendingTables ||= loadConversionTables().finally(() => { pendingTables = undefined; });
+function nextRetry(now) {
+  try {
+    const saved = Number(localStorage.getItem(tableRetryKey));
+    if (saved > now && saved <= now + tableRetryDelay) return Math.max(retryAt, saved);
+  } catch { /* This page still has its own retry time. */ }
+  return retryAt;
+}
+
+function saveRetry(until) {
+  retryAt = until;
+  try {
+    if (until) localStorage.setItem(tableRetryKey, String(until));
+    else localStorage.removeItem(tableRetryKey);
+  } catch { /* This page still has its own retry time. */ }
+}
+
+function refreshTables(revalidate) {
+  if (!pendingTables) {
+    // Record the attempt before navigation can interrupt the request.
+    saveRetry(Date.now() + tableRetryDelay);
+    pendingTables = fetchConversionTables(revalidate).then(tables => {
+      saveRetry(0);
+      return remember(tables);
+    }, error => {
+      saveRetry(Date.now() + tableRetryDelay);
+      throw error;
+    }).finally(() => { pendingTables = undefined; });
+  }
   return pendingTables;
+}
+
+export async function getConversionTables() {
+  const now = Date.now();
+  // Recheck storage after expiry in case a different tab finished revalidating.
+  if (!cachedTables || (now >= cachedTables.savedAt + tableMaxAge && now >= nextRetry(now))) {
+    const saved = readCachedTables(now);
+    if (saved && (!cachedTables || saved.savedAt > cachedTables.savedAt)) cachedTables = saved;
+  }
+  if (cachedTables && now < cachedTables.savedAt + tableStaleLimit) {
+    if (now >= cachedTables.savedAt + tableMaxAge && now >= nextRetry(now)) void refreshTables(true).catch(() => {});
+    return cachedTables.tables;
+  }
+  if (pendingTables) return pendingTables;
+  const native = readPageTables();
+  if (native) return remember(native);
+  if (now < nextRetry(now)) throw new Error('站內簡繁字表暫時無法取得');
+  return refreshTables(false);
 }
 
 export async function getSiteConverter(mode) {

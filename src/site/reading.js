@@ -2,10 +2,12 @@ import { classifyTextScript } from '../conversion/detect.js';
 import { getOpenCCConverter, loadOpenCC } from '../conversion/opencc.js';
 import { getConversionTables } from '../conversion/site.js';
 import { chapterTextRuns, convertChapterText } from '../conversion/text.js';
-import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
 import { defaultPreferences, observePreferenceChanges, readPreferences } from '../preferences.js';
+import { rememberOriginalDetail } from './catalog.js';
 import { activeSiteEncoding, observeInterfaceLanguage } from './language.js';
-import { hasMappedChapter, preparePageTextChanges, readNativeTextSources } from './page-text.js';
+import { hasMappedChapter } from './mapped-text.js';
+import { readOriginalPage } from './original-page.js';
+import { preparePageTextChanges, readNativeTextSources } from './page-text.js';
 
 const chapterBodySelector = '.offcanvas-wrapper .forum-content';
 export const chapterNavigationSelector = '.entry-navigation a.view-all[href]:not(.forum-content *, .comments-section *)';
@@ -24,14 +26,6 @@ function isNovelChapter() {
   const bookPath = chapterBookPath();
   return Boolean(bookPath && [...document.querySelectorAll(`.offcanvas-wrapper ${chapterNavigationSelector}`)]
     .some(link => isNovelChapterLink(link, bookPath)));
-}
-
-async function fetchOriginalPage() {
-  const url = new URL(location.pathname + location.search, location.origin);
-  return readResponse(url, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, async response => {
-    if (response.url && new URL(response.url).pathname !== url.pathname) throw new Error('Unexpected page URL');
-    return new DOMParser().parseFromString(await response.text(), 'text/html');
-  });
 }
 
 function prepareTextChanges(body, original, convert) {
@@ -60,7 +54,6 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
   let siteReady = false;
   let chapterConfirmed = false;
   let body;
-  let originalPage;
   let originalBody;
   let readingKey;
   let revision = 0;
@@ -75,18 +68,10 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
     changes = [];
   }
 
-  function getOriginalPage() {
-    originalPage ||= fetchOriginalPage().catch(error => {
-      originalPage = undefined;
-      throw error;
-    });
-    return originalPage;
-  }
-
   function getOriginalBody() {
     originalBody ||= activeSiteEncoding() === '0'
       ? Promise.resolve(body.cloneNode(true))
-      : getOriginalPage().then(page => {
+      : readOriginalPage().then(page => {
         const original = page.querySelector(chapterBodySelector);
         if (!original || original.querySelector('#oops')) throw new Error('Original chapter unavailable');
         return original;
@@ -136,12 +121,15 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
 
     try {
       if (readingScope === 'site') {
-        const [convert, sources] = await Promise.all([
+        const liveIsOriginal = encoding === '0';
+        const [convert, original] = await Promise.all([
           titleTask ?? getOpenCCConverter(readingScript, readingIdioms),
-          readNativeTextSources(getOriginalPage, encoding, mapped).catch(() => undefined)
+          liveIsOriginal ? undefined : readNativeTextSources(encoding, mapped)
         ]);
         if (request !== revision) return;
-        changes = preparePageTextChanges(document.body, convert, sources, mapped || hasMappedChapter(body));
+        changes = preparePageTextChanges(document.body, convert, original?.sources,
+          mapped || original?.preserveChapter || hasMappedChapter(body), liveIsOriginal);
+        if (liveIsOriginal && changes.length && location.pathname.startsWith('/detail/')) rememberOriginalDetail();
       } else {
         const chapter = body;
         let original, convert;
@@ -203,10 +191,6 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
     revision++;
     readingKey = undefined;
     restoreText();
-    if (preferences.readingScope === 'site') {
-      titleKey = titleTask = undefined;
-      pageTitle.setConverter(undefined);
-    }
     setTimeout(() => {
       updateTitle();
       refreshStructure();
@@ -225,6 +209,7 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
   });
   void refreshPreferences(initialPreferences);
   return {
+    hasSiteConversion: () => preferences.readingScope === 'site' && changes.length > 0,
     confirmChapter() {
       chapterConfirmed = true;
       refreshStructure();

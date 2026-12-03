@@ -1,9 +1,10 @@
 import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
+import { hasMappedChapter } from '../site/mapped-text.js';
 import { getConversionTables } from './site.js';
 
 function classifyChapterScript(html, tables) {
   const content = new DOMParser().parseFromString(html, 'text/html').querySelector('.forum-content');
-  if (!content) return 'originalUnknown';
+  if (!content || hasMappedChapter(content)) return 'originalUnknown';
   content.querySelectorAll('script, style, noscript').forEach(node => node.remove());
   return classifyTextScript(content.textContent, tables);
 }

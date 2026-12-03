@@ -89,7 +89,7 @@ function start(finishSettingsRoute) {
     ];
     if (isDetail) earlyTargets.push(['.book-detail .sp-buttons', actions => {
       downloadActions = actions;
-      mountDownloadDialog(actions, siteReady);
+      mountDownloadDialog(actions, siteReady, reading.hasSiteConversion);
       void initialPreferences.then(({ exportMode, engine, script }) => {
         if (exportMode === 'override' && engine === 'opencc' && script !== 'original') void loadOpenCC().catch(() => {});
       });
