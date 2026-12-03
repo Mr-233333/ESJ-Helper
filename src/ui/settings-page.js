@@ -1,45 +1,64 @@
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
+import { whenDocumentNode } from '../site/startup.js';
 import { SCRIPT_VERSION } from '../updates.js';
 import { mountSettingsControls } from './settings-controls.js';
 import { closeMobileMenu, getSettingsUrl, settingsHash, settingsLabel } from './settings-navigation.js';
 
 const settingsPageId = 'esj-helper-settings-page';
 const settingsOpen = 'esj-helper-settings-open';
-const settingsPending = 'esj-helper-settings-pending';
+const settingsRouteStyleId = 'esj-helper-settings-route-style';
+const settingsRouteStyles = `
+    :root.${settingsOpen} body > .offcanvas-wrapper > :not(#${settingsPageId}),
+    :root.${settingsOpen} body > .navbar > .customizer,
+    :root.${settingsOpen} body > .navbar > .customizer-backdrop,
+    :root.${settingsOpen} body > .scroll-to-top-btn,
+    :root.${settingsOpen} body > .scroll-to-end-btn { display: none !important; }
+`;
 
 export function prepareSettingsRoute() {
-  const root = document.documentElement;
+  if (location.hash !== settingsHash) return;
+  let root;
   let timeout;
+  let waiting = true;
 
-  function release() {
+  function finish(mounted = false) {
+    if (!waiting) return;
+    waiting = false;
     clearTimeout(timeout);
-    root.classList.remove(settingsPending);
+    // Successful setup keeps the same root class and stylesheet in effect.
+    if (!mounted) root?.classList.remove(settingsOpen);
     window.removeEventListener('hashchange', leaveRoute);
-    window.removeEventListener('pagehide', release);
+    window.removeEventListener('pagehide', recover);
+  }
+
+  function recover() {
+    finish();
   }
 
   function leaveRoute() {
-    if (location.hash !== settingsHash) release();
+    if (location.hash !== settingsHash) recover();
   }
 
-  if (location.hash === settingsHash) {
-    root.classList.add(settingsPending);
-    timeout = setTimeout(release, 4000);
+  whenDocumentNode(() => document.documentElement, element => {
+    if (!waiting || location.hash !== settingsHash || document.getElementById(settingsRouteStyleId)) return;
+    const css = document.createElement('style');
+    css.id = settingsRouteStyleId;
+    css.textContent = settingsRouteStyles;
+    (document.head || element).append(css);
+    root = element;
+    root.classList.add(settingsOpen);
+    timeout = setTimeout(recover, 4000);
     window.addEventListener('hashchange', leaveRoute);
-    window.addEventListener('pagehide', release);
-  }
-  return release;
+    window.addEventListener('pagehide', recover);
+  });
+  return finish;
 }
 
 export function mountSettingsPageStyles() {
   const css = document.createElement('style');
-  css.textContent = `
-    :root.${settingsPending} body > .offcanvas-wrapper > :not(#${settingsPageId}),
-    body.${settingsOpen} > .offcanvas-wrapper > :not(#${settingsPageId}),
-    body.${settingsOpen} > .navbar > .customizer,
-    body.${settingsOpen} > .navbar > .customizer-backdrop,
-    body.${settingsOpen} > .scroll-to-top-btn,
-    body.${settingsOpen} > .scroll-to-end-btn,
+  const needsRouteStyles = !document.getElementById(settingsRouteStyleId);
+  if (needsRouteStyles) css.id = settingsRouteStyleId;
+  css.textContent = `${needsRouteStyles ? settingsRouteStyles : ''}
     #${settingsPageId}[hidden],
     #${settingsPageId} [hidden] { display: none !important; }
 
@@ -129,10 +148,10 @@ export function mountSettingsPage(updates, pageTitle, content, setNavigationActi
 
   function showRoute() {
     const showSettings = location.hash === settingsHash;
+    document.documentElement.classList.toggle(settingsOpen, showSettings);
     if (showSettings === !page.hidden) return;
     if (!showSettings) closeResetDialog();
 
-    document.body.classList.toggle(settingsOpen, showSettings);
     page.hidden = !showSettings;
     setNavigationActive(showSettings);
     if (showSettings) {
@@ -152,7 +171,7 @@ export function mountSettingsPage(updates, pageTitle, content, setNavigationActi
   try {
     showRoute();
   } catch (error) {
-    document.body.classList.remove(settingsOpen);
+    document.documentElement.classList.remove(settingsOpen);
     page.remove();
     setNavigationActive(false);
     pageTitle.setViewTitle(undefined);

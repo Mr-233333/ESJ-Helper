@@ -8,12 +8,12 @@ npm run build
 npm run build:alpha
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 的测试构建使用 Alpha，当前验收版本为 `2.5.3-alpha.3`，生成 `ESJ-Helper.alpha.user.js`。公开 Pre-release 使用 Beta，通过 `npm run build:beta` 生成 `ESJ-Helper.beta.user.js`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建普通与 Alpha 产物。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 的测试构建使用 Alpha，当前验收版本为 `2.5.3-alpha.4`，生成 `ESJ-Helper.alpha.user.js`。公开 Pre-release 使用 Beta，通过 `npm run build:beta` 生成 `ESJ-Helper.beta.user.js`。各自的元数据和齿轮面板使用同一版本值。修改源码后重新构建普通与 Alpha 产物。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
-- `src/main.js` 在 `document-start` 等待 `head`，先安装字体隔离、屏蔽样式和设置路由样式。导航入口、设置页、齿轮和下载入口按各自的节点独立挂载。详情页随即预加载 OpenCC，点击下载时等站点就绪后才读取完整目录。原生就绪之后恢复站点简繁偏好并启用在线阅读。
-- `src/ui/settings-navigation.js` 尽早统一公告字号，维持设置入口在菜单末尾。紧凑布局保留菜单的测量盒，按实际可见按钮和标志的边界判断重叠。`src/ui/settings-page.js` 在设置 hash 已存在时提前遮住原始内容区，挂载、离开或超时均释放这层保护。
+- `src/main.js` 在 `document-start` 优先检查设置 hash，然后等待 `head` 安装字体隔离和其余样式。导航入口、设置页、齿轮和下载入口按各自的节点独立挂载。详情页随即预加载 OpenCC，点击下载时等站点就绪后才读取完整目录。原生就绪之后恢复站点简繁偏好并启用在线阅读。
+- `src/ui/settings-navigation.js` 尽早统一公告字号，维持设置入口在菜单末尾。紧凑布局保留菜单的测量盒，按实际可见按钮和标志的边界判断重叠。`src/ui/settings-page.js` 在直接打开设置 hash 时，一旦有文档根节点就能注入局部屏蔽样式。挂载完成时沿用同一个根节点状态，离开设置、初始化失败或超时会恢复站点内容。
 - `src/site/early-styles.js` 用顶栏局部 CSS 屏蔽 Discord 和 QQ。在详情页识别书籍区域，在章节页核对回整合链接与当前书籍，再隐藏已确认页面的评论。`src/preferences.js` 继续以 GM 存储为准。镜像的同步缓存只保留两个屏蔽布尔值和 30 分钟有效期。缓存状态最多等待 GM 确认两秒，等待超时恢复默认显示，GM 返回后再校正。无 GM 存储时直接读取站点本地偏好。
 - `src/site/startup.js` 在等待期间检查新增节点及其子树。目标齐全后立即释放观察器。缺失目标在 `DOMContentLoaded` 或脚本晚注入后的五秒停止观察。离页时暂停等待，BFCache 恢复时重新检查。`src/site/language.js` 在简繁按钮出现后只观察按钮组，并向各界面同步语言。
 - `src/site/` 管理站点语言、在线阅读、原始目录、选区和章节请求。`src/platform/` 提供带超时的请求、有序并发、脚本管理器跨域图片请求和文件下载。
@@ -51,6 +51,24 @@ Alpha.3 使用站点 CSS 和 1.2 秒的解析延迟对照。两种桌面浏览�
 | CDN 不可用及恢复 | 阻断 OpenCC 后刷新详情页，原文和默认引擎仍可导出；选 OpenCC 时提示失败。恢复连接后在同一页面重试。 |
 | TXT | 检查 UTF-8 BOM、文件名、所选章节顺序、换行、图片占位和单章抓取失败提示。 |
 | EPUB | 用阅读器打开，分别从阅读器目录和书内目录跳到首章、中间篇章和末章。核对封面、多级目录跳转、选段起点、同名篇章、跨粗体或斜体的词组、插图与缺图占位。检查跨域图片和超大图缩放。 |
+
+### Alpha.4 设置页首屏对照
+
+Safari Userscripts 的 `document-start` 在扩展异步返回脚本后才执行。助手会在自身开始执行时优先安装保护，不必等 `head` 或读取偏好。保护覆盖设置容器里的原站内容、原生齿轮及滚动按钮。站点标志、搜索、导航和容器自身背景保留。设置页挂载后保持同一屏蔽规则，正常切换时按路由恢复。启动或挂载异常会立即恢复原页，缺少容器时保留四秒回退。普通页面继续合并安装样式，无临时保护或额外等待。
+
+Linux Chromium 和桌面 WebKit 使用相同的本地分段响应与 Userscripts 包装模拟，对照 `2.5.3-beta.1` 与 `2.5.3-alpha.4`。每项取五轮中位数。渲染采样通过 `requestAnimationFrame` 收集，单位为次，时间为毫秒。
+
+| 场景与指标 | Chromium Beta.1 → Alpha.4 | WebKit Beta.1 → Alpha.4 |
+| --- | ---: | ---: |
+| `head` 分段延迟 240ms，保护启用相对 `head` 出现 | +32 → −207 ms | +10 → −220 ms |
+| 设置容器延迟 480ms，原生齿轮可见采样 | 30 → 0 | 27 → 0 |
+| 同一延迟中，从头部出现到首次采到设置页 | 512 → 503 ms | 629 → 635 ms |
+| 人为延迟交付脚本 170ms，执行前原内容可见采样 | 11 → 11 | 9 → 9 |
+| 同一晚注入场景，执行后原内容可见采样 | 0 → 0 | 0 → 0 |
+
+普通页另做 15 轮交替对照，记录执行脚本并同步挂载的中位数。Chromium 为 23.2 → 22.9 ms，WebKit 为 14 → 13 ms，样例中未观察到普通页启动回退。
+
+直接访问、刷新、前进后退、重复注入、挂载异常和容器缺失回退均已覆盖。若扩展在浏览器首绘后才交付脚本，执行前的画面仍可能短暂出现。iPad Safari Userscripts 的真实注入时序及 Android Via 刷新回归待实机验收。
 
 ### Alpha.3 在线阅读性能测量
 

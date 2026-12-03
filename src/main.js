@@ -11,12 +11,14 @@ import { mountEarlyStyles, mountLegacyCommunityWrappers } from './site/early-sty
 import { watchMountTargets, whenDocumentNode, whenSiteReady } from './site/startup.js';
 import { mountUiTypography } from './ui/typography.js';
 
-function start() {
-  if (!mountUiTypography()) return;
+function start(finishSettingsRoute) {
+  if (!mountUiTypography()) {
+    finishSettingsRoute?.();
+    return;
+  }
   mountEarlyStyles();
   mountSettingsPageStyles();
   mountSettingsNavigationStyles();
-  const releaseSettingsRoute = prepareSettingsRoute();
   const updates = createUpdateChecker();
   const pageTitle = createPageTitle();
   const isDetail = location.pathname.startsWith('/detail/');
@@ -66,13 +68,14 @@ function start() {
             if (isDetail || isNovelChapterLink(element, bookPath)) content.classList.add('esj-novel-comments');
           }]]);
         }
+        let addFooterLink;
         try {
-          const addFooterLink = mountSettingsPage(updates, pageTitle, content, setNavigationActive);
+          addFooterLink = mountSettingsPage(updates, pageTitle, content, setNavigationActive);
           watchMountTargets(content, [['.site-footer .footer-copyright', addFooterLink]]);
         } catch (error) {
           console.warn('ESJ Helper: settings page unavailable', error);
         } finally {
-          releaseSettingsRoute();
+          finishSettingsRoute?.(Boolean(addFooterLink));
         }
       }]
     ];
@@ -107,4 +110,14 @@ function start() {
 }
 
 // Some userscript managers ignore @noframes.
-if (window.self === window.top) whenDocumentNode(() => document.head, start);
+if (window.self === window.top) {
+  const finishSettingsRoute = prepareSettingsRoute();
+  whenDocumentNode(() => document.head, () => {
+    try {
+      start(finishSettingsRoute);
+    } catch (error) {
+      finishSettingsRoute?.();
+      throw error;
+    }
+  });
+}
