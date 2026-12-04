@@ -3,9 +3,9 @@ import { downloadFile } from '../../platform/download.js';
 import { sleep } from '../../platform/request.js';
 import { createTaskPool, runPool } from '../../platform/task-pool.js';
 import { chapterHtml, parseHtml } from './chapter.js';
-import { prepareSynopsis } from './synopsis.js';
+import { prepareDescription, prepareSynopsis } from './synopsis.js';
 import { downloadImage, prepareChapterImage, loadBookCover, MIME } from './images.js';
-import { CONTENTS, SYNOPSIS, NAVIGATION, tocXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml } from './documents.js';
+import { CONTENTS, SYNOPSIS, NAVIGATION, tocXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml, stripInvalidXmlCharacters } from './documents.js';
 import { ZipWriter, utf8 } from './zip.js';
 
 function resolveImages({ html, images }, imageAssets) {
@@ -23,7 +23,7 @@ function resolveImages({ html, images }, imageAssets) {
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, embedContents, synopsis, tags = [], runChapterTask, imageConcurrency
+  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency
 }) {
   const runImageTask = createTaskPool(() => imageConcurrency);
   const coverPromise = runImageTask(loadBookCover);
@@ -110,8 +110,15 @@ export async function exportEpub(chapters, book, convert, setProgress, {
   if (embedContents) zip.add('OEBPS/' + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
   zip.add('OEBPS/' + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language, { navigationDocument: true })));
   zip.add('OEBPS/toc.ncx', utf8.encode(ncxXml(uid, book.title, navigation)));
-  const subjects = [...new Set(tags.map(tag => (convert ? convert(tag) : tag).trim()).filter(Boolean))];
-  zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, { ...book, subjects }, documents, resources, Boolean(cover.data))));
+  const originalTags = new Set(tags.map(tag => stripInvalidXmlCharacters(tag).trim()));
+  const subjects = new Set();
+  for (const tag of originalTags) {
+    if (!tag) continue;
+    const subject = convert ? stripInvalidXmlCharacters(convert(tag)).trim() : tag;
+    if (subject) subjects.add(subject);
+  }
+  const description = prepareDescription(descriptionSource, convert);
+  zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, { ...book, subjects: [...subjects], description }, documents, resources, Boolean(cover.data))));
 
   const blob = zip.generate();
   downloadFile(book.title + '.epub', blob);

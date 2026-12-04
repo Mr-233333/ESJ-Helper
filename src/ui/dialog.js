@@ -124,7 +124,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     }, 250);
   }
 
-  function showBookDetails(book) {
+  function showBookDetails(book, hasOriginalText = true) {
     const total = catalog.chapters.length;
     from.max = to.max = String(total || 1);
     from.value = total ? '1' : '';
@@ -132,7 +132,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     fields.disabled = !total;
     titleInput.value = titleDraft = lastPreviewedTitle = book.title;
     authorInput.value = book.author;
-    bookInfo = book;
+    bookInfo = { ...book, tags: hasOriginalText ? book.tags : [], descriptionSource: hasOriginalText ? book.synopsis : undefined };
     updateRangeHint();
   }
 
@@ -176,9 +176,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const total = catalog.chapters.length;
     const helperConverted = hasSiteConversion();
     const needsOriginal = total && (helperConverted || activeSiteEncoding() !== '0');
-    const displayedBook = getBookInfo();
-    // A converted page can only supply tags through the original detail snapshot.
-    showBookDetails(needsOriginal ? { ...displayedBook, tags: [] } : displayedBook);
+    showBookDetails(getBookInfo(), !needsOriginal);
     fields.disabled = true;
     setStatus(total ? (needsOriginal ? () => text('loadingOriginal') : undefined) : () => text('noChapters'), !total);
     dialog.showModal();
@@ -299,10 +297,11 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         : exportBook.language;
       const info = txt
         ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask)
-        : await exportEpub(selection, exportBook, convert, setProgress, {
+        : await exportEpub(selection, { ...exportBook, source: bookInfo.source }, convert, setProgress, {
           contentsLanguage,
           embedContents: preferences.embedContents,
           synopsis: preferences.embedSynopsis ? bookInfo.synopsis : null,
+          descriptionSource: bookInfo.descriptionSource,
           tags: preferences.embedTags ? bookInfo.tags : [],
           runChapterTask,
           imageConcurrency: preferences.imageConcurrency,

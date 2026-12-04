@@ -1,5 +1,6 @@
 import { convertChapterText } from '../../conversion/text.js';
 import { hasMappedChapter } from '../../site/mapped-text.js';
+import { stripInvalidXmlCharacters } from './documents.js';
 
 const XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
@@ -37,8 +38,7 @@ export function chapterHtml(element) {
   const chapter = doc.createElement('div');
   chapter.className = 'chapter';
   while (element.firstChild) chapter.appendChild(element.firstChild);
-  return new XMLSerializer().serializeToString(chapter)
-    .replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '');
+  return stripInvalidXmlCharacters(new XMLSerializer().serializeToString(chapter));
 }
 
 // 从章末向前清理空行，遇到正文、图片或分隔线就停止。

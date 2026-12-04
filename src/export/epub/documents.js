@@ -68,6 +68,8 @@ export function opfXml(uid, book, documents, images, hasCover) {
   const spine = documents.map(c => `<itemref idref="${c.id}"/>`).join('\n    ');
   const authorMeta = book.author ? `\n    <dc:creator id="creator">${escapeXml(book.author)}</dc:creator>\n    <meta refines="#creator" property="role" scheme="marc:relators">aut</meta>` : '';
   const subjectMeta = (book.subjects ?? []).map(subject => `\n    <dc:subject>${escapeXml(subject)}</dc:subject>`).join('');
+  const sourceMeta = book.source ? `\n    <dc:source>${escapeXml(book.source)}</dc:source>` : '';
+  const descriptionMeta = book.description ? `\n    <dc:description>${escapeXml(book.description)}</dc:description>` : '';
   const coverMeta = hasCover ? `\n    <meta name="cover" content="${COVER_IMAGE.id}"/>` : '';
   const modified = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -75,7 +77,7 @@ export function opfXml(uid, book, documents, images, hasCover) {
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <meta property="dcterms:modified">${modified}</meta>
     <dc:title>${escapeXml(book.title)}</dc:title>${authorMeta}
-    <dc:language>${book.language}</dc:language>${subjectMeta}
+    <dc:language>${book.language}</dc:language>${subjectMeta}${sourceMeta}${descriptionMeta}
     <dc:identifier id="uid">${escapeXml(uid)}</dc:identifier>${coverMeta}
   </metadata>
   <manifest>
@@ -141,4 +143,8 @@ ${navPoints}  </navMap>
 
 export function escapeXml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+}
+
+export function stripInvalidXmlCharacters(text) {
+  return text.replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '');
 }

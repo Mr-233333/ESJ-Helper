@@ -15,6 +15,14 @@ function getBookTags(page) {
   return [...tags];
 }
 
+function getBookSource() {
+  const url = new URL(location.href);
+  if (['https:', 'http:'].includes(url.protocol) && SITE_HOSTS.has(url.hostname) &&
+      !url.username && !url.password && /^\/detail\/\d+\.html$/.test(url.pathname)) {
+    return url.origin + url.pathname;
+  }
+}
+
 export function getBookInfo(page = document) {
   const heading = page.querySelector('.book-detail h2')?.textContent.trim();
   const title = heading || (page.title || '')
@@ -28,7 +36,7 @@ export function getBookInfo(page = document) {
     .find(text => authorLabel.test(text));
   const author = authorRow?.replace(authorLabel, '') || '';
   const synopsis = page.querySelector('#details .description')?.cloneNode(true);
-  return { title, author, synopsis, tags: getBookTags(page) };
+  return { title, author, synopsis, tags: getBookTags(page), source: getBookSource() };
 }
 
 export function collectChapters(page = document, originals = new Map()) {
