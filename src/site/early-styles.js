@@ -52,9 +52,11 @@ export function mountEarlyStyles() {
   async function refresh() {
     const request = ++revision;
     const preferences = await readPreferences();
-    if (request !== revision) return;
-    clearTimeout(confirmation);
-    apply(preferences);
+    if (request === revision) {
+      clearTimeout(confirmation);
+      apply(preferences);
+    }
+    return preferences;
   }
 
   observeEarlyStyleChanges(preferences => {
@@ -64,5 +66,5 @@ export function mountEarlyStyles() {
   });
   window.addEventListener('pageshow', event => { if (event.persisted) void refresh(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
-  void refresh();
+  return refresh();
 }

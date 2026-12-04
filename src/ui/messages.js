@@ -30,6 +30,7 @@ export const translations = {
   noChapters: ['找不到章節，請先登入後重試。', '找不到章节，请先登录后重试。'],
   loadingOriginal: ['正在讀取原始書名與目錄…', '正在读取原始书名和目录…'],
   originalUnavailable: ['部分原始標題無法取得，將使用目前網頁標題。', '部分原始标题无法获取，将使用当前网页标题。'],
+  originalRequired: ['無法取得完整的原始書名與目錄，請關閉全站覆蓋或重新開啟下載視窗後再試。', '无法取得完整的原始书名与目录，请关闭全站覆盖或重新打开下载窗口后重试。'],
   noConverter: ['暫時無法使用站內簡繁轉換，請重新整理頁面後再試。', '暂时无法使用站内简繁转换，请刷新页面后再试。'],
   loadingOpenCC: ['正在載入 OpenCC…', '正在加载 OpenCC…'],
   detectingPreferences: ['正在偵測原文簡繁…', '正在检测原文简繁…'],

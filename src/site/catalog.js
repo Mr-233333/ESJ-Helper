@@ -1,4 +1,4 @@
-import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
+import { readOriginalPage } from './original-page.js';
 
 const SITE_HOSTS = new Set(['www.esjzone.one', 'esjzone.one', 'www.esjzone.cc', 'esjzone.cc']);
 
@@ -14,7 +14,7 @@ export function getBookInfo(page = document) {
     .map(row => row.textContent.replace(/\s+/g, ' ').trim())
     .find(text => authorLabel.test(text));
   const author = authorRow?.replace(authorLabel, '') || '';
-  const synopsis = page.querySelector('#details .description');
+  const synopsis = page.querySelector('#details .description')?.cloneNode(true);
   return { title, author, synopsis };
 }
 
@@ -57,15 +57,23 @@ export function collectChapters(page = document, originals = new Map()) {
 
 let originalDetail;
 
+function extractOriginalDetail(page) {
+  const { chapters, extras } = collectChapters(page);
+  if (!(chapters.length || extras.length) || !page.querySelector('.book-detail h2')) return null;
+  return { book: getBookInfo(page), chapters: new Map([...chapters, ...extras].map(chapter => [chapter.url, chapter])) };
+}
+
+export function rememberOriginalDetail() {
+  if (originalDetail) return;
+  const detail = extractOriginalDetail(document);
+  if (detail) originalDetail = Promise.resolve(detail);
+}
+
 export function readOriginalDetail() {
-  originalDetail ||= readResponse(location.href, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, response => response.text())
-    .then(html => {
-      const page = new DOMParser().parseFromString(html, 'text/html');
-      const { chapters, extras } = collectChapters(page);
-      if (!(chapters.length || extras.length) || !page.querySelector('.book-detail h2')) {
-        throw new Error('Original book details unavailable');
-      }
-      return { book: getBookInfo(page), chapters: new Map([...chapters, ...extras].map(chapter => [chapter.url, chapter])) };
+  originalDetail ||= readOriginalPage().then(extractOriginalDetail)
+    .then(detail => {
+      if (!detail) originalDetail = undefined;
+      return detail;
     })
     .catch(() => {
       originalDetail = undefined;

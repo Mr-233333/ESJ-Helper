@@ -16,7 +16,7 @@ function start(finishSettingsRoute) {
     finishSettingsRoute?.();
     return;
   }
-  mountEarlyStyles();
+  const initialPreferences = mountEarlyStyles();
   mountSettingsPageStyles();
   mountSettingsNavigationStyles();
   const updates = createUpdateChecker();
@@ -30,6 +30,10 @@ function start(finishSettingsRoute) {
   let languageControls;
   let readingScope = 'default';
   let downloadActions;
+  const reading = mountOnlineReading(pageTitle, scope => {
+    readingScope = scope;
+    gear?.setReadingScope(scope);
+  }, initialPreferences);
 
   function mountGear() {
     if (!gearPanel || !gearToggle) return;
@@ -65,8 +69,12 @@ function start(finishSettingsRoute) {
         if (isDetail || bookPath) {
           const selector = isDetail ? '.book-detail' : `${chapterNavigationSelector}[href*="${bookPath}"]`;
           watchMountTargets(content, [[selector, element => {
-            if (isDetail || isNovelChapterLink(element, bookPath)) content.classList.add('esj-novel-comments');
+            if (isDetail || isNovelChapterLink(element, bookPath)) {
+              content.classList.add('esj-novel-comments');
+              if (!isDetail) reading.confirmChapter();
+            }
           }]]);
+          if (bookPath) watchMountTargets(content, [['.forum-content', reading.refreshStructure]]);
         }
         let addFooterLink;
         try {
@@ -81,9 +89,10 @@ function start(finishSettingsRoute) {
     ];
     if (isDetail) earlyTargets.push(['.book-detail .sp-buttons', actions => {
       downloadActions = actions;
-      mountDownloadDialog(actions, siteReady);
-      // A failed prefetch still permits original text and native conversion.
-      loadOpenCC().catch(() => {});
+      mountDownloadDialog(actions, siteReady, reading.hasSiteConversion);
+      void initialPreferences.then(({ exportMode, engine, script }) => {
+        if (exportMode === 'override' && engine === 'opencc' && script !== 'original') void loadOpenCC().catch(() => {});
+      });
     }]);
     watchMountTargets(body, earlyTargets);
 
@@ -94,17 +103,7 @@ function start(finishSettingsRoute) {
       const trigger = document.getElementById('esj-download-trigger');
       if (trigger?.nextElementSibling) downloadActions.append(trigger);
 
-      watchMountTargets(body, [
-        ['body > .offcanvas-wrapper', content => {
-          const refreshReading = mountOnlineReading(pageTitle, scope => {
-            readingScope = scope;
-            gear?.setReadingScope(scope);
-          });
-          if (bookPath) {
-            watchMountTargets(content, [[chapterNavigationSelector, refreshReading], ['.forum-content', refreshReading]]);
-          }
-        }]
-      ]);
+      reading.start();
     });
   });
 }

@@ -1,4 +1,5 @@
 import { convertChapterText } from '../../conversion/text.js';
+import { hasMappedChapter } from '../../site/mapped-text.js';
 
 const XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
@@ -65,7 +66,7 @@ function trimChapterEnd(container) {
 export function parseHtml(html, imgCounter, imgMap, convert) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const el = doc.querySelector('.forum-content');
-  return el ? prepareContent(el, imgCounter, imgMap, convert) : null;
+  return el ? prepareContent(el, imgCounter, imgMap, convert && !hasMappedChapter(el) ? convert : null) : null;
 }
 
 export function prepareContent(el, imgCounter, imgMap, convert, preserveImageStyle = false) {
