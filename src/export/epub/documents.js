@@ -67,6 +67,7 @@ export function opfXml(uid, book, documents, images, hasCover) {
   ].join('\n    ');
   const spine = documents.map(c => `<itemref idref="${c.id}"/>`).join('\n    ');
   const authorMeta = book.author ? `\n    <dc:creator id="creator">${escapeXml(book.author)}</dc:creator>\n    <meta refines="#creator" property="role" scheme="marc:relators">aut</meta>` : '';
+  const subjectMeta = (book.subjects ?? []).map(subject => `\n    <dc:subject>${escapeXml(subject)}</dc:subject>`).join('');
   const coverMeta = hasCover ? `\n    <meta name="cover" content="${COVER_IMAGE.id}"/>` : '';
   const modified = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -74,7 +75,7 @@ export function opfXml(uid, book, documents, images, hasCover) {
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <meta property="dcterms:modified">${modified}</meta>
     <dc:title>${escapeXml(book.title)}</dc:title>${authorMeta}
-    <dc:language>${book.language}</dc:language>
+    <dc:language>${book.language}</dc:language>${subjectMeta}
     <dc:identifier id="uid">${escapeXml(uid)}</dc:identifier>${coverMeta}
   </metadata>
   <manifest>

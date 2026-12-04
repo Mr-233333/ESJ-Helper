@@ -36,6 +36,7 @@ export const translations = {
   detectingPreferences: ['正在偵測原文簡繁…', '正在检测原文简繁…'],
   noOpenCC: ['無法載入 OpenCC，請重試匯出或改用預設轉換引擎。', '无法加载 OpenCC，请重试导出或改用默认转换引擎。'],
   preparing: ['準備下載…', '准备下载…'],
+  elapsedTime: ['匯出耗時', '导出耗时'],
   chapterProgress: ['正在下載章節（已處理 {0} / {1}）', '正在下载章节（已处理 {0} / {1}）'],
   images: ['正在下載插圖（已處理 {0} / {1}）', '正在下载插图（已处理 {0} / {1}）'],
   cover: ['正在處理封面…', '正在处理封面…'],

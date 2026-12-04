@@ -23,7 +23,7 @@ function resolveImages({ html, images }, imageAssets) {
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, embedContents, synopsis, runChapterTask, imageConcurrency
+  contentsLanguage, embedContents, synopsis, tags = [], runChapterTask, imageConcurrency
 }) {
   const runImageTask = createTaskPool(() => imageConcurrency);
   const coverPromise = runImageTask(loadBookCover);
@@ -110,7 +110,8 @@ export async function exportEpub(chapters, book, convert, setProgress, {
   if (embedContents) zip.add('OEBPS/' + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
   zip.add('OEBPS/' + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language, { navigationDocument: true })));
   zip.add('OEBPS/toc.ncx', utf8.encode(ncxXml(uid, book.title, navigation)));
-  zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, book, documents, resources, Boolean(cover.data))));
+  const subjects = [...new Set(tags.map(tag => (convert ? convert(tag) : tag).trim()).filter(Boolean))];
+  zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, { ...book, subjects }, documents, resources, Boolean(cover.data))));
 
   const blob = zip.generate();
   downloadFile(book.title + '.epub', blob);

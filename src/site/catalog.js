@@ -2,6 +2,19 @@ import { readOriginalPage } from './original-page.js';
 
 const SITE_HOSTS = new Set(['www.esjzone.one', 'esjzone.one', 'www.esjzone.cc', 'esjzone.cc']);
 
+function getBookTags(page) {
+  const tags = new Set();
+  for (const widget of page.querySelectorAll('.offcanvas-wrapper section.widget-tags')) {
+    const heading = widget.querySelector(':scope > .widget-title')?.textContent.trim();
+    if (!/^[内內]容[标標][签籤簽]$/.test(heading)) continue;
+    for (const link of widget.querySelectorAll(':scope > a.tag[href^="/tags/"]')) {
+      const tag = link.textContent.trim();
+      if (tag) tags.add(tag);
+    }
+  }
+  return [...tags];
+}
+
 export function getBookInfo(page = document) {
   const heading = page.querySelector('.book-detail h2')?.textContent.trim();
   const title = heading || (page.title || '')
@@ -15,7 +28,7 @@ export function getBookInfo(page = document) {
     .find(text => authorLabel.test(text));
   const author = authorRow?.replace(authorLabel, '') || '';
   const synopsis = page.querySelector('#details .description')?.cloneNode(true);
-  return { title, author, synopsis };
+  return { title, author, synopsis, tags: getBookTags(page) };
 }
 
 export function collectChapters(page = document, originals = new Map()) {

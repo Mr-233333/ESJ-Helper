@@ -10,6 +10,7 @@ export const downloadConcurrencyTiers = {
 export const defaultPreferences = Object.freeze({
   embedSynopsis: true,
   embedContents: true,
+  embedTags: true,
   exportMode: 'default',
   script: 'original',
   engine: 'site',
@@ -60,6 +61,7 @@ function parsePreferences(value) {
     return {
       embedSynopsis: data.embedSynopsis !== false,
       embedContents: data.embedContents !== false,
+      embedTags: data.embedTags !== false,
       exportMode: ['override', 'auto'].includes(data.exportMode) ? data.exportMode : defaultPreferences.exportMode,
       script: ['simplified', 'traditional'].includes(data.script) ? data.script : defaultPreferences.script,
       engine: data.engine === 'opencc' ? 'opencc' : defaultPreferences.engine,

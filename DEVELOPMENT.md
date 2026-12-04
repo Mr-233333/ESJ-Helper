@@ -9,7 +9,7 @@ npm run build:alpha
 npm run build:beta
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 已同步正式版 `2.5.3` 的版本元数据。当前 Pre-release 为 `2.5.4-beta.1`，生成 `ESJ-Helper.beta.user.js`，功能与 `2.5.4-alpha.2` 一致。对应 Alpha 产物 `ESJ-Helper.alpha.user.js` 保留供对照。各产物的元数据和齿轮面板使用同一版本值。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 当前的 Alpha 版本为 `2.6.0-alpha.1`，使用 `npm run build:alpha` 生成 `ESJ-Helper.alpha.user.js`。正式版 `2.5.3` 和 Pre-release `2.5.4-beta.1` 的构建产物沿用已发布的版本。各产物的元数据和齿轮面板使用同一版本值。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
@@ -24,7 +24,7 @@ npm run build:beta
 
 ## 安装与手动对照
 
-在测试环境中安装候选脚本。2.5.0 起使用 GitHub 仓库地址作为命名空间。安装前核对候选脚本的名称和命名空间，管理器可能把旧标识和新标识识别为两份脚本。每次只启用一个版本。Safari Userscripts 4.x 按文件名保存脚本偏好，换版本时覆盖同名文件可以延续偏好。切回基准时重新安装标签中的脚本。[安装 Beta 1](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.5.4-beta.1/ESJ-Helper.beta.user.js) · [安装 Alpha 2 对照版](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.5.4-beta.1/ESJ-Helper.alpha.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
+在测试环境中安装候选脚本。2.5.0 起使用 GitHub 仓库地址作为命名空间。安装前核对候选脚本的名称和命名空间，管理器可能把旧标识和新标识识别为两份脚本。每次只启用一个版本。Safari Userscripts 4.x 按文件名保存脚本偏好，换版本时覆盖同名文件可以延续偏好。切回基准时重新安装标签中的脚本。[安装当前 Alpha](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js) · [安装 Beta 1 对照版](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.5.4-beta.1/ESJ-Helper.beta.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
 
 用慢速网络打开书籍详情页，核对齿轮和下载入口出现后可以正常使用。选择站点简体或繁体后打开另一页，再用浏览器返回，确认语言、齿轮提示和设置页路由保持正常，页面只保有一套助手控件。实际脚本管理器的注入时机、授权接口和文件保存需在 Android Via、iPadOS Safari Userscripts 和桌面 Tampermonkey 分别验收。
 
@@ -48,10 +48,12 @@ Alpha.3 使用站点 CSS 和 1.2 秒的解析延迟对照。两种桌面浏览�
 | 在线阅读 | 在小说详情页与章节页分别开关「屏蔽评论区」，核对评论、回复和分页同步显隐。开关「屏蔽社群图标」时核对顶栏布局。核对「默认」收起选项并恢复原生文字，「仅正文」可选择自动检测或覆盖，检测依据是选择的阅读语言。「全站覆盖」可直接选择语言和惯用语，并转换浏览器标签页标题。从设置返回原页面时检查标签页标题是否跟随所选范围恢复。分别检查首页及章节页的导航、标题、评论与正文，核对全站转换保留链接、插图、输入内容和脚本设置。用旧 Alpha 偏好验证已开启的正文转换可延续。关闭 CDN 后验证页面仍可阅读。 |
 | 共享偏好 | 先在存有旧偏好的镜像打开设置页或下载窗口，再切镜像检查偏好已继承。已有共享值时另一个镜像的旧值不会覆盖它。点页面左下角的「恢复默认设置」，核对弹窗提示作用范围。取消后偏好保持原值，确认后在其他镜像重新打开设置页核对默认值。脚本管理器未提供存储接口时使用当前站点存储。 |
 | 弹窗和选区 | 核对窄屏、焦点、触控、关闭、范围校验、忙碌期间重复提交和导出后恢复。切换范围或重新打开，旧预览不会覆盖当前输入。下载期间尝试刷新，取消浏览器的离页确认后继续下载。确认导出结束或失败后可以直接刷新。 |
+| 下载耗时 | 对 TXT 和 EPUB 提交有效任务，检查右下角从 `0s` 起每秒更新。无效提交保持原有计时状态。下载时切到后台再返回，核对实际经过时间。成功或失败后核对最终值保持显示，再次导出从零开始，关闭弹窗后清除。 |
 | 章节与转换 | 核对登录态、原始标题、首中末抽样、单章和整本附录。分别选择原文、站内、OpenCC 双向和惯用语开关，检查书名草稿、章名、正文及作者。 |
 | CDN 不可用及恢复 | 阻断 OpenCC 后刷新详情页，原文和默认引擎仍可导出；选 OpenCC 时提示失败。恢复连接后在同一页面重试。 |
 | TXT | 检查 UTF-8 BOM、文件名、所选章节顺序、换行、图片占位和单章抓取失败提示。 |
 | EPUB | 用阅读器打开，分别从阅读器目录和书内目录跳到首章、中间篇章和末章。核对封面、多级目录跳转、选段起点、同名篇章、跨粗体或斜体的词组、插图与缺图占位。检查跨域图片和超大图缩放。 |
+| EPUB 作品标签 | 核对「嵌入作品标签」默认开启、关闭后保存、恢复默认后重新开启。对有标签和无标签的小说测试，开启全站覆盖后分别用原文、默认引擎、OpenCC 及惯用语导出，解包检查 `OEBPS/package.opf` 的 `dc:subject` 内容、顺序和去重结果。在 Apple 图书实测导入和阅读。 |
 
 ### 在线游客验收
 

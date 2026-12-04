@@ -11,6 +11,8 @@ const labels = {
   synopsisHint: ['在 EPUB 中加入保留原排版的簡介頁', '在 EPUB 中加入保留原排版的简介页'],
   embedContents: ['嵌入目錄頁', '嵌入目录页'],
   contentsHint: ['在 EPUB 中加入可跳轉的目錄頁', '在 EPUB 中加入可跳转的目录页'],
+  embedTags: ['嵌入作品標籤', '嵌入作品标签'],
+  tagsHint: ['將網站的作品標籤寫入 EPUB 中繼資料', '将网站的作品标签写入 EPUB 元数据'],
   exportPreferences: ['匯出偏好', '导出偏好'],
   defaultMode: ['預設', '默认'],
   overrideMode: ['覆寫', '覆盖'],
@@ -78,6 +80,10 @@ export function mountSettingsControls(container, updates) {
               <label class="esj-setting-row esj-embed-row">
                 <span><strong data-label="embedContents"></strong><small data-label="contentsHint"></small></span>
                 <input name="embedContents" class="esj-setting-switch" type="checkbox" role="switch">
+              </label>
+              <label class="esj-setting-row esj-embed-row">
+                <span><strong data-label="embedTags"></strong><small data-label="tagsHint"></small></span>
+                <input name="embedTags" class="esj-setting-switch" type="checkbox" role="switch">
               </label>
             </div>
             <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
@@ -201,7 +207,7 @@ export function mountSettingsControls(container, updates) {
     </dialog>`;
 
   const form = container.querySelector('#esj-export-preferences');
-  const { embedSynopsis, embedContents, exportMode, script, engine, idioms } = form.elements;
+  const { embedSynopsis, embedContents, embedTags, exportMode, script, engine, idioms } = form.elements;
   const readingForm = container.querySelector('#esj-reading-preferences');
   const { hideComments, hideSocialIcons, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
   const networkForm = container.querySelector('#esj-network-preferences');
@@ -263,6 +269,7 @@ export function mountSettingsControls(container, updates) {
     void persistPreferences({
       embedSynopsis: embedSynopsis.checked,
       embedContents: embedContents.checked,
+      embedTags: embedTags.checked,
       exportMode: exportMode.value,
       script: script.value,
       engine: engine.value,
@@ -301,6 +308,7 @@ export function mountSettingsControls(container, updates) {
   function applyPreferences(preferences) {
     embedSynopsis.checked = preferences.embedSynopsis;
     embedContents.checked = preferences.embedContents;
+    embedTags.checked = preferences.embedTags;
     exportMode.value = preferences.exportMode;
     script.value = preferences.script;
     engine.value = preferences.engine;

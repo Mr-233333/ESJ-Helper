@@ -1,4 +1,5 @@
 import { createDialogView } from './dialog-view.js';
+import { createElapsedTimer } from './elapsed-time.js';
 import { getSettingsUrl } from './settings-navigation.js';
 import { translations } from './messages.js';
 import { activeSiteEncoding, observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
@@ -17,11 +18,11 @@ const detectedLanguageCodes = { originalSimplified: 'zh-Hans', originalTradition
 export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   const {
     trigger, triggerLabel, root, dialog, dialogTitle, form, fields, close, moreSettings,
-    titleInput, authorInput, rangeHint, rangePreview, status, from, to,
+    titleInput, authorInput, rangeHint, rangePreview, status, elapsed, from, to,
     scriptOption, engineOptions, enginePanel, idiomsOption, originalOption
   } = createDialogView(actions);
   let catalog;
-  let bookSynopsis;
+  let bookInfo;
   let titleDraft;
   let lastPreviewedTitle;
   let previewRequest = 0;
@@ -33,6 +34,11 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   let locale;
   let statusMessage = () => '';
   const runChapterTask = createTaskPool(() => preferences.chapterConcurrency);
+  const timer = createElapsedTimer(value => {
+    if (elapsed.textContent === value) return;
+    elapsed.textContent = value;
+    elapsed.hidden = !value;
+  });
 
   function confirmLeavingDuringExport(event) {
     event.preventDefault();
@@ -126,7 +132,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     fields.disabled = !total;
     titleInput.value = titleDraft = lastPreviewedTitle = book.title;
     authorInput.value = book.author;
-    bookSynopsis = book.synopsis;
+    bookInfo = book;
     updateRangeHint();
   }
 
@@ -162,14 +168,17 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     await siteReady;
     if (previewRequest !== request) return;
     syncInterface();
+    if (!dialog.open) timer.reset();
     catalog = collectChapters();
     form.reset();
     manualConversion = false;
     applyConversionOptions(defaultPreferences);
-    showBookDetails(getBookInfo());
     const total = catalog.chapters.length;
     const helperConverted = hasSiteConversion();
     const needsOriginal = total && (helperConverted || activeSiteEncoding() !== '0');
+    const displayedBook = getBookInfo();
+    // A converted page can only supply tags through the original detail snapshot.
+    showBookDetails(needsOriginal ? { ...displayedBook, tags: [] } : displayedBook);
     fields.disabled = true;
     setStatus(total ? (needsOriginal ? () => text('loadingOriginal') : undefined) : () => text('noChapters'), !total);
     dialog.showModal();
@@ -209,6 +218,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
+    timer.reset();
     clearTimeout(detectionTimer);
     detectionRequest++;
   });
@@ -261,6 +271,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     }
 
     busy = true;
+    timer.start();
     previewRequest++;
     fields.disabled = true;
     close.disabled = true;
@@ -291,7 +302,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         : await exportEpub(selection, exportBook, convert, setProgress, {
           contentsLanguage,
           embedContents: preferences.embedContents,
-          synopsis: preferences.embedSynopsis ? bookSynopsis : null,
+          synopsis: preferences.embedSynopsis ? bookInfo.synopsis : null,
+          tags: preferences.embedTags ? bookInfo.tags : [],
           runChapterTask,
           imageConcurrency: preferences.imageConcurrency,
         });
@@ -304,6 +316,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     } catch (error) {
       setStatus(() => text('exportError', error.message), true);
     } finally {
+      timer.stop();
       window.removeEventListener('beforeunload', confirmLeavingDuringExport);
       fields.disabled = false;
       close.disabled = false;

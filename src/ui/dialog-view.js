@@ -86,13 +86,18 @@ export function createDialogView(actions) {
       .esj-switch input:focus-visible + .esj-switch-track { outline: 2px solid #4f755d; outline-offset: 2px; }
       .esj-switch input:checked + .esj-switch-track { background: #4f755d; }
       .esj-switch input:checked + .esj-switch-track::before { transform: translateX(14px); }
-      .esj-hint, .esj-preview, .esj-status {
+      .esj-hint, .esj-preview, .esj-status, .esj-elapsed {
         margin: 6px 0 0; color: #5b5b5b; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
       }
       .esj-preview { margin-top: 2px; }
       .esj-preview:empty, .esj-status:empty { display: none; }
-      .esj-status { margin-top: 10px; }
+      .esj-status-row { display: flex; align-items: flex-end; gap: 10px; }
+      .esj-status, .esj-elapsed { margin-top: 10px; }
       .esj-status[data-error] { color: #a43131; }
+      .esj-elapsed {
+        flex: none; min-inline-size: 8ch; margin-inline-start: auto;
+        text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums;
+      }
       .esj-formats { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
       .esj-more-settings {
         display: grid; place-items: center; padding-inline: 4px;
@@ -174,7 +179,10 @@ export function createDialogView(actions) {
             <button class="esj-epub" type="submit" value="epub" data-text="epub"></button>
           </div>
         </fieldset>
-        <p class="esj-status" role="status" aria-live="polite"></p>
+        <div class="esj-status-row">
+          <p class="esj-status" role="status" aria-live="polite"></p>
+          <span class="esj-elapsed" role="timer" data-aria="elapsedTime" hidden></span>
+        </div>
       </form>
     </dialog>`;
   document.body.appendChild(panel);
@@ -190,6 +198,7 @@ export function createDialogView(actions) {
   const rangeHint = dialog.querySelector('#esj-range-hint');
   const rangePreview = dialog.querySelector('#esj-range-preview');
   const status = dialog.querySelector('.esj-status');
+  const elapsed = dialog.querySelector('.esj-elapsed');
   const from = form.elements.namedItem('start');
   const to = form.elements.namedItem('end');
   const scriptOption = form.elements.namedItem('script');
@@ -199,7 +208,7 @@ export function createDialogView(actions) {
   const originalOption = scriptOption.querySelector('[value="original"]');
   return {
     trigger, triggerLabel, root, dialog, dialogTitle, form, fields, close, moreSettings,
-    titleInput, authorInput, rangeHint, rangePreview, status, from, to,
+    titleInput, authorInput, rangeHint, rangePreview, status, elapsed, from, to,
     scriptOption, engineOptions, enginePanel, idiomsOption, originalOption
   };
 }
