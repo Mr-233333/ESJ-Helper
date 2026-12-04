@@ -89,7 +89,7 @@ export function prepareSynopsis(source, imgCounter, imgMap, convert) {
   if (!source) return null;
   const body = cleanSynopsis(source, excludedReadingNodes);
   if (!body.textContent.replace(/[\s\u200b]/g, '') && !body.querySelector('img')) return null;
-  return prepareContent(body, imgCounter, imgMap, convert, true);
+  return prepareContent(body, imgCounter, imgMap, convert, { preserveImageStyle: true });
 }
 
 function descriptionText(node) {

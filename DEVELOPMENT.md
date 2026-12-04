@@ -9,7 +9,7 @@ npm run build:alpha
 npm run build:beta
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 当前的 Alpha 版本为 `2.6.0-alpha.2`，使用 `npm run build:alpha` 生成 `ESJ-Helper.alpha.user.js`。正式版 `2.5.3` 和 Pre-release `2.5.4-beta.1` 的构建产物沿用已发布的版本。各产物的元数据和齿轮面板使用同一版本值。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。`dev` 当前的 Alpha 版本为 `2.6.0-alpha.3`，使用 `npm run build:alpha` 生成 `ESJ-Helper.alpha.user.js`。正式版 `2.5.3` 和 Pre-release `2.5.4-beta.1` 的构建产物沿用已发布的版本。各产物的元数据和齿轮面板使用同一版本值。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
@@ -53,6 +53,7 @@ Alpha.3 使用站点 CSS 和 1.2 秒的解析延迟对照。两种桌面浏览�
 | CDN 不可用及恢复 | 阻断 OpenCC 后刷新详情页，原文和默认引擎仍可导出；选 OpenCC 时提示失败。恢复连接后在同一页面重试。 |
 | TXT | 检查 UTF-8 BOM、文件名、所选章节顺序、换行、图片占位和单章抓取失败提示。 |
 | EPUB | 用阅读器打开，分别从阅读器目录和书内目录跳到首章、中间篇章和末章。核对封面、多级目录跳转、选段起点、同名篇章、跨粗体或斜体的词组、插图与缺图占位。检查跨域图片和超大图缩放。 |
+| EPUB 章首空行 | 对含开头空段或连续换行的章节导出，分别以缩进文字、插图、分隔线和带样式的内容为开篇核对。检查章内间距、章末清理以及书内简介页的排版。 |
 | EPUB 作品标签 | 核对「嵌入作品标签」默认开启、关闭后保存、恢复默认后重新开启。对有标签和无标签的小说测试，开启全站覆盖后分别用原文、默认引擎、OpenCC 及惯用语导出，解包检查 `OEBPS/package.opf` 的 `dc:subject` 内容、顺序和清洗后的去重结果。在 Apple 图书实测导入和阅读。 |
 | EPUB 来源与简介 | 在两个镜像分别从含查询参数和锚点的详情页导出，核对 `dc:source` 保留当前域名及作品路径。四种导出转换选项下核对 `dc:description` 使用原始简介，保留段落、分隔线和合法 Unicode。关闭「嵌入简介页」后仍有 `dc:description`。检查纯文本转义、非法控制字符过滤以及无简介时省略字段。 |
 

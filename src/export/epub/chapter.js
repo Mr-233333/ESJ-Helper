@@ -4,8 +4,10 @@ import { stripInvalidXmlCharacters } from './documents.js';
 
 const XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
+const chapterStartBlocks = 'p,div,center,blockquote,section,article';
+const chapterStartInline = 'span,b,strong,i,em,u,s,sub,sup,font';
 
-export function chapterHtml(element) {
+export function chapterHtml(element, trimStart = false) {
   // HTML 解析器会保留 width: 一类属性。先清理非法名称，再按 XML 规则序列化。
   for (const node of element.querySelectorAll('*')) {
     if (!XML_NAME.test(node.localName)) {
@@ -34,11 +36,51 @@ export function chapterHtml(element) {
       rule.replaceWith(separator);
     }
   }
+  if (trimStart) trimChapterStart(element);
   trimChapterEnd(element);
   const chapter = doc.createElement('div');
   chapter.className = 'chapter';
   while (element.firstChild) chapter.appendChild(element.firstChild);
   return stripInvalidXmlCharacters(new XMLSerializer().serializeToString(chapter));
+}
+
+function trimChapterStart(container) {
+  const pendingSpaces = [];
+
+  function clearSpaces() {
+    for (const node of pendingSpaces) node.remove();
+    pendingSpaces.length = 0;
+  }
+
+  function visit(parent) {
+    for (let node = parent.firstChild, next; node; node = next) {
+      next = node.nextSibling;
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (!/^[\s\u200b]*$/.test(node.data)) {
+          node.data = node.data.replace(/^[ \t\r\n\f\u200b]*[\r\n]/, '');
+          return false;
+        }
+        // Spaces in the first content line may be intentional indentation.
+        pendingSpaces.push(node);
+        continue;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE || node.attributes.length) return false;
+      const block = node.matches(chapterStartBlocks);
+      if (block || node.matches('hr,pre,table,ul,ol,dl,figure,h1,h2,h3,h4,h5,h6')) clearSpaces();
+      if (node.localName === 'br') {
+        clearSpaces();
+        node.remove();
+        continue;
+      }
+      if ((!block && !node.matches(chapterStartInline)) || !visit(node)) return false;
+      if (block) clearSpaces();
+      if (block || !node.hasChildNodes()) node.remove();
+      else pendingSpaces.push(node);
+    }
+    return true;
+  }
+
+  if (visit(container)) clearSpaces();
 }
 
 // 从章末向前清理空行，遇到正文、图片或分隔线就停止。
@@ -66,10 +108,10 @@ function trimChapterEnd(container) {
 export function parseHtml(html, imgCounter, imgMap, convert) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const el = doc.querySelector('.forum-content');
-  return el ? prepareContent(el, imgCounter, imgMap, convert && !hasMappedChapter(el) ? convert : null) : null;
+  return el ? prepareContent(el, imgCounter, imgMap, convert && !hasMappedChapter(el) ? convert : null, { trimStart: true }) : null;
 }
 
-export function prepareContent(el, imgCounter, imgMap, convert, preserveImageStyle = false) {
+export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageStyle = false, trimStart = false } = {}) {
   const doc = el.ownerDocument;
   el.querySelectorAll('script,style').forEach(n => n.remove());
   if (convert) convertChapterText(el, convert);
@@ -93,5 +135,5 @@ export function prepareContent(el, imgCounter, imgMap, convert, preserveImageSty
     }
     source.replaceWith(illustration);
   });
-  return { html: chapterHtml(el), images };
+  return { html: chapterHtml(el, trimStart), images };
 }
