@@ -99,6 +99,24 @@ npm run badges:version
 
 正式发布时，先更新 `src/userscript-header.txt`，再运行 `npm run build`。此命令同时生成 `ESJ-Helper.user.js` 和 `assets/badges/version.png`，版本徽章生成无需访问 Sleazy Fork。把脚本、版本徽章、两份 README 的版本说明与缓存参数、更新日志一并纳入发布提交。完成上述验收后再打正式标签和发布。Beta 构建使用 `npm run build:beta`。
 
+## Alpha 自动验收
+
+GitHub Actions 的「Alpha acceptance」在 `dev` 推送时运行，使用 GitHub 托管的 Ubuntu 24.04、`.node-version` 锁定的 Node.js 24.11.1 和它自带的 npm 11.6.2。同一分支的新提交会取消过时任务。工作流声明了 `workflow_dispatch`，任务范围为 `dev`。GitHub 要求该工作流也存在于默认分支才开放首次手动触发。在仅部署到 `dev` 的阶段，可以从 Actions 对已有运行选择「Re-run all jobs」，它会重验该运行原有的提交。
+
+在 Linux 或 WSL 使用上述 Node.js 和 npm，在仓库根目录运行以下命令。报告默认写入系统临时目录，也可以用 `ESJ_ACCEPTANCE_REPORT` 指定路径。
+
+```sh
+node scripts/acceptance/alpha.mjs
+node scripts/acceptance/alpha.mjs --build-only
+node scripts/acceptance/alpha.mjs --network-only
+```
+
+- **构建和静态检查**在两个独立临时目录中执行锁文件安装，调用项目已有的正式、Alpha、Beta 构建。检查语法、元数据及关键授权、脚本内版本、单文件模块依赖、ES2020 目标和 Safari Userscripts 4.x 的注入函数包裹。每种模式从缺少该产物的状态构建，并校验文件写入范围。正式构建允许生成正式脚本和版本徽章，Alpha 与 Beta 各自只允许生成自己的脚本。安装依赖目录和 npm 缓存属于工具工作区。两轮产物必须逐字节一致，当前允许变化的构建字段为空。
+- **连通性**单独检查两个首页、固定的游客详情页、源码当前使用的 OpenCC CDN 和 Sleazy Fork 元数据端点。每个端点发起一次无凭据 GET，包含跳转在内最多等待 15 秒。报告保留状态码、最终地址和内容校验结果。HTTP 200 但内容为验证码、访问限制或登录替代页时同样记为 `BLOCKED`。探测只读取页面与依赖响应，丢弃响应正文。
+- **结论与报告**所有选中的检查通过时退出码为 0。构建、配置或断言错误记为 `FAIL`，退出码为 1，依赖该结果的步骤记为 `SKIP`。仅外部访问受阻时结论为 `BLOCKED`，退出码为 2，Actions 因验收未完成显示非成功。Job Summary 和 `alpha-acceptance-report` JSON 附件分别记录构建与连通性结论，附各项耗时、失败原因和产物 SHA-256。报告本身不包含小说正文。若 Runner 未能启动检查脚本或运行被取消，报告可能缺失。
+
+构建与连通性可以分别运行，并共享同一报告格式。后续可在相同入口增加离线样本、在线浏览与下载、TXT 和 EPUB 质量、EPUBCheck 及性能检查。Beta 组合全部 Alpha 检查再追加扩展与人工验收，正式版再叠加发布验收。
+
 ## 发布说明验收
 
 - 正式版以上一正式版为对照。Beta 以上一同系列的公开 Beta 为对照，同系列首个 Beta 以上一正式版为对照。按对应标签之间的实际变更核对每条说明。
