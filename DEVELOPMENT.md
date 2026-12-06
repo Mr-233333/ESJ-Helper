@@ -101,7 +101,11 @@ npm run badges:version
 
 ## Alpha 自动验收
 
-GitHub Actions 的「Alpha acceptance」在 `dev` 推送时运行，使用 GitHub 托管的 Ubuntu 24.04、`.node-version` 锁定的 Node.js 24.11.1 和它自带的 npm 11.6.2。同一分支的新提交会取消过时任务。工作流声明了 `workflow_dispatch`，任务范围为 `dev`。GitHub 要求该工作流也存在于默认分支才开放首次手动触发。在仅部署到 `dev` 的阶段，可以从 Actions 对已有运行选择「Re-run all jobs」，它会重验该运行原有的提交。
+GitHub Actions 的「Alpha acceptance」在 `dev` 推送时运行，使用 GitHub 托管的 Ubuntu 24.04、`.node-version` 锁定的 Node.js 24.11.1 和它自带的 npm 11.6.2。同一分支的新提交会取消过时任务。也可以通过 `workflow_dispatch` 手动验收 `dev`，或从 Actions 对已有运行选择「Re-run all jobs」，重验该运行原有的提交。
+
+```sh
+gh api --method POST repos/Mr-233333/ESJ-Helper/actions/workflows/alpha-acceptance.yml/dispatches -f ref=dev
+```
 
 在 Linux 或 WSL 使用上述 Node.js 和 npm，在仓库根目录运行以下命令。报告默认写入系统临时目录，也可以用 `ESJ_ACCEPTANCE_REPORT` 指定路径。
 
