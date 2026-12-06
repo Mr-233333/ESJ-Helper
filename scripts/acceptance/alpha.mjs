@@ -5,10 +5,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBuilds, declaredVersions, git } from './build.mjs';
 import { checkNetwork } from './network.mjs';
+import { checkOffline } from './offline.mjs';
 
 const args = process.argv.slice(2);
-if (args.length > 1 || args.some(arg => !['--build-only', '--network-only', '--summary'].includes(arg))) {
-  console.error('Usage: node scripts/acceptance/alpha.mjs [--build-only|--network-only|--summary]');
+if (args.length > 1 || args.some(arg => !['--build-only', '--network-only', '--offline-only', '--summary'].includes(arg))) {
+  console.error('Usage: node scripts/acceptance/alpha.mjs [--build-only|--network-only|--offline-only|--summary]');
   process.exit(1);
 }
 
@@ -16,7 +17,7 @@ const start = performance.now();
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const output = resolve(process.env.ESJ_ACCEPTANCE_REPORT ?? join(tmpdir(), `alpha-acceptance-${process.pid}.json`));
 const report = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   level: 'alpha',
   mode: args[0]?.slice(2) ?? 'all',
   startedAt: new Date().toISOString(),
@@ -38,7 +39,7 @@ const report = {
 };
 
 async function check(id, name, action, required = true) {
-  const entry = { id, name, required, status: 'SKIP', durationMs: 0 };
+  const entry = { id, name, required, status: 'SKIP' };
   report.checks.push(entry);
   const tick = performance.now();
   try {
@@ -48,7 +49,7 @@ async function check(id, name, action, required = true) {
     entry.status = 'FAIL';
     entry.reason = error.message;
   }
-  entry.durationMs = Math.round(performance.now() - tick);
+  entry.durationMs ??= Math.round(performance.now() - tick);
   console.log(`[${entry.status}] ${id} ${name} (${entry.durationMs} ms)${entry.reason ? `: ${entry.reason}` : ''}`);
   return entry.status === 'PASS';
 }
@@ -69,10 +70,9 @@ function identify() {
 
 async function combineReports() {
   report.jobs = {};
-  for (const name of ['build', 'network']) {
+  for (const [name, id] of [['build', 'A98'], ['network', 'N98'], ['offline', 'O98']]) {
     const key = 'ESJ_' + name.toUpperCase();
     const jobResult = process.env[key + '_RESULT'];
-    const id = name === 'build' ? 'A98' : 'N98';
     const job = report.jobs[name] = { jobResult };
     await check(id, name + ' job report', () => {
       assert(process.env[key + '_REPORT'], 'No report emitted by the ' + name + ' job (' + jobResult + ')');
@@ -124,7 +124,7 @@ function summary() {
     `- ${name}: ${job.jobResult} · attempt ${job.runAttempt ?? '—'} · ${job.durationMs ?? '—'} ms`);
   return [
     '## Alpha acceptance', '',
-    `**${report.conclusion}** · Build: **${report.build}** · Connectivity: **${report.connectivity}** · ${report.durationMs} ms`, '',
+    `**${report.conclusion}** · Build: **${report.build}** · Connectivity: **${report.connectivity}** · Offline: **${report.offline}** · ${report.durationMs} ms`, '',
     `- Candidate: ${cell(versions.alpha)} · Stable build: ${cell(versions.stable)} · Beta build: ${cell(versions.beta)}`,
     `- Git: ${cell(report.git.branch)} · ${cell(report.git.sha)}`,
     `- Runner: ${cell(env.runner)} · ${cell(env.image ?? env.platform)}/${cell(env.arch)} · Image: ${cell(env.imageVersion)} · Node.js: ${env.node} · npm: ${cell(env.npm)}`,
@@ -135,7 +135,7 @@ function summary() {
 }
 
 try {
-  const identity = report.mode === 'network-only' ? 'N00' : report.mode === 'summary' ? 'S00' : 'A00';
+  const identity = { 'network-only': 'N00', 'offline-only': 'O00', summary: 'S00' }[report.mode] ?? 'A00';
   await check(identity, 'Repository and candidate identity', identify);
   if (report.mode === 'summary') await combineReports();
   if (report.mode === 'all' || report.mode === 'build-only') {
@@ -149,10 +149,12 @@ try {
     }
   }
   if (report.mode === 'all' || report.mode === 'network-only') await checkNetwork(root, check);
+  if (report.mode === 'all' || report.mode === 'offline-only') await checkOffline(root, check);
 } finally {
   report.checks.sort((a, b) => a.id.localeCompare(b.id));
   report.build = conclusion(report.checks.filter(entry => entry.id.startsWith('A')));
   report.connectivity = conclusion(report.checks.filter(entry => entry.id.startsWith('N')));
+  report.offline = conclusion(report.checks.filter(entry => entry.id.startsWith('O')));
   report.conclusion = conclusion(report.checks);
   report.durationMs = Math.round(performance.now() - start);
   report.finishedAt = new Date().toISOString();
@@ -169,7 +171,7 @@ try {
   if (process.env.GITHUB_OUTPUT && report.mode.endsWith('-only')) {
     appendFileSync(process.env.GITHUB_OUTPUT, 'report=' + JSON.stringify(report) + '\n');
   }
-  console.log(`Alpha acceptance: ${report.conclusion} (build ${report.build}, connectivity ${report.connectivity}, ${report.durationMs} ms)`);
+  console.log(`Alpha acceptance: ${report.conclusion} (build ${report.build}, connectivity ${report.connectivity}, offline ${report.offline}, ${report.durationMs} ms)`);
   console.log(`Report: ${output}`);
   process.exitCode = { PASS: 0, FAIL: 1, BLOCKED: 2, SKIP: 1 }[report.conclusion];
 }

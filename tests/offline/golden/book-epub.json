@@ -1,0 +1,22 @@
+{
+  "title": "測試書：雲端地圖",
+  "source": "https://esjzone.one/detail/9001.html",
+  "description": "雲端 & 地圖 😀\n\n第二段\n——\n跨越山嶺 <入口> (^_^)",
+  "subjects": ["冒險", "冒险", "插圖 & 測試"],
+  "spine": ["cover-page", "synopsis", "contents", "chapter1", "chapter2", "chapter3", "chapter4"],
+  "tree": [
+    ["封面", "cover.xhtml", []],
+    ["簡介", "synopsis.xhtml", []],
+    ["目錄", "contents.xhtml", []],
+    ["同名篇", "chapter1.xhtml", [
+      ["第一章：雲端", "chapter1.xhtml", []],
+      ["插圖：附錄", "chapter2.xhtml", []],
+      ["內層", "chapter3.xhtml", [
+        ["第二章：橋樑", "chapter3.xhtml", []]
+      ]]
+    ]],
+    ["同名篇", "chapter4.xhtml", [
+      ["第三章：歸途", "chapter4.xhtml", []]
+    ]]
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "esj-helper-offline-tests",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "opencc-js": "1.4.2",
+    "playwright": "1.65.2"
+  }
+}

@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+
+const repo = new URL('../../', import.meta.url);
+const fixtures = new URL('./fixtures/', import.meta.url);
+const openccAsset = new URL('./node_modules/opencc-js/dist/umd/full.js', import.meta.url);
+const openccUrl = 'https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js';
+export const origin = 'https://esjzone.one';
+export const bookPath = '/detail/9001.html';
+export const settingsHash = '#esj-helper-settings-view';
+export const preferencesKey = 'esj-helper-preferences';
+
+const routes = new Map([
+  [bookPath, 'detail.html'],
+  ['/forum/9001/101.html', 'chapter-101.html'],
+  ['/forum/9001/102.html', 'chapter-102.html'],
+  ['/forum/9001/103.html', 'chapter-103.html'],
+  ['/forum/9001/109.html', 'chapter-109.html'],
+  ['/forum/9001/120.html', 'mapped.html'],
+]);
+const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNQMHAAIgYIBQAPTgJB4qnmPgAAAABJRU5ErkJggg==', 'base64');
+
+export function launchBrowser() {
+  return chromium.launch({
+    args: ['--disable-background-networking', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+}
+
+export async function fixturePage(t, browser, {
+  candidate = false, duplicate = false, preferences, failures = [], holds = new Map(), empty = false, clock = false,
+} = {}) {
+  const context = await browser.newContext({ offline: true, serviceWorkers: 'block', acceptDownloads: true });
+  const unexpected = [];
+  const errors = [];
+  const requests = new Map();
+  t.after(async () => {
+    await context.close();
+    assert.deepEqual(unexpected, [], 'Unexpected requests were blocked by the fixture router');
+    assert.deepEqual(errors, [], 'Browser emitted an uncaught error');
+  });
+  const opencc = await readFile(openccAsset);
+  context.setDefaultTimeout(2500);
+  await context.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    const { pathname } = url;
+    const key = url.origin === origin ? pathname : url.href;
+    requests.set(key, (requests.get(key) ?? 0) + 1);
+    if (holds.has(key)) await holds.get(key);
+    if (failures.includes(key)) {
+      if (url.origin !== origin) return route.abort('failed');
+      return route.fulfill({ status: 503, body: 'Synthetic unavailable response' });
+    }
+    if (key === openccUrl) {
+      return route.fulfill({ contentType: 'application/javascript', headers: { 'access-control-allow-origin': '*' }, body: opencc });
+    }
+    if (key === 'https://art.invalid/fail.png') return route.abort('failed');
+    if (key === 'https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js') {
+      return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, body: '// @version 2.5.4\n' });
+    }
+    if (url.origin === origin) {
+      if (pathname === '/images/cover.png' || pathname === '/images/shared.png') {
+        return route.fulfill({ contentType: 'image/png', body: image });
+      }
+      if (pathname === '/assets/js/chinese_convert.js') {
+        return route.fulfill({ contentType: 'application/javascript', body: await readFile(new URL('chinese_convert.js', fixtures)) });
+      }
+      if (/^\/__src\/(?:[\w-]+\/)*[\w-]+\.js$/.test(pathname)) {
+        return route.fulfill({
+          contentType: 'application/javascript',
+          body: await readFile(new URL(pathname.slice('/__src/'.length), new URL('src/', repo))),
+        });
+      }
+      if (routes.has(pathname)) {
+        let body = empty ? '<!doctype html><title>未掛載頁面</title><main id="native">原有內容</main>'
+          : await readFile(new URL(routes.get(pathname), fixtures), 'utf8');
+        if (pathname === bookPath && url.searchParams.has('mapped')) {
+          body = body.replace('/forum/9001/103.html', '/forum/9001/120.html');
+        }
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body });
+      }
+    }
+    unexpected.push(url.href);
+    return route.abort('blockedbyclient');
+  });
+  await context.addInitScript(({ prefs, storageKey }) => {
+    if (prefs && !localStorage.getItem(storageKey)) localStorage.setItem(storageKey, JSON.stringify(prefs));
+    window.fixtureImageRequests = [];
+    window.GM_xmlhttpRequest = request => {
+      window.fixtureImageRequests.push({ url: request.url, anonymous: request.anonymous });
+      queueMicrotask(() => request.onerror());
+    };
+  }, { prefs: preferences, storageKey: preferencesKey });
+  if (candidate) {
+    const script = await readFile(new URL('ESJ-Helper.alpha.user.js', repo), 'utf8');
+    await context.addInitScript({ content: duplicate ? script + '\n' + script : script });
+  }
+
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  if (clock) await page.clock.install();
+  return { page, requests };
+}
+
+export async function openExport(page, path = bookPath) {
+  await page.goto(origin + path);
+  await showExport(page);
+}
+
+export async function showExport(page) {
+  await page.locator('#esj-download-trigger').click();
+  const panel = page.locator('#esj-download-panel');
+  await panel.locator('#esj-download-dialog[open] fieldset:not([disabled])').waitFor();
+}
+
+export function exportField(page, selector) {
+  return page.locator('#esj-download-panel').locator(selector);
+}
+
+export async function download(page, format) {
+  const event = page.waitForEvent('download', { timeout: 8500 });
+  await exportField(page, `button[value="${format}"]`).click();
+  const result = await event;
+  assert.equal(await result.failure(), null);
+  assert.ok(result.suggestedFilename().endsWith('.' + format));
+  return result.path();
+}
+
+export function openEpub(file) {
+  const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).trimEnd().split('\n');
+  assert.equal(new Set(entries).size, entries.length, 'EPUB contains duplicate archive members');
+  const entry = name => {
+    assert.ok(entries.includes(name), 'Missing archive member: ' + name);
+    return execFileSync('unzip', ['-p', file, name]);
+  };
+  assert.equal(entries[0], 'mimetype');
+  assert.equal(entry('mimetype').toString(), 'application/epub+zip');
+  return { entries, entry, xml: name => entry('OEBPS/' + name).toString() };
+}
+
+export async function golden(name) {
+  return readFile(new URL('./golden/' + name, import.meta.url), 'utf8');
+}

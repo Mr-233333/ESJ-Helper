@@ -72,9 +72,47 @@ jobs:
           overwrite: true
           retention-days: 14
 
+  offline:
+    name: Offline regression
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      report: ${{ steps.checks.outputs.report }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: tests/offline/package-lock.json
+      - name: Install locked offline test dependencies
+        run: npm ci --prefix tests/offline --ignore-scripts --no-audit --no-fund
+      - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ~/.cache/ms-playwright
+          key: esj-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/offline/package-lock.json') }}
+      - name: Install the pinned Chromium headless shell and OS dependencies
+        run: npm exec --prefix tests/offline -- playwright install --only-shell --with-deps chromium
+      - name: Run offline regressions
+        id: checks
+        env:
+          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-offline.json
+        run: node scripts/acceptance/alpha.mjs --offline-only
+      - name: Upload offline regression report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: alpha-offline-report
+          path: ${{ runner.temp }}/alpha-offline.json
+          overwrite: true
+          retention-days: 14
+
   summary:
     name: Unified acceptance result
-    needs: [build, network]
+    needs: [build, network, offline]
     if: ${{ always() && !cancelled() && github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -92,6 +130,8 @@ jobs:
           ESJ_BUILD_RESULT: ${{ needs.build.result }}
           ESJ_NETWORK_REPORT: ${{ needs.network.outputs.report }}
           ESJ_NETWORK_RESULT: ${{ needs.network.result }}
+          ESJ_OFFLINE_REPORT: ${{ needs.offline.outputs.report }}
+          ESJ_OFFLINE_RESULT: ${{ needs.offline.result }}
           ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-acceptance.json
         run: node scripts/acceptance/alpha.mjs --summary
       - name: Upload unified report

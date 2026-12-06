@@ -1,0 +1,417 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { after, before, test } from 'node:test';
+import { bookPath, download, exportField, fixturePage, golden, launchBrowser, openEpub, openExport,
+  origin, preferencesKey, settingsHash, showExport } from './browser-fixtures.mjs';
+
+let browser;
+before(async () => { browser = await launchBrowser(); });
+after(async () => { await browser?.close(); });
+
+const chapterPath = id => `/forum/9001/${id}.html`;
+const checkout = (t, options) => fixturePage(t, browser, options);
+const timer = page => exportField(page, '[role=timer]');
+const profile = page => page.locator('#esj-helper-settings-page');
+const opencc = 'https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js';
+
+async function setScript(page, script, engine = 'site', idioms = false) {
+  await exportField(page, '[name=script]').selectOption(script);
+  if (script !== 'original') {
+    await exportField(page, `[name=engine][value="${engine}"]`).check();
+    if (engine === 'opencc') await exportField(page, '[name=idioms]').setChecked(idioms);
+  }
+}
+
+async function inspectEpub(page, epub) {
+  const xml = Object.fromEntries(epub.entries.filter(path => path.endsWith('.xml') ||
+    /\.(?:opf|ncx|xhtml)$/.test(path)).map(path => [path, epub.entry(path).toString()]));
+  return page.evaluate(sources => {
+    const docs = {};
+    for (const [path, content] of Object.entries(sources)) {
+      const doc = new DOMParser().parseFromString(content, 'application/xml');
+      if (doc.querySelector('parsererror')) throw new Error(path + ' is not well-formed XML');
+      docs[path] = doc;
+    }
+    const dc = 'http://purl.org/dc/elements/1.1/';
+    const opf = docs['OEBPS/package.opf'];
+    const values = name => Array.from(opf.getElementsByTagNameNS(dc, name), node => node.textContent);
+    const nav = docs['OEBPS/navigation.xhtml'];
+    const list = ol => Array.from(ol.children, li => {
+      const [a, sublist] = li.children;
+      return [a.textContent, a.getAttribute('href'), sublist ? list(sublist) : []];
+    });
+    const ncx = docs['OEBPS/toc.ncx'];
+    const navPoints = parent => Array.from(parent.children).filter(node => node.localName === 'navPoint');
+    const points = parent => navPoints(parent).map(node =>
+      [node.querySelector('navLabel').textContent, node.querySelector('content').getAttribute('src'), points(node)]);
+    const contents = docs['OEBPS/contents.xhtml'];
+    return {
+      title: values('title')[0],
+      description: values('description')[0],
+      source: values('source')[0],
+      subjects: values('subject'),
+      spine: Array.from(opf.querySelectorAll('spine > itemref'), node => node.getAttribute('idref')),
+      manifest: Array.from(opf.querySelectorAll('manifest > item'), node => node.getAttribute('href')),
+      tree: list(nav.querySelector('nav > ol')),
+      contents: contents ? list(contents.querySelector('body > ol')) : null,
+      ncx: points(ncx.querySelector('navMap')),
+      playOrder: Array.from(ncx.querySelectorAll('navPoint'), node =>
+        [node.getAttribute('id'), node.getAttribute('playOrder'), node.querySelector('content').getAttribute('src')]),
+      bodyRoot: docs['META-INF/container.xml'].querySelector('rootfile').getAttribute('full-path'),
+    };
+  }, xml);
+}
+
+test('O06 Detect traditional, simplified, mixed, Japanese and mapped original text', async t => {
+  const { page } = await checkout(t);
+  await page.goto(origin + bookPath);
+  const results = await page.evaluate(async () => {
+    const { classifyTextScript, detectOriginalScript } = await import('/__src/conversion/detect.js');
+    const { getConversionTables } = await import('/__src/conversion/site.js');
+    const tables = await getConversionTables();
+    const samples = ['雲圖測試軟體', '云图测试软体', '雲圖測試与归桥这', 'あいうえお日本語', '文'];
+    const chapters = [101, 120].map(id => ({ url: new URL('/forum/9001/' + id + '.html', location.href).href }));
+    return [
+      ...samples.map(text => classifyTextScript(text, tables)),
+      ...await Promise.all(chapters.map(chapter => detectOriginalScript([chapter], task => task()))),
+    ];
+  });
+  assert.deepEqual(results, ['originalTraditional', 'originalSimplified', 'originalMixed', 'originalUnknown',
+    'originalUnknown', 'originalTraditional', 'originalUnknown']);
+});
+
+test('O07 Default engine converts both ways and reuses the dictionary after navigation', async t => {
+  const { page, requests } = await checkout(t);
+  async function convert() {
+    return page.evaluate(async () => {
+      const { getConverter } = await import('/__src/conversion/converter.js');
+      const toSimplified = await getConverter('simplified', 'site', false, 'fixture converter unavailable');
+      const toTraditional = await getConverter('traditional', 'site', false, 'fixture converter unavailable');
+      return [toSimplified('雲圖與軟體 🧪'), toTraditional('云图与软体 🧪')];
+    });
+  }
+  await page.goto(origin + bookPath);
+  assert.deepEqual(await convert(), ['云图与软体 🧪', '雲圖與軟體 🧪']);
+  await page.reload();
+  assert.deepEqual(await convert(), ['云图与软体 🧪', '雲圖與軟體 🧪']);
+  assert.equal(requests.get('/assets/js/chinese_convert.js'), 1);
+});
+
+test('O08 Real OpenCC converts both ways and switches regional idioms through the page bridge', async t => {
+  const { page, requests } = await checkout(t);
+  await page.goto(origin + bookPath);
+  const results = await page.evaluate(async () => {
+    window.unsafeWindow = {}; // Force the same page-script bridge used when the sandbox hides OpenCC.
+    const { getConverter } = await import('/__src/conversion/converter.js');
+    return Promise.all([
+      ['traditional', false, '鼠标与软件'],
+      ['traditional', true, '鼠标与软件'],
+      ['simplified', false, '滑鼠與軟體'],
+      ['simplified', true, '滑鼠與軟體'],
+    ].map(async ([mode, idioms, input]) => (await getConverter(mode, 'opencc', idioms, 'OpenCC unavailable'))(input)));
+  });
+  assert.deepEqual(results, ['鼠標與軟件', '滑鼠與軟體', '滑鼠与软体', '鼠标与软件']);
+  assert.equal(requests.get(opencc), 1);
+});
+
+test('O09 Catalog preserves source order, nested sections and distinct same-name sections', async t => {
+  const { page } = await checkout(t);
+  await page.goto(origin + bookPath);
+  const result = await page.evaluate(async () => {
+    const { collectChapters, selectChapters } = await import('/__src/site/catalog.js');
+    const catalog = collectChapters();
+    const pick = (range, format) => selectChapters(catalog, range, format).selection.map(item => new URL(item.url).pathname);
+    return {
+      chapters: catalog.chapters.map(item => ({ title: item.title, url: item.url, groups: item.sections.map(group => group.title) })),
+      separate: catalog.chapters[0].sections[0] !== catalog.chapters[2].sections[0],
+      sameAncestor: catalog.chapters[0].sections[0] === catalog.chapters[1].sections[0],
+      full: pick({ start: 1, end: 3 }, 'epub'),
+      selected: pick({ start: 2, end: 3 }, 'epub'),
+    };
+  });
+  assert.deepEqual(result, {
+    chapters: [
+      { title: '第一章：雲端', url: origin + chapterPath(101), groups: ['同名篇'] },
+      { title: '第二章：橋樑', url: origin + chapterPath(102), groups: ['同名篇', '內層'] },
+      { title: '第三章：歸途', url: origin + chapterPath(103), groups: ['同名篇'] },
+    ],
+    separate: true, sameAncestor: true, full: [101, 109, 102, 103].map(chapterPath), selected: [102, 103].map(chapterPath),
+  });
+});
+
+test('O10 TXT candidate download matches the complete golden text and UTF-8 BOM', async t => {
+  const { page } = await checkout(t, { candidate: true });
+  await openExport(page);
+  const bytes = await readFile(await download(page, 'txt'));
+  assert.deepEqual(bytes.subarray(0, 3), Buffer.from([0xef, 0xbb, 0xbf]));
+  assert.equal(bytes.subarray(3).toString('utf8'), (await golden('book.txt')).slice(0, -1));
+});
+
+test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and expected metadata', async t => {
+  const { page, requests } = await checkout(t, { candidate: true });
+  await openExport(page, bookPath + '?preview=1#sample');
+  const epub = openEpub(await download(page, 'epub'));
+  const { contents, ncx, manifest, playOrder, bodyRoot, ...actual } = await inspectEpub(page, epub);
+  const expected = JSON.parse(await golden('book-epub.json'));
+  assert.deepEqual(actual, expected);
+  assert.deepEqual(ncx, expected.tree);
+  assert.deepEqual(contents, expected.tree.filter(item => item[1] !== 'contents.xhtml'));
+  assert.equal(bodyRoot, 'OEBPS/package.opf');
+  for (const href of manifest) assert.ok(epub.entries.includes('OEBPS/' + href), 'Manifest points at missing file: ' + href);
+  assert.deepEqual(epub.entries.filter(path => path.startsWith('OEBPS/images/')).sort(),
+    ['OEBPS/images/cover.jpg', 'OEBPS/images/img1.png']);
+  assert.deepEqual(epub.entry('OEBPS/images/cover.jpg').subarray(0, 3), Buffer.from([0xff, 0xd8, 0xff]));
+  assert.match(epub.xml('package.opf'), /properties="cover-image"/);
+  assert.match(epub.xml('contents.xhtml'), /list-style-position: inside/);
+  assert.match(epub.xml('synopsis.xhtml'), /color: red/);
+  assert.match(epub.xml('synopsis.xhtml'), /images\/img1\.png/);
+  assert.match(epub.xml('chapter1.xhtml'), /images\/img1\.png/);
+  assert.match(epub.xml('chapter3.xhtml'), /images\/img1\.png/);
+  assert.match(epub.xml('chapter3.xhtml'), /\[图片下载失败\]外鏈圖後的文字。/);
+  assert.equal(requests.get('/images/shared.png'), 1);
+  assert.deepEqual(await page.evaluate(() => window.fixtureImageRequests),
+    [{ url: 'https://art.invalid/fail.png', anonymous: true }]);
+  assert.equal(new Set(playOrder.map(point => point[0])).size, playOrder.length);
+  for (const href of new Set(playOrder.map(point => point[2]))) {
+    assert.equal(new Set(playOrder.filter(point => point[2] === href).map(point => point[1])).size, 1);
+  }
+});
+
+test('O12 EPUB range starts at the first selected chapter and keeps duplicate section names separate', async t => {
+  const { page } = await checkout(t, { candidate: true });
+  await openExport(page);
+  await exportField(page, '[name=start]').fill('2');
+  const epub = openEpub(await download(page, 'epub'));
+  const result = await inspectEpub(page, epub);
+  const expected = JSON.parse(await golden('selected-navigation.json'));
+  assert.deepEqual(result.tree, expected);
+  assert.deepEqual(result.ncx, expected);
+  assert.match(epub.xml('chapter1.xhtml'), /橋樑前後俱全。/);
+  assert.match(epub.xml('chapter2.xhtml'), /這是最後一章。/);
+  assert.ok(!epub.entries.includes('OEBPS/chapter3.xhtml'));
+});
+
+test('O13 EPUB trims only edge whitespace and preserves indentation, images, rules and styled breaks', async t => {
+  const { page } = await checkout(t);
+  await page.goto(origin + bookPath);
+  const chapters = await page.evaluate(async () => {
+    const { parseHtml } = await import('/__src/export/epub/chapter.js');
+    return Promise.all([101, 102, 103].map(async id => {
+      const body = await (await fetch('/forum/9001/' + id + '.html')).text();
+      return parseHtml(body, { n: 0 }, {}, null).html;
+    }));
+  });
+  assert.match(chapters[0], /class="chapter"><p>　雲端地圖/);
+  assert.match(chapters[0], /<\/p>\s*<p><br \/><\/p><p>還有/);
+  assert.match(chapters[1], /class="chapter"><img src="images\/img1"[^>]*\/><hr \/>/);
+  assert.match(chapters[1], /<p style="margin-top: 1em"><br \/>橋樑/);
+  assert.match(chapters[2], /class="chapter"><hr \/><p>這是最後一章。 😀<\/p><\/div>$/);
+});
+
+test('O14 EPUB converts an idiom across bold and italic without removing their markup', async t => {
+  const { page } = await checkout(t);
+  await page.goto(origin + bookPath);
+  const result = await page.evaluate(async () => {
+    const { parseHtml } = await import('/__src/export/epub/chapter.js');
+    const { getOpenCCConverter } = await import('/__src/conversion/opencc.js');
+    const convert = await getOpenCCConverter('simplified', true);
+    const html = await (await fetch('/forum/9001/101.html')).text();
+    return parseHtml(html, { n: 0 }, {}, convert).html;
+  });
+  assert.match(result, /还有<strong>软<\/strong><em>件<\/em>与鼠标。/);
+});
+
+test('O15 EPUB metadata cleans XML controls, deduplicates converted tags and honors embedding switches', async t => {
+  const { page } = await checkout(t, { candidate: true });
+  await page.goto(origin + bookPath + '?preview=1#sample');
+  await page.evaluate(() => {
+    document.querySelector('.description p').append('\u0001 𠮷');
+    document.querySelector('.widget-tags .tag').textContent = '冒\u0002險';
+  });
+  await showExport(page);
+  await setScript(page, 'simplified', 'opencc', true);
+  const first = await inspectEpub(page, openEpub(await download(page, 'epub')));
+  assert.deepEqual(first.subjects, ['冒险', '插图 & 测试']);
+  assert.equal(first.source, origin + bookPath);
+  assert.equal(first.description, '云端 & 地图 😀 𠮷\n\n第二段\n——\n跨越山岭 <入口> (^_^)');
+
+  await exportField(page, '.esj-close').click();
+  await page.evaluate(hash => { location.hash = hash; }, settingsHash);
+  for (const name of ['embedSynopsis', 'embedContents', 'embedTags']) await profile(page).locator(`[name=${name}]`).uncheck();
+  await page.evaluate(() => { location.hash = ''; });
+  await showExport(page);
+  const second = await inspectEpub(page, openEpub(await download(page, 'epub')));
+  assert.deepEqual(second.subjects, []);
+  assert.equal(second.contents, null);
+  assert.ok(!second.spine.includes('synopsis'));
+  assert.ok(!second.manifest.includes('synopsis.xhtml'));
+  assert.equal(second.description, '雲端 & 地圖 😀 𠮷\n\n第二段\n——\n跨越山嶺 <入口> (^_^)');
+});
+
+test('O16 Whole-site conversion leaves original text available for EPUB export', async t => {
+  const { page } = await checkout(t, { candidate: true, preferences: {
+    readingScope: 'site', readingScript: 'simplified', readingIdioms: true,
+  } });
+  await page.goto(origin + bookPath);
+  await page.waitForFunction(() => document.querySelector('.book-detail h2').textContent === '测试书：云端地图');
+  assert.equal(await page.title(), '测试书：云端地图 - ESJ Zone');
+  assert.match(await page.locator('.description').textContent(), /云端 & 地图/);
+  await showExport(page);
+  assert.equal(await exportField(page, '[name=title]').inputValue(), '測試書：雲端地圖');
+  const epub = openEpub(await download(page, 'epub'));
+  const result = await inspectEpub(page, epub);
+  assert.deepEqual(result.subjects, ['冒險', '冒险', '插圖 & 測試']);
+  assert.match(result.description, /雲端 & 地圖/);
+  assert.match(epub.xml('chapter1.xhtml'), /第一章：雲端/);
+  assert.match(epub.xml('chapter1.xhtml'), /還有<strong>軟<\/strong><em>體<\/em>與滑鼠。/);
+});
+
+test('O17 Mapped chapter text survives site reading conversion, EPUB and TXT export', async t => {
+  const mapped = chapterPath(120);
+  const { page } = await checkout(t, { candidate: true, preferences: { readingScope: 'site', readingScript: 'simplified' } });
+  await page.goto(origin + mapped);
+  await page.waitForFunction(() => document.title === '测试混淆页 - ESJ Zone');
+  assert.equal(await page.locator('.entry-navigation').innerText(), '目录');
+  assert.equal(await page.locator('.my-encrypted-content').innerText(), '雲圖軟體與滑鼠');
+  await openExport(page, bookPath + '?mapped=1');
+  await exportField(page, '[name=start]').fill('3');
+  await setScript(page, 'simplified', 'opencc', true);
+  const txt = await readFile(await download(page, 'txt'), 'utf8');
+  assert.match(txt, /雲圖軟體與滑鼠/);
+  const epub = openEpub(await download(page, 'epub'));
+  assert.match(epub.xml('chapter1.xhtml'), /雲圖軟體與滑鼠/);
+});
+
+test('O18 An unavailable OpenCC CDN leaves original and default exports usable and can recover', async t => {
+  const failures = [opencc];
+  const { page, requests } = await checkout(t, { candidate: true, failures });
+  await openExport(page);
+  await setScript(page, 'simplified', 'opencc');
+  await exportField(page, '.esj-status[data-error]').waitFor();
+  await exportField(page, 'button[value=txt]').click();
+  await exportField(page, '.esj-status[data-error]').waitFor();
+  assert.match(await exportField(page, '.esj-status').textContent(), /OpenCC/);
+  assert.match(await timer(page).textContent(), /^\d+s$/);
+  await setScript(page, 'original');
+  assert.match(await readFile(await download(page, 'txt'), 'utf8'), /雲端地圖 & 測試/);
+  await setScript(page, 'simplified', 'site');
+  assert.match(await readFile(await download(page, 'txt'), 'utf8'), /云端地图 & 测试/);
+  failures.length = 0;
+  await setScript(page, 'simplified', 'opencc', true);
+  assert.match(await readFile(await download(page, 'txt'), 'utf8'), /还有软件与鼠标/);
+  assert.ok(requests.get(opencc) >= 2);
+});
+
+test('O19 A failed chapter becomes a placeholder and later EPUB chapters still download', async t => {
+  const failed = chapterPath(102);
+  const { page, requests } = await checkout(t, { candidate: true, failures: [failed] });
+  await openExport(page);
+  await exportField(page, '[name=start]').fill('2');
+  await setScript(page, 'simplified', 'site');
+  const epub = openEpub(await download(page, 'epub'));
+  assert.match(epub.xml('chapter1.xhtml'), /\[抓取失败: HTTP 503 https:\/\/esjzone\.one\/forum\/9001\/102\.html\]/);
+  assert.match(epub.xml('chapter2.xhtml'), /这是最后一章/);
+  assert.match(await exportField(page, '.esj-status').textContent(), /1\s*章/);
+  assert.ok(requests.get(failed) >= 3);
+});
+
+test('O20 Invalid ranges cannot start a download or its timer, and completed time clears on close', async t => {
+  const gate = Promise.withResolvers();
+  const { page } = await checkout(t, { candidate: true, clock: true, holds: new Map([[chapterPath(101), gate.promise]]) });
+  await openExport(page);
+  await exportField(page, '[name=start]').fill('3');
+  await exportField(page, '[name=end]').fill('1');
+  await exportField(page, 'button[value=txt]').click();
+  await exportField(page, '.esj-status[data-error]').waitFor();
+  assert.equal(await timer(page).isHidden(), true);
+  await exportField(page, '[name=start]').fill('1');
+  const pending = download(page, 'txt');
+  // The browser cannot dispatch the download until this chapter is released.
+  try {
+    await exportField(page, '[role=timer]:not([hidden])').waitFor();
+    assert.equal(await timer(page).textContent(), '0s');
+    await page.clock.runFor(2100);
+    assert.match(await timer(page).textContent(), /^[2-9]s$/);
+  } finally {
+    gate.resolve();
+    await pending;
+  }
+  const txt = await readFile(await pending, 'utf8');
+  assert.match(txt, /共 1 章/);
+  assert.ok(!txt.includes('第二章'));
+  assert.match(await timer(page).textContent(), /^[2-9]s$/);
+  const stopped = await timer(page).textContent();
+  await page.clock.runFor(2000);
+  assert.equal(await timer(page).textContent(), stopped);
+  await exportField(page, '.esj-close').click();
+  await exportField(page, '[role=timer][hidden]').waitFor({ state: 'attached' });
+  assert.equal(await timer(page).textContent(), '');
+  await showExport(page);
+  assert.equal(await timer(page).isHidden(), true);
+});
+
+test('O21 Settings save through reload, and reset can be canceled or confirmed', async t => {
+  const { page } = await checkout(t, { candidate: true });
+  await page.goto(origin + bookPath + settingsHash);
+  const tags = profile(page).locator('[name=embedTags]');
+  const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), preferencesKey);
+  assert.equal(await tags.isChecked(), true);
+  await tags.uncheck();
+  await profile(page).locator('[name=chapterConcurrency]').selectOption('6');
+  assert.equal((await stored()).chapterConcurrency, 6);
+  await page.reload();
+  await profile(page).locator('[name=embedTags]:enabled').waitFor();
+  assert.equal(await tags.isChecked(), false);
+  await profile(page).locator('[data-reset-preferences]').click();
+  await profile(page).locator('dialog button[value=cancel]').click();
+  assert.equal((await stored()).embedTags, false);
+  await profile(page).locator('[data-reset-preferences]').click();
+  await profile(page).locator('dialog button[value=reset]').click();
+  assert.equal((await stored()).embedTags, true);
+  assert.equal((await stored()).chapterConcurrency, 4);
+  assert.equal(await tags.isChecked(), true);
+});
+
+test('O22 Double initialization mounts one set of controls and the settings route restores page content', async t => {
+  const { page } = await checkout(t, { candidate: true, duplicate: true });
+  await page.goto(origin + bookPath + settingsHash);
+  await profile(page).waitFor();
+  assert.equal(await page.locator('#book').isHidden(), true);
+  assert.equal(await profile(page).count(), 1);
+  assert.equal(await page.locator('#esj-download-trigger').count(), 1);
+  assert.equal(await page.locator('#esj-helper-settings').count(), 1);
+  assert.equal(await page.locator('#esj-helper-ui-typography').count(), 1);
+  await page.evaluate(() => { location.hash = ''; });
+  await page.locator('#book').waitFor();
+  assert.equal(await profile(page).isHidden(), true);
+  await showExport(page);
+  assert.equal(await exportField(page, 'dialog[open]').count(), 1);
+  assert.equal(await page.locator('#esj-download-panel').count(), 1);
+});
+
+test('O23 Settings route clears the temporary mask if initialization cannot mount', async t => {
+  const { page } = await checkout(t, { candidate: true, clock: true, empty: true });
+  await page.goto(origin + bookPath + settingsHash);
+  assert.equal(await page.locator('html.esj-helper-settings-open').count(), 1);
+  assert.equal(await profile(page).count(), 0);
+  await page.clock.fastForward(4100);
+  assert.equal(await page.locator('html.esj-helper-settings-open').count(), 0);
+  assert.equal(await page.locator('#native').innerText(), '原有內容');
+});
+
+test('O24 An EPUB with no synopsis or tags omits the optional metadata and still exports', async t => {
+  const { page } = await checkout(t, { candidate: true });
+  await page.goto(origin + bookPath);
+  await page.evaluate(() => {
+    document.querySelector('#details').remove();
+    document.querySelectorAll('.widget-tags').forEach(node => node.remove());
+  });
+  await showExport(page);
+  await exportField(page, '[name=end]').fill('1');
+  const epub = openEpub(await download(page, 'epub'));
+  const result = await inspectEpub(page, epub);
+  assert.deepEqual(result.subjects, []);
+  assert.equal(result.description, undefined);
+  assert.ok(!result.spine.includes('synopsis'));
+  assert.match(epub.xml('chapter1.xhtml'), /雲端地圖 &amp; 測試/);
+});

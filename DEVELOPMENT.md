@@ -101,23 +101,24 @@ npm run badges:version
 
 ## Alpha 自动验收
 
-GitHub Actions 的「Alpha acceptance」在 `dev` 推送与手动触发时默认运行全部检查。Build checks 与 Network connectivity 在独立的 GitHub 托管 Ubuntu 24.04 Runner 上并行执行，使用 `.node-version` 锁定的 Node.js 24.11.1。构建 Job 使用该版本自带的 npm 11.6.2。同一分支的新提交会取消过时任务。在相应 Job 的菜单选择「Re-run job」即可单独重跑该 Job，统一汇总随之重新生成。选择「Re-run all jobs」可重验原提交的全部检查。
+GitHub Actions 的「Alpha acceptance」在 `dev` 推送与手动触发时默认运行全部检查。Build checks、Network connectivity 与 Offline regression 在独立的 GitHub 托管 Ubuntu 24.04 Runner 上并行执行，使用 `.node-version` 锁定的 Node.js 24.11.1。构建 Job 使用该版本自带的 npm 11.6.2。同一分支的新提交会取消过时任务。在相应 Job 的菜单选择「Re-run job」即可单独重跑该 Job，统一汇总随之重新生成。选择「Re-run all jobs」可重验原提交的全部检查。
 
 ```sh
 gh api --method POST repos/Mr-233333/ESJ-Helper/actions/workflows/alpha-acceptance.yml/dispatches -f ref=dev
 ```
 
-在 Linux 或 WSL 使用上述 Node.js 和 npm，在仓库根目录运行以下命令。报告默认写入系统临时目录，也可以用 `ESJ_ACCEPTANCE_REPORT` 指定路径。
+在 Linux 或 WSL 使用上述 Node.js 和 npm，在仓库根目录运行以下命令。报告默认写入系统临时目录，也可以用 `ESJ_ACCEPTANCE_REPORT` 指定路径。全量命令需要先安装下文的离线测试依赖。
 
 ```sh
 node scripts/acceptance/alpha.mjs
 node scripts/acceptance/alpha.mjs --build-only
 node scripts/acceptance/alpha.mjs --network-only
+node scripts/acceptance/alpha.mjs --offline-only
 ```
 
 - **构建和静态检查**在两个独立临时目录中执行锁文件安装，调用项目已有的正式、Alpha、Beta 构建。检查语法、元数据及关键授权、脚本内版本、单文件模块依赖、ES2020 目标和 Safari Userscripts 4.x 的注入函数包裹。每种模式从缺少该产物的状态构建，并校验文件写入范围。正式构建允许生成正式脚本和版本徽章，Alpha 与 Beta 各自只允许生成自己的脚本。两轮产物必须逐字节一致，当前允许变化的构建字段为空。A41 另将仓库跟踪的当前 Alpha 候选脚本与新构建的 Alpha 比较 SHA-256；正式版和 Beta 历史产物只参与既有的构建模式检查。
 - **连通性**N01、N02 是非阻断首页探测。实测 `https://esjzone.one/` 返回 HTTP 200，地址仍为 `/`，标题为「論壇 - ESJ Zone」，主区域是论坛分类且没有书籍详情链接，原首页校验据此未通过。N03 检查《雨狐小姐的日常》公开详情页，N06 检查同书固定公开第五话 `/forum/1788983302/580517.html` 是否有实际正文。OpenCC CDN 和 Sleazy Fork 元数据同为必测项目。每次无凭据 GET 包含重定向与读取响应最多等待 15 秒。仅网络超时及 HTTP 408、504 重试一次。报告逐次保留 HTTP 状态、最终地址、耗时与具体阻塞原因，探测结束丢弃响应正文。
-- **结论与报告**必测项目全部通过时退出码为 0。构建、配置或断言错误记为 `FAIL`，退出码为 1，依赖步骤可标记 `SKIP`。必测外部服务不可访问或返回登录、验证码等替代内容时记为 `BLOCKED`，退出码为 2。非阻断项目的状态照常记录。Unified acceptance result 核对两份报告来自同一提交并验证 Runner 结论，缺少报告时判为 `FAIL`。各 Job Summary 和 `alpha-build-report`、`alpha-network-report`、`alpha-acceptance-report` 附件保留各项状态、耗时、失败原因和相关 SHA-256。独立重跑时，汇总注明各 Job 对应的运行尝试次数。取消运行时可能缺少报告。
+- **结论与报告**必测项目全部通过时退出码为 0。构建、配置或断言错误记为 `FAIL`，退出码为 1，依赖步骤可标记 `SKIP`。必测外部服务不可访问或返回登录、验证码等替代内容时记为 `BLOCKED`，退出码为 2。非阻断项目的状态照常记录。Unified acceptance result 核对三份报告来自同一提交并验证 Runner 结论，缺少报告时判为 `FAIL`。各 Job Summary 和 `alpha-build-report`、`alpha-network-report`、`alpha-offline-report`、`alpha-acceptance-report` 附件保留各项状态、耗时、失败原因和相关 SHA-256。独立重跑时，汇总注明各 Job 对应的运行尝试次数。取消运行时可能缺少报告。
 
 ### 故障注入记录
 
@@ -131,7 +132,31 @@ node scripts/acceptance/alpha.mjs --network-only
 | 公开章节返回正文不可用占位或跳到登录页 | N06 各请求一次并标记 `BLOCKED`，退出码 2 |
 | 汇总收到真实格式的受阻报告，或收不到网络 Job 报告 | 前者保留 `BLOCKED` 并退出 2，后者由 N98 标记 `FAIL` 并退出 1 |
 
-构建与连通性可以分别运行，并共享同一报告格式。后续可在相同入口增加离线样本、在线浏览与下载、TXT 和 EPUB 质量、EPUBCheck 及性能检查。Beta 组合全部 Alpha 检查再追加扩展与人工验收，正式版再叠加发布验收。
+### 离线样本与回归测试
+
+离线测试依赖在 `tests/offline/package-lock.json` 单独锁定。安装依赖及 Chromium headless shell 时需要联网，同时需要系统的 `unzip` 命令和 Chromium 运行库。Linux 缺少浏览器运行库时，可在下方浏览器安装命令加 `--with-deps`。CI 缓存 npm 依赖和由锁文件确定的 Chromium 版本，执行用例时只读取本地资源。
+
+```sh
+npm ci --prefix tests/offline --ignore-scripts --no-audit --no-fund
+npm exec --prefix tests/offline -- playwright install --only-shell chromium
+node scripts/acceptance/alpha.mjs --offline-only
+```
+
+`unit.test.mjs` 用 Node.js 原生测试运行器直接测试无需 HTML DOM 的模块。`browser.test.mjs` 用 Playwright 在离线 Chromium 上测试真实 DOM、生产模块和仓库中的当前 Alpha 候选脚本。所有路由使用 `fixtures/` 中的自编书页和章节，以及测试辅助模块内置的小图，浏览器拦截未知 URL 并使该用例失败。OpenCC 使用锁定的本地 1.4.2 UMD 文件，仍经过业务代码的 SRI 校验及页面桥接。`golden/` 固定 TXT 文本和 EPUB 导航、元数据等语义结构，保留 TXT 当前处理的 U+200B。测试读取实际导出的文件，逐项比对篇章和跳转，避免由生成时间等动态字段造成差异。
+
+| 编号 | 覆盖范围 |
+| --- | --- |
+| O01–O05 | 响应头后的正文超时、单章重试、跨域图片超时取消、计时格式与后台恢复、旧偏好向共享存储迁移 |
+| O06–O09 | 简繁及混合原文检测、日文和混淆正文识别、默认引擎与持久字表缓存、OpenCC 双向及惯用语、章节顺序和同名篇章 |
+| O10–O14 | TXT BOM 和完整文本、图片占位、EPUB 封面及重复插图、简介和目录、选段跳转、多级导航、章首章末清理、跨粗体与斜体转换 |
+| O15–O20 | 标签去重、XML 非法字符过滤、镜像来源和简介、全站覆盖下的原文导出、混淆正文保护、CDN 失败与恢复、缺章占位、选区校验和导出计时 |
+| O21–O24 | 设置保存、取消及确认重置、同页重复注入、设置页安装超时后的恢复、可选元数据缺失时的 EPUB 导出 |
+
+新增回归先在适合的测试文件添加一个唯一编号和明确预期。HTML 放入 `fixtures/` 并在对应路由登记。比较输出时给 `golden/` 增加小型预期样本，修改已有预期前应核实业务变化。用统一命令复验，所有用例均须通过，跳过或缺少用例结果会阻断验收。
+
+本次在临时检出中去掉 TXT BOM、禁用章首章末清理、解除 EPUB 混淆文本保护和移除重复挂载保护，分别由 O10、O13、O17 和 O22 检出。故障运行退出码为 1。正常候选的 24 项用例在禁止测试进程及子进程创建 IPv4、IPv6 套接字的 Linux 环境中全部通过。故障改动均留在临时检出。
+
+真实站点的页面和下载流程、各脚本管理器的隔离与生命周期、Apple 图书实际分页及 EPUBCheck 留给后续阶段。Beta 组合全部 Alpha 检查再追加扩展与人工验收，正式版再叠加发布验收。
 
 ## 发布说明验收
 

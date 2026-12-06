@@ -1,0 +1,9 @@
+[
+  ["封面", "cover.xhtml", []],
+  ["簡介", "synopsis.xhtml", []],
+  ["目錄", "contents.xhtml", []],
+  ["同名篇", "chapter1.xhtml", [
+    ["內層", "chapter1.xhtml", [["第二章：橋樑", "chapter1.xhtml", []]]]
+  ]],
+  ["同名篇", "chapter2.xhtml", [["第三章：歸途", "chapter2.xhtml", []]]]
+]
