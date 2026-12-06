@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { arch, platform, release, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -6,20 +7,20 @@ import { checkBuilds, declaredVersions, git } from './build.mjs';
 import { checkNetwork } from './network.mjs';
 
 const args = process.argv.slice(2);
-if (args.length > 1 || args.some(arg => !['--build-only', '--network-only'].includes(arg))) {
-  console.error('Usage: node scripts/acceptance/alpha.mjs [--build-only|--network-only]');
+if (args.length > 1 || args.some(arg => !['--build-only', '--network-only', '--summary'].includes(arg))) {
+  console.error('Usage: node scripts/acceptance/alpha.mjs [--build-only|--network-only|--summary]');
   process.exit(1);
 }
 
 const start = performance.now();
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const work = mkdtempSync(join(tmpdir(), 'esj-alpha-'));
 const output = resolve(process.env.ESJ_ACCEPTANCE_REPORT ?? join(tmpdir(), `alpha-acceptance-${process.pid}.json`));
 const report = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   level: 'alpha',
   mode: args[0]?.slice(2) ?? 'all',
   startedAt: new Date().toISOString(),
+  runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT) || null,
   git: { branch: null, sha: null },
   versions: {},
   environment: {
@@ -36,12 +37,12 @@ const report = {
   artifacts: {},
 };
 
-async function check(id, name, action) {
-  const entry = { id, name, status: 'SKIP', durationMs: 0 };
+async function check(id, name, action, required = true) {
+  const entry = { id, name, required, status: 'SKIP', durationMs: 0 };
   report.checks.push(entry);
   const tick = performance.now();
   try {
-    if (action) Object.assign(entry, { status: 'PASS' }, await action());
+    if (action) Object.assign(entry, { status: 'PASS' }, await action(entry));
     else entry.reason = 'A prerequisite check did not pass';
   } catch (error) {
     entry.status = 'FAIL';
@@ -53,10 +54,44 @@ async function check(id, name, action) {
 }
 
 function conclusion(entries) {
-  if (entries.some(entry => entry.status === 'FAIL')) return 'FAIL';
-  if (entries.some(entry => entry.status === 'BLOCKED')) return 'BLOCKED';
-  if (entries.length && entries.every(entry => entry.status === 'PASS')) return 'PASS';
+  const required = entries.filter(entry => entry.required);
+  if (required.some(entry => entry.status === 'FAIL')) return 'FAIL';
+  if (required.some(entry => entry.status === 'BLOCKED')) return 'BLOCKED';
+  if (required.length && required.every(entry => entry.status === 'PASS')) return 'PASS';
   return 'SKIP';
+}
+
+function identify() {
+  report.git.branch = process.env.GITHUB_REF_NAME || git(root, 'rev-parse', '--abbrev-ref', 'HEAD');
+  report.git.sha = git(root, 'rev-parse', 'HEAD');
+  report.versions = declaredVersions(root);
+}
+
+async function combineReports() {
+  report.jobs = {};
+  for (const name of ['build', 'network']) {
+    const key = 'ESJ_' + name.toUpperCase();
+    const jobResult = process.env[key + '_RESULT'];
+    const id = name === 'build' ? 'A98' : 'N98';
+    const job = report.jobs[name] = { jobResult };
+    await check(id, name + ' job report', () => {
+      assert(process.env[key + '_REPORT'], 'No report emitted by the ' + name + ' job (' + jobResult + ')');
+      const part = JSON.parse(process.env[key + '_REPORT']);
+      assert(part.schemaVersion === report.schemaVersion && part.mode === name + '-only' &&
+        part.git.sha === report.git.sha && part.git.branch === report.git.branch, 'Report does not match this job and commit');
+      assert.deepEqual(part.versions, report.versions, 'Job used different version declarations');
+      const { startedAt, finishedAt, durationMs, runAttempt } = part;
+      assert(part.checks.length && Number.isFinite(durationMs) && Number.isFinite(Date.parse(startedAt)) &&
+        Number.isFinite(Date.parse(finishedAt)), 'Job report lacks checks or elapsed time');
+      Object.assign(job, { startedAt, finishedAt, durationMs, runAttempt });
+      report.checks.push(...part.checks);
+      Object.assign(report.artifacts, part.artifacts);
+      if (name === 'build') report.environment = part.environment;
+      const status = conclusion(part.checks);
+      assert.equal(part.conclusion, status, 'Job conclusion does not match its checks');
+      assert(jobResult === (status === 'PASS' ? 'success' : 'failure'), 'Runner job status differs from its checks');
+    });
+  }
 }
 
 function cell(value) {
@@ -64,51 +99,76 @@ function cell(value) {
     .replaceAll('|', '&#124;').replace(/\s+/g, ' ');
 }
 
+function observations(entry) {
+  const { details } = entry;
+  if (!details) return '';
+  if (details.file) {
+    return `Candidate SHA-256: ${details.candidateSha256 ?? '—'} · Rebuild: ${details.rebuiltSha256}` +
+      (entry.reason ? ' · ' + entry.reason : '');
+  }
+  return details.attempts.map(attempt => {
+    const target = attempt.finalUrl ?? details.url;
+    const result = attempt.expectedContent ? 'expected content verified' : attempt.reason;
+    return `#${attempt.number} ${attempt.durationMs} ms · HTTP ${attempt.httpStatus ?? '—'} · ${target} · ${result}`;
+  }).join(' / ');
+}
+
 function summary() {
   const { environment: env, versions, checks } = report;
   const rows = checks.map(entry => {
-    const { details } = entry;
-    const observed = details ? `HTTP ${details.httpStatus ?? '—'} · ${details.finalUrl ?? details.url ?? '—'} · expected content: ${details.expectedContent ? 'yes' : 'no'}` : '';
-    return `| ${entry.id} | ${cell(entry.name)} | ${entry.status} | ${entry.durationMs} | ${cell([entry.reason, observed].filter(Boolean).join(' · '))} |`;
+    const scope = entry.required ? 'Required' : 'Non-blocking';
+    return `| ${entry.id} | ${cell(entry.name)} | ${scope} | ${entry.status} | ${entry.durationMs} | ${cell(observations(entry) || entry.reason)} |`;
   });
   const artifacts = Object.values(report.artifacts).map(artifact => `- \`${artifact.file}\` · \`${artifact.sha256}\``);
+  const jobs = Object.entries(report.jobs ?? {}).map(([name, job]) =>
+    `- ${name}: ${job.jobResult} · attempt ${job.runAttempt ?? '—'} · ${job.durationMs ?? '—'} ms`);
   return [
     '## Alpha acceptance', '',
     `**${report.conclusion}** · Build: **${report.build}** · Connectivity: **${report.connectivity}** · ${report.durationMs} ms`, '',
     `- Candidate: ${cell(versions.alpha)} · Stable build: ${cell(versions.stable)} · Beta build: ${cell(versions.beta)}`,
     `- Git: ${cell(report.git.branch)} · ${cell(report.git.sha)}`,
     `- Runner: ${cell(env.runner)} · ${cell(env.image ?? env.platform)}/${cell(env.arch)} · Image: ${cell(env.imageVersion)} · Node.js: ${env.node} · npm: ${cell(env.npm)}`,
-    '', '| ID | Check | Result | ms | Details |', '| --- | --- | --- | ---: | --- |', ...rows,
+    ...jobs,
+    '', '| ID | Check | Scope | Result | ms | Details |', '| --- | --- | --- | --- | ---: | --- |', ...rows,
     '', '### Build artifacts (SHA-256)', '', ...(artifacts.length ? artifacts : ['—']), '',
   ].join('\n');
 }
 
 try {
-  await check('A00', 'Repository and candidate identity', () => {
-    report.git.branch = process.env.GITHUB_REF_NAME || git(root, 'rev-parse', '--abbrev-ref', 'HEAD');
-    report.git.sha = git(root, 'rev-parse', 'HEAD');
-    report.versions = declaredVersions(root);
-  });
-  if (report.mode !== 'network-only') {
+  const identity = report.mode === 'network-only' ? 'N00' : report.mode === 'summary' ? 'S00' : 'A00';
+  await check(identity, 'Repository and candidate identity', identify);
+  if (report.mode === 'summary') await combineReports();
+  if (report.mode === 'all' || report.mode === 'build-only') {
+    const work = mkdtempSync(join(tmpdir(), 'esj-alpha-'));
     try {
       await checkBuilds(root, work, report, check);
     } catch (error) {
       await check('A99', 'Build suite setup', () => { throw error; });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
     }
   }
-  if (report.mode !== 'build-only') {
-    await checkNetwork(root, check);
-  }
+  if (report.mode === 'all' || report.mode === 'network-only') await checkNetwork(root, check);
 } finally {
-  rmSync(work, { recursive: true, force: true });
   report.checks.sort((a, b) => a.id.localeCompare(b.id));
-  report.build = conclusion(report.checks.filter(entry => entry.id.startsWith('A') && entry.id !== 'A00'));
+  report.build = conclusion(report.checks.filter(entry => entry.id.startsWith('A')));
   report.connectivity = conclusion(report.checks.filter(entry => entry.id.startsWith('N')));
   report.conclusion = conclusion(report.checks);
   report.durationMs = Math.round(performance.now() - start);
+  report.finishedAt = new Date().toISOString();
+  const jobs = Object.values(report.jobs ?? {}).filter(job => job.startedAt);
+  if (jobs.length) {
+    // An isolated rerun can reuse a report from an earlier attempt.
+    report.durationMs += new Set(jobs.map(job => job.runAttempt)).size === 1
+      ? Math.max(...jobs.map(job => Date.parse(job.finishedAt))) - Math.min(...jobs.map(job => Date.parse(job.startedAt)))
+      : Math.max(...jobs.map(job => job.durationMs));
+  }
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary());
+  if (process.env.GITHUB_OUTPUT && report.mode.endsWith('-only')) {
+    appendFileSync(process.env.GITHUB_OUTPUT, 'report=' + JSON.stringify(report) + '\n');
+  }
   console.log(`Alpha acceptance: ${report.conclusion} (build ${report.build}, connectivity ${report.connectivity}, ${report.durationMs} ms)`);
   console.log(`Report: ${output}`);
   process.exitCode = { PASS: 0, FAIL: 1, BLOCKED: 2, SKIP: 1 }[report.conclusion];

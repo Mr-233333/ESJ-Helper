@@ -190,6 +190,14 @@ export async function checkBuilds(root, work, report, check) {
     }
   }
   report.artifacts = rounds[0];
+  const candidate = report.artifacts.alpha;
+  await check('A41', 'Checked-in Alpha candidate matches a clean rebuild (SHA-256)', candidate && (entry => {
+    entry.details = { file: candidate.file, version: candidate.version, rebuiltSha256: candidate.sha256 };
+    git(root, 'ls-files', '--error-unmatch', candidate.file);
+    const committedCopy = readFileSync(join(root, candidate.file));
+    entry.details.candidateSha256 = digest(committedCopy);
+    assert(entry.details.candidateSha256 === candidate.sha256, 'Alpha candidate and rebuilt SHA-256 differ');
+  }));
   await check('A40', 'Two clean builds produce byte-identical artifacts',
     Object.values(rounds).every(round => Object.keys(round).length === 4) && (() => {
       assert.deepEqual(rounds[0], rounds[1], 'Build hashes differ across clean workspaces');

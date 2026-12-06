@@ -101,7 +101,7 @@ npm run badges:version
 
 ## Alpha 自动验收
 
-GitHub Actions 的「Alpha acceptance」在 `dev` 推送时运行，使用 GitHub 托管的 Ubuntu 24.04、`.node-version` 锁定的 Node.js 24.11.1 和它自带的 npm 11.6.2。同一分支的新提交会取消过时任务。也可以通过 `workflow_dispatch` 手动验收 `dev`，或从 Actions 对已有运行选择「Re-run all jobs」，重验该运行原有的提交。
+GitHub Actions 的「Alpha acceptance」在 `dev` 推送与手动触发时默认运行全部检查。Build checks 与 Network connectivity 在独立的 GitHub 托管 Ubuntu 24.04 Runner 上并行执行，使用 `.node-version` 锁定的 Node.js 24.11.1。构建 Job 使用该版本自带的 npm 11.6.2。同一分支的新提交会取消过时任务。在相应 Job 的菜单选择「Re-run job」即可单独重跑该 Job，统一汇总随之重新生成。选择「Re-run all jobs」可重验原提交的全部检查。
 
 ```sh
 gh api --method POST repos/Mr-233333/ESJ-Helper/actions/workflows/alpha-acceptance.yml/dispatches -f ref=dev
@@ -115,9 +115,21 @@ node scripts/acceptance/alpha.mjs --build-only
 node scripts/acceptance/alpha.mjs --network-only
 ```
 
-- **构建和静态检查**在两个独立临时目录中执行锁文件安装，调用项目已有的正式、Alpha、Beta 构建。检查语法、元数据及关键授权、脚本内版本、单文件模块依赖、ES2020 目标和 Safari Userscripts 4.x 的注入函数包裹。每种模式从缺少该产物的状态构建，并校验文件写入范围。正式构建允许生成正式脚本和版本徽章，Alpha 与 Beta 各自只允许生成自己的脚本。安装依赖目录和 npm 缓存属于工具工作区。两轮产物必须逐字节一致，当前允许变化的构建字段为空。
-- **连通性**单独检查两个首页、固定的游客详情页、源码当前使用的 OpenCC CDN 和 Sleazy Fork 元数据端点。每个端点发起一次无凭据 GET，包含跳转在内最多等待 15 秒。报告保留状态码、最终地址和内容校验结果。HTTP 200 但内容为验证码、访问限制或登录替代页时同样记为 `BLOCKED`。探测只读取页面与依赖响应，丢弃响应正文。
-- **结论与报告**所有选中的检查通过时退出码为 0。构建、配置或断言错误记为 `FAIL`，退出码为 1，依赖该结果的步骤记为 `SKIP`。仅外部访问受阻时结论为 `BLOCKED`，退出码为 2，Actions 因验收未完成显示非成功。Job Summary 和 `alpha-acceptance-report` JSON 附件分别记录构建与连通性结论，附各项耗时、失败原因和产物 SHA-256。报告本身不包含小说正文。若 Runner 未能启动检查脚本或运行被取消，报告可能缺失。
+- **构建和静态检查**在两个独立临时目录中执行锁文件安装，调用项目已有的正式、Alpha、Beta 构建。检查语法、元数据及关键授权、脚本内版本、单文件模块依赖、ES2020 目标和 Safari Userscripts 4.x 的注入函数包裹。每种模式从缺少该产物的状态构建，并校验文件写入范围。正式构建允许生成正式脚本和版本徽章，Alpha 与 Beta 各自只允许生成自己的脚本。两轮产物必须逐字节一致，当前允许变化的构建字段为空。A41 另将仓库跟踪的当前 Alpha 候选脚本与新构建的 Alpha 比较 SHA-256；正式版和 Beta 历史产物只参与既有的构建模式检查。
+- **连通性**N01、N02 是非阻断首页探测。实测 `https://esjzone.one/` 返回 HTTP 200，地址仍为 `/`，标题为「論壇 - ESJ Zone」，主区域是论坛分类且没有书籍详情链接，原首页校验据此未通过。N03 检查《雨狐小姐的日常》公开详情页，N06 检查同书固定公开第五话 `/forum/1788983302/580517.html` 是否有实际正文。OpenCC CDN 和 Sleazy Fork 元数据同为必测项目。每次无凭据 GET 包含重定向与读取响应最多等待 15 秒。仅网络超时及 HTTP 408、504 重试一次。报告逐次保留 HTTP 状态、最终地址、耗时与具体阻塞原因，探测结束丢弃响应正文。
+- **结论与报告**必测项目全部通过时退出码为 0。构建、配置或断言错误记为 `FAIL`，退出码为 1，依赖步骤可标记 `SKIP`。必测外部服务不可访问或返回登录、验证码等替代内容时记为 `BLOCKED`，退出码为 2。非阻断项目的状态照常记录。Unified acceptance result 核对两份报告来自同一提交并验证 Runner 结论，缺少报告时判为 `FAIL`。各 Job Summary 和 `alpha-build-report`、`alpha-network-report`、`alpha-acceptance-report` 附件保留各项状态、耗时、失败原因和相关 SHA-256。独立重跑时，汇总注明各 Job 对应的运行尝试次数。取消运行时可能缺少报告。
+
+### 故障注入记录
+
+第一阶段在临时工作区验证了语法错误、缺失授权、脚本内版本不一致、越界写文件和不可复现构建分别触发 A01、A02、A21–A33 对应产物校验、A21/A31 和 A40 失败。本次补测如下，故障注入在临时目录执行。
+
+| 故障 | 实际结果 |
+| --- | --- |
+| 仅给当前 Alpha 候选脚本追加一行注释 | A40 通过，A41 检出 SHA-256 不一致，退出码 1 |
+| 两个首页分别返回论坛分类和 HTTP 403，公开章节首次超时后恢复 | 两个首页保留 `BLOCKED`，N06 在第二次请求通过，退出码 0 |
+| 公开章节连续超时 | N06 共请求两次，保持 `BLOCKED`，退出码 2 |
+| 公开章节返回正文不可用占位或跳到登录页 | N06 各请求一次并标记 `BLOCKED`，退出码 2 |
+| 汇总收到真实格式的受阻报告，或收不到网络 Job 报告 | 前者保留 `BLOCKED` 并退出 2，后者由 N98 标记 `FAIL` 并退出 1 |
 
 构建与连通性可以分别运行，并共享同一报告格式。后续可在相同入口增加离线样本、在线浏览与下载、TXT 和 EPUB 质量、EPUBCheck 及性能检查。Beta 组合全部 Alpha 检查再追加扩展与人工验收，正式版再叠加发布验收。
 
