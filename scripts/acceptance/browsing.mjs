@@ -52,10 +52,13 @@ function collectErrors(page, errors, mirror, pageKind) {
 async function openPublicPage(page, mirror, key) {
   const url = mirrorUrl(mirror, guestBook[key]);
   const start = performance.now();
+  const pageBudget = 12_000;
+  const remaining = () => Math.max(200, pageBudget - (performance.now() - start));
   const result = { url, finalUrl: null, httpStatus: null, expectedContent: false };
   const finish = issue => ({ ...result, durationMs: Math.round(performance.now() - start), ...issue });
+  let awaitingNativeReady = false;
   try {
-    const response = await page.goto(url, { waitUntil: 'commit', timeout: 10_000 });
+    const response = await page.goto(url, { waitUntil: 'commit', timeout: pageBudget });
     result.httpStatus = response?.status() ?? 0;
     result.finalUrl = publicAddress(page.url());
     const final = new URL(page.url());
@@ -79,15 +82,20 @@ async function openPublicPage(page, mirror, key) {
       const body = document.querySelector('.forum-content');
       if (body?.querySelector('#oops')) return 'chapter-unavailable';
       return (body?.textContent.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 100 && 'ok';
-    }, { kind: key, title: guestBook.title, chapter: guestBook.chapter }, {
-      timeout: Math.max(200, 10_000 - (performance.now() - start)),
-    }).then(handle => handle.jsonValue());
+    }, { kind: key, title: guestBook.title, chapter: guestBook.chapter }, { timeout: remaining() })
+      .then(handle => handle.jsonValue());
     if (observation !== 'ok') return finish({ code: observation, reason: observation === 'challenge'
       ? 'Challenge or access restriction page returned' : 'ESJ Zone returned an unavailable chapter placeholder' });
+    // Export interactions depend on the site's own DOM/jQuery initialization.
+    if (key === 'detail') {
+      awaitingNativeReady = true;
+      await page.waitForLoadState('domcontentloaded', { timeout: remaining() });
+    }
     return finish({ expectedContent: true });
   } catch (error) {
     const netError = /net::ERR_[A-Z_]+/.exec(error.message)?.[0];
     if (!netError && error.name !== 'TimeoutError' && !/Execution context was destroyed/.test(error.message)) throw error;
+    if (awaitingNativeReady) return finish({ code: 'site-startup-timeout', reason: 'The site did not finish its DOM startup in time' });
     const reason = netError ?? (result.httpStatus ? 'Public page did not expose the expected site content in time'
       : 'Browser navigation returned no response within the time limit');
     return finish({ code: netError ?? (result.httpStatus ? 'unexpected-content' : 'timeout'), reason });
@@ -151,14 +159,23 @@ async function browseCases(run, book, chapter, candidate, evidence) {
       assert.equal(mount.styles, 1, 'The initial typography marker is missing or duplicated');
     }
   });
-  const clicked = await run('B03', async () => {
+  let clicked = false;
+  await run('B03', async () => {
     await trigger.first().waitFor({ state: 'visible' });
     assert.equal(await trigger.count(), 1, 'Expected exactly one download button');
     assert.equal(await trigger.isEnabled(), true);
     await trigger.click();
+    clicked = true;
   });
-  await run('B05', clicked && (async () => {
-    await dialog.locator('fieldset:not([disabled])').waitFor();
+  const openStart = performance.now();
+  const opened = clicked && await book.locator(dialogSelector + '[open]').waitFor({ timeout: 4_000 })
+    .then(() => true, error => {
+      if (error.name !== 'TimeoutError') throw error;
+      return false;
+    });
+  const openDuration = performance.now() - openStart;
+  await run('B05', opened && (async () => {
+    await dialog.locator('fieldset:not([disabled])').waitFor({ timeout: 6_200 });
     assert.equal(await dialog.locator('[name=title]').inputValue(), guestBook.title);
     assert.equal(catalog.author, guestBook.author);
     assert.equal(await dialog.locator('[name=author]').inputValue(), catalog.author);
@@ -166,7 +183,7 @@ async function browseCases(run, book, chapter, candidate, evidence) {
     const names = await preview.textContent();
     assert.ok(names.includes(catalog.titles[0]) && names.includes(catalog.titles.at(-1)), 'Default preview does not contain the two catalog endpoints');
   }));
-  await run('B06', clicked && (async () => {
+  await run('B06', opened && (async () => {
     const from = dialog.locator('[name=start]');
     const to = dialog.locator('[name=end]');
     assert.equal(await from.inputValue(), '1');
@@ -179,13 +196,19 @@ async function browseCases(run, book, chapter, candidate, evidence) {
     assert.ok(catalog.titles[1] && (await preview.textContent()).includes(catalog.titles[1]),
       'Changing the range did not update the chapter preview');
   }));
-  const closed = await run('B04', clicked && (async () => {
-    assert.equal(await dialog.evaluate(node => node.open), true, 'Click did not open the dialog');
-    await dialog.locator('.esj-close').click();
-    await dialog.waitFor({ state: 'hidden' });
-    assert.equal(await dialog.evaluate(node => node.open), false, 'Close click did not dismiss the dialog');
+  const closed = await run('B04', clicked && (async entry => {
+    const closeStart = performance.now();
+    try {
+      assert.ok(opened, 'Click did not open the dialog within 4 seconds after site DOM startup');
+      await dialog.locator('.esj-close').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await dialog.evaluate(node => node.open), false, 'Close click did not dismiss the dialog');
+    } finally {
+      entry.durationMs = Math.round(openDuration + performance.now() - closeStart);
+    }
   }));
-  await run('B07', closed && (async () => {
+  const settingsReachable = closed || !opened;
+  await run('B07', settingsReachable && (async () => {
     const gear = book.locator('.customizer');
     const version = gear.locator('#esj-helper-settings .version');
     assert.equal(await version.textContent(), 'ESJ Helper V' + candidate.version);
@@ -204,7 +227,7 @@ async function browseCases(run, book, chapter, candidate, evidence) {
       if (await gear.evaluate(node => node.classList.contains('open'))) await gear.locator('.customizer-toggle').click();
     }
   }));
-  await run('B08', closed && (async () => {
+  await run('B08', settingsReachable && (async () => {
     await settingsLink.click();
     await settings.waitFor();
     assert.equal(new URL(book.url()).hash, settingHash);
@@ -243,7 +266,7 @@ export async function checkBrowsing(root, report, check, diagnosticsDir) {
     records.push(entry);
     if (!action) return { status: 'SKIP', reason: 'A preceding browser interaction failed' };
     try {
-      return await action();
+      return await action(entry);
     } catch (error) {
       throw new Error(error.message.split('\n')[0].slice(0, 400));
     }
