@@ -1,8 +1,26 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from 'node:test';
-import { offlineCaseIds } from './cases.mjs';
+import { offlineCaseIds, qualityCases } from './cases.mjs';
+import { checkEpubCompliance } from './epubcheck.mjs';
 
 export async function checkOffline(root, check) {
+  const directory = await mkdtemp(join(tmpdir(), 'esj-offline-quality-'));
+  const file = join(directory, 'offline.epub');
+  const previous = process.env.ESJ_OFFLINE_QUALITY_EPUB;
+  try {
+    process.env.ESJ_OFFLINE_QUALITY_EPUB = file;
+    await runOfflineCases(root, check);
+    await check('Q01', qualityCases.Q01, entry => checkEpubCompliance(file, entry));
+  } finally {
+    if (previous === undefined) delete process.env.ESJ_OFFLINE_QUALITY_EPUB;
+    else process.env.ESJ_OFFLINE_QUALITY_EPUB = previous;
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function runOfflineCases(root, check) {
   const files = ['unit.test.mjs', 'browser.test.mjs'].map(file => join(root, 'tests', 'offline', file));
   const ids = new Set();
   await check('O99', 'All expected offline cases ran exactly once without skips', async () => {

@@ -84,6 +84,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-acceptance-browser
+        with:
+          quality: 'true'
       - name: Run offline regressions
         id: checks
         env:
@@ -139,6 +141,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-acceptance-browser
+        with:
+          quality: 'true'
       - name: Run online download smoke tests
         id: checks
         env:

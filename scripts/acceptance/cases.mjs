@@ -27,6 +27,14 @@ export const downloadCases = {
   D08: 'Exported chapters match the chosen count and order',
 };
 
+export const qualityCases = {
+  Q01: 'Offline EPUB passes official conformance validation',
+  Q02: 'Online TXT matches the original source and paragraph layout',
+  Q03: 'Online EPUB metadata, navigation and resource graph match the source',
+  Q04: 'Online EPUB chapter layouts and complete converted text match the source',
+  Q05: 'Online EPUB passes official conformance validation',
+};
+
 export function missingCases(expected, entries) {
   const counts = new Map();
   for (const { id } of entries) counts.set(id, (counts.get(id) ?? 0) + 1);

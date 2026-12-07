@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { copyFile, readFile } from 'node:fs/promises';
 import { readBomTxt } from '../../scripts/acceptance/download-files.mjs';
 import { after, before, test } from 'node:test';
 import { bookPath, download, exportField, fixturePage, golden, launchBrowser, openEpub, openExport,
@@ -150,7 +150,9 @@ test('O10 TXT candidate download matches the complete golden text and UTF-8 BOM'
 test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and expected metadata', async t => {
   const { page, requests } = await checkout(t, { candidate: true });
   await openExport(page, bookPath + '?preview=1#sample');
-  const epub = openEpub(await download(page, 'epub'));
+  const file = await download(page, 'epub');
+  if (process.env.ESJ_OFFLINE_QUALITY_EPUB) await copyFile(file, process.env.ESJ_OFFLINE_QUALITY_EPUB);
+  const epub = openEpub(file);
   const { contents, ncx, manifest, playOrder, bodyRoot, ...actual } = await inspectEpub(page, epub);
   const expected = JSON.parse(await golden('book-epub.json'));
   assert.deepEqual(actual, expected);

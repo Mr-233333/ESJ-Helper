@@ -5,9 +5,11 @@ import { readFile } from 'node:fs/promises';
 export function openEpub(file) {
   const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).trimEnd().split('\n');
   assert.equal(new Set(entries).size, entries.length, 'EPUB contains duplicate archive members');
+  const cache = new Map();
   const entry = name => {
     assert.ok(entries.includes(name), 'Missing archive member: ' + name);
-    return execFileSync('unzip', ['-p', file, name]);
+    if (!cache.has(name)) cache.set(name, execFileSync('unzip', ['-p', file, name]));
+    return cache.get(name);
   };
   assert.equal(entries[0], 'mimetype');
   assert.equal(entry('mimetype').toString(), 'application/epub+zip');

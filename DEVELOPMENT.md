@@ -201,7 +201,33 @@ node scripts/acceptance/alpha.mjs --offline-only
 
 后续 Actions 在 `esjzone.one` 实测下载 8/8 项通过，用时 7.82 秒。TXT 为 36,710 字节，EPUB 为 53,556 字节，均包含所选的两章。该轮在线浏览因主站书页请求超时、备用站返回 Cloudflare 403 而受阻，首次汇总为 `BLOCKED`。单独重跑在线浏览后，10 项用时 12.01 秒并全部通过，汇总复用下载报告，核对候选脚本的 SHA-256，最终五个 Job 均通过。[在线下载结果](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47826558485/attempts/1) · [五项统一结果](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47826558485/attempts/2)
 
-完整文件质量、EPUBCheck、压力测试和 Beta 转换组合留待后续。Beta 组合全部 Alpha 检查再追加扩展与人工验收，正式版再叠加发布验收。
+### 导出文件质量与 EPUB 合规
+
+文件验收沿用 `Offline regression` 和 `Online download`。O11 将既有的合成 EPUB 交给 Q01，在线导出则由 `inspectFiles` 在清理前检查已有的 TXT 与 EPUB。书页与章节的对照从原有导航响应及章节预检取得，仅保存在内存中，质量检查不重新抓取章节或再次导出。
+
+| 编号 | 检查内容 |
+| --- | --- |
+| Q01 | 既有离线 EPUB 使用官方 EPUBCheck 检验 |
+| Q02 | TXT 的 BOM、UTF-8、书名、作者、章节顺序以及全文、段落、换行和插图占位与原文一致 |
+| Q03 | 在线书籍 OPF 元数据、Manifest、Spine、Nav、NCX、书内目录、封面和包内资源的引用 |
+| Q04 | 逐章检查 XHTML 的完整 OpenCC 简体及惯用语转换结果、正文结构、重复资源及插图 |
+| Q05 | 实际在线下载的 EPUB 使用官方 EPUBCheck 检验 |
+
+源段落会按照 TXT 本身的换行和图片占位格式投影。EPUB 正文对照采用锁定的 OpenCC 词典，保留已有设计跳过的代码、注音、日韩语与混淆字形章节。XHTML 比对忽略边缘或连续布局空格的序列化差异，并单独检查非空段落、换行、内联格式及分隔线。封面声明和引用须与导出的封面状态一致。报告可区分站点未提供封面和封面下载失败。
+
+Linux x64 本地运行使用项目锁定的 Node.js 和浏览器。先安装合规工具，再运行已有入口。`ESJ_QUALITY_TOOLS` 可指定工具位置，默认使用 `/tmp/esj-quality-tools`。
+
+```sh
+node scripts/acceptance/install-quality-tools.mjs
+node scripts/acceptance/alpha.mjs --offline-only
+node scripts/acceptance/alpha.mjs --download-only
+```
+
+固定使用 W3C EPUBCheck 5.4.0 和 Temurin 21.0.13.1+2。CI 与本地安装脚本均验证两个官方压缩包的 SHA-256。CI 只缓存压缩包，每次重新核对 SHA-256 并解包。校验器同时核对退出码和结构化报告，Fatal、Error、Warning 均为 0 才通过。工具缺失、超时、无有效报告或结果自相矛盾归为工具失败。出版物的错误或警告归为出版物失败。统计包含校验器版本、文件 SHA-256、时长、退出码及严重级别数目。仅发布经过筛选的错误代码和内部路径、行列号，原始检测消息、正文和小说文件都不会上传。
+
+本地合成 EPUB 的 Q01 通过，Fatal、Error、Warning 均为 0，首次验证耗时 6.70 秒。后续 Alpha 验收继续使用相同的五个 Job。完整性能压力测试、Beta 扩展组合和发布流程整合留待后续。
+
+故障注入只改动离线样本的临时副本。移除原有正文时 Q04 的完整性对照失败。移除已被引用的插图时 EPUBCheck 报 `RSC-001`，为 1 项 Error。破坏 XHTML 标签时报告 `RSC-016`，为 1 项 Fatal。缺少 Java 时记录工具失败。
 
 ## 发布说明验收
 

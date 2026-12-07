@@ -46,7 +46,7 @@ export function collectErrors(page, errors, mirror, pageKind) {
   });
 }
 
-export async function openPublicPage(page, mirror, key, pageBudget = 12_000) {
+export async function openPublicPage(page, mirror, key, pageBudget = 12_000, onReady) {
   const url = mirrorUrl(mirror, guestBook[key]);
   const start = performance.now();
   const remaining = () => Math.max(200, pageBudget - (performance.now() - start));
@@ -87,6 +87,7 @@ export async function openPublicPage(page, mirror, key, pageBudget = 12_000) {
       awaitingNativeReady = true;
       await page.waitForLoadState('domcontentloaded', { timeout: remaining() });
     }
+    if (onReady) await onReady(response);
     return finish({ expectedContent: true });
   } catch (error) {
     const netError = /net::ERR_[A-Z_]+/.exec(error.message)?.[0];

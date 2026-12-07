@@ -28,12 +28,13 @@ async function probeChapters(page) {
       if (final.protocol !== 'https:' || final.pathname !== chapter.path) {
         return finish({ reason: 'Public chapter redirected to a different page' });
       }
-      const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const html = await response.text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
       const body = doc.querySelector('.forum-content');
       const titleMatches = doc.title.includes(bookTitle) && new RegExp(chapter.title).test(doc.title);
       const letters = body?.textContent.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
       return titleMatches && !body?.querySelector('#oops') && letters >= 100
-        ? finish({ expectedContent: true }) : finish({ reason: 'Expected public chapter title or readable body was unavailable' });
+        ? finish({ expectedContent: true, html }) : finish({ reason: 'Expected public chapter title or readable body was unavailable' });
     } catch (error) {
       return finish({ reason: error.name === 'TimeoutError' ? 'Public chapter request timed out' : 'Public chapter request failed' });
     }
@@ -170,6 +171,9 @@ function monitorExport(dialog, format) {
       state.chaptersFailed = /有\s*\d+\s*章下[載载]失[敗败]/.test(message);
       state.openccError = /(?:無法載入|无法加载) OpenCC/.test(message);
       state.error = status.hasAttribute('data-error');
+      state.coverStatus = message.includes('已嵌入封面') ? 'included' :
+        /封面下[載载]失[敗败]/.test(message) ? 'download-failed' :
+          /[詳详]情[頁页]未找到封面/.test(message) ? 'not-offered' : undefined;
       if (!busy) state.durationMs ??= Math.round(performance.now() - startedAt);
       state.terminal = !busy;
     }
@@ -246,7 +250,7 @@ async function epubSections(page, epub) {
   }, { sections, manifest: epub.xml('package.opf'), container: epub.entry('META-INF/container.xml').toString() });
 }
 
-async function exerciseDownloads(run, page, catalog, target, evidence, directory, deadline, inspectFiles) {
+async function exerciseDownloads(run, page, catalog, reference, target, evidence, directory, deadline, inspectFiles) {
   const dialog = page.locator(dialogSelector);
   const mounted = await run('D01', async () => {
     await assertCandidateMount(page);
@@ -305,14 +309,15 @@ async function exerciseDownloads(run, page, catalog, target, evidence, directory
     try {
       const txt = await readBomTxt(outputs.txt.path);
       assert(txt.startsWith(guestBook.title + '\n'), 'TXT lacks the expected book title');
-      const epub = await epubSections(page, openEpub(outputs.epub.path));
+      const archive = openEpub(outputs.epub.path);
+      const epub = await epubSections(page, archive);
       assert(epub.rootfile === 'OEBPS/package.opf' && epub.title === guestBook.title, 'Invalid EPUB container or package title');
-      parsed = { txt, epub };
+      parsed = { txt, epub, archive };
     } catch {
       assert.fail('Downloaded TXT or EPUB failed the basic format checks');
     }
   }));
-  const ordered = await run('D08', formatted && (() => {
+  await run('D08', formatted && (() => {
     outputs.txt.attempt.chapterCount = assertTxtChapterOrder(parsed.txt, range.titles);
     const { sections, spine } = parsed.epub;
     const expected = downloadChapters.map(chapter => chapter.simplified);
@@ -322,8 +327,11 @@ async function exerciseDownloads(run, page, catalog, target, evidence, directory
     assert(sections.every(chapter => chapter.letters >= 100 && !chapter.failed), 'An EPUB chapter is empty or contains a failure placeholder');
     outputs.epub.attempt.chapterCount = sections.length;
   }));
-  if (ordered && inspectFiles) {
-    await inspectFiles({ txt: outputs.txt.path, epub: outputs.epub.path, selection: evidence.selection, candidate: target });
+  if (inspectFiles && (outputs.txt || outputs.epub)) {
+    await inspectFiles({
+      txt: outputs.txt?.path, epub: outputs.epub?.path, selection: evidence.selection, candidate: target,
+      page, parsed, reference: { ...reference, titles: range.titles }, coverStatus: outputs.epub?.attempt.ui.coverStatus,
+    });
   }
 }
 
@@ -359,7 +367,10 @@ export async function checkDownload(root, report, check, { inspectFiles } = {}) 
     const selection = await withGuestMirror(async mirror => {
       const page = await session.newPage();
       collectErrors(page, evidence.errors, mirror, 'detail');
-      const detail = await openPublicPage(page, mirror, 'detail', 16_000);
+      let originalDetail;
+      const detail = await openPublicPage(page, mirror, 'detail', 16_000, async response => {
+        originalDetail = await response.text();
+      });
       const catalog = detail.expectedContent ? await readFixedCatalog(page) : undefined;
       if (!catalog) {
         if (detail.expectedContent) Object.assign(detail, { expectedContent: false, reason: 'Fixed consecutive links were unavailable in the site catalog' });
@@ -369,11 +380,13 @@ export async function checkDownload(root, report, check, { inspectFiles } = {}) 
         ]);
       }
       const chapters = await probeChapters(page);
-      const observations = Object.fromEntries(chapters.map((chapter, index) => [keys[index + 1], chapter]));
+      const observations = Object.fromEntries(chapters.map(({ html, ...observation }, index) => [keys[index + 1], observation]));
       const valid = chapters.every(chapter => chapter.expectedContent &&
         mirrorOf(new URL(chapter.finalUrl).hostname) === mirrorOf(new URL(detail.finalUrl).hostname));
       if (!valid) await page.close();
-      return { detail, ...observations, session: { page, catalog } };
+      const reference = { detail: originalDetail, source: detail.finalUrl,
+        chapters: chapters.map(chapter => ({ html: chapter.html, url: chapter.finalUrl, source: true })) };
+      return { detail, ...observations, session: { page, catalog, reference } };
     }, keys);
     evidence.selectedMirror = selection.selectedMirror;
     evidence.attempts = selection.attempts;
@@ -388,7 +401,8 @@ export async function checkDownload(root, report, check, { inspectFiles } = {}) 
     }
 
     observeRelevantRequests(selection.page, evidence.requests);
-    await exerciseDownloads(run, selection.page, selection.catalog, evidence.candidate, evidence, directory, deadline, inspectFiles);
+    await exerciseDownloads(run, selection.page, selection.catalog, selection.reference,
+      evidence.candidate, evidence, directory, deadline, inspectFiles);
   } catch (error) {
     await check('D96', 'Online download session completed', () => { throw new Error(error.message.split('\n')[0]); });
   } finally {

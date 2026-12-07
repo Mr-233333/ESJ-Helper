@@ -1,0 +1,322 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { qualityCases } from './cases.mjs';
+import { openEpub, readBomTxt } from './download-files.mjs';
+import { checkEpubCompliance } from './epubcheck.mjs';
+import { sha256File } from './quality-tools.mjs';
+
+// These functions run in the existing Chromium page. Only their in-memory results
+// are used for comparisons; no source excerpts are attached to assertion errors.
+function bookReference({ html, chapterPaths }) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const title = doc.querySelector('.book-detail h2')?.textContent.trim();
+  const author = [...doc.querySelectorAll('ul.book-detail > li')].map(node => node.textContent.trim())
+    .find(value => /^作者\s*[:：]/.test(value))?.replace(/^作者\s*[:：]\s*/, '');
+  const widgets = [...doc.querySelectorAll('.offcanvas-wrapper section.widget-tags')];
+  const tags = widgets.filter(widget =>
+    /^[内內]容[标標][签籤簽]$/.test(widget.querySelector(':scope > .widget-title')?.textContent.trim()))
+    .flatMap(widget => [...widget.querySelectorAll(':scope > a.tag[href^="/tags/"]')].map(link => link.textContent.trim()));
+  const synopsis = doc.querySelector('#details .description')?.outerHTML;
+  const catalog = [...doc.querySelectorAll('#chapterList a[href]')];
+  const groups = chapterPaths.map(path => {
+    const link = catalog.find(item => new URL(item.getAttribute('href'), location.href).pathname === path);
+    if (!link) throw new Error('Original detail response lacks a selected catalog link');
+    const pathToChapter = [];
+    for (let node = link.closest('details'); node && node.closest('#chapterList'); node = node.parentElement.closest('details')) {
+      const label = node.querySelector(':scope > summary')?.textContent.trim();
+      if (label) pathToChapter.unshift({ label, index: [...doc.querySelectorAll('#chapterList details')].indexOf(node) });
+    }
+    return pathToChapter;
+  });
+  return { title, author, tags, synopsis, groups };
+}
+
+export function chapterProjections({ chapters, synopsis }) {
+  const parser = new DOMParser();
+  const inline = 'a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr';
+  const literal = 'code,pre,rt,rp,svg,math,[lang|="ja" i],[lang|="ko" i]';
+  const layout = 'p,blockquote,ol,ul,li,pre,table,tr,td,th,h1,h2,h3,h4,h5,h6,b,strong,i,em,ruby';
+  const meaningful = value => /[^\s\u200b]/u.test(value);
+  function runProjection(root) {
+    const runs = [];
+    let buffer = '';
+    function flush() {
+      if (buffer) runs.push({ value: buffer, literal: false });
+      buffer = '';
+    }
+    function traverse(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        buffer += node.data;
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.matches(literal)) {
+          flush();
+          runs.push({ value: node.textContent, literal: true });
+        } else if (node.matches(inline)) {
+          for (const child of node.childNodes) traverse(child);
+        } else {
+          flush();
+          for (const child of node.childNodes) traverse(child);
+          flush();
+        }
+      }
+    }
+    for (const child of root.childNodes) traverse(child);
+    flush();
+    return runs;
+  }
+  const projections = chapters.map(({ html, url, source }) => {
+    const doc = parser.parseFromString(html, source ? 'text/html' : 'application/xml');
+    if (!source && doc.querySelector('parsererror')) throw new Error('Invalid EPUB chapter XHTML');
+    const body = doc.querySelector(source ? '.forum-content' : '.chapter');
+    if (!body) throw new Error('The expected chapter body was missing');
+    const mapped = source && (body.closest('.my-encrypted-content, [style*="EncryptedFont" i]') ||
+      body.querySelector('.my-encrypted-content, [style*="EncryptedFont" i]') ||
+      [...doc.querySelectorAll('style')].some(node => /font-family\s*:\s*['"]?EncryptedFont\b/i.test(node.textContent)));
+    let txt;
+    if (source) {
+      txt = [...body.querySelectorAll('p')].map(p => {
+        const content = p.cloneNode(true);
+        content.querySelectorAll('br').forEach(node => node.replaceWith('\n'));
+        content.querySelectorAll('img').forEach(node => node.replaceWith('[图]'));
+        return content.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
+      }).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+    const hasInjectedMarkup = !source && Boolean(body.querySelector('script,style'));
+    body.querySelectorAll('script,style').forEach(node => node.remove());
+    const images = [...body.querySelectorAll('img')].flatMap(node => {
+      const value = node.getAttribute('src') || (source && (node.getAttribute('data-src') || node.getAttribute('data-original')));
+      if (!value) return [];
+      try {
+        return [source ? new URL(value, url).href : value];
+      } catch { return []; }
+    });
+    const blocks = [...body.querySelectorAll(layout)].filter(node => meaningful(node.textContent) || node.querySelector('img'))
+      .map(node => {
+        const clone = node.cloneNode(true);
+        clone.querySelectorAll('br').forEach(tag => tag.replaceWith('\u0001'));
+        const lines = clone.textContent.split('\u0001').filter(meaningful).length;
+        return [node.localName, lines];
+      });
+    return { txt, mapped: Boolean(mapped), hasInjectedMarkup, images, blocks, runs: runProjection(body),
+      separators: body.querySelectorAll('hr, [role=separator]').length };
+  });
+  let description;
+  if (synopsis) {
+    const root = parser.parseFromString(synopsis, 'text/html').body;
+    root.querySelectorAll('script,style,noscript,template,iframe,object,svg,math,[hidden],applet,audio,canvas,embed,img,picture,source,track,video')
+      .forEach(node => node.remove());
+    root.querySelectorAll('hr').forEach(node => node.replaceWith('\n───\n'));
+    root.querySelectorAll('br').forEach(node => node.replaceWith('\n'));
+    root.querySelectorAll('blockquote,div,dl,figure,figcaption,h1,h2,h3,h4,h5,h6,ol,p,pre,table,ul,li,dt,dd,tr,td,th')
+      .forEach(node => {
+        node.before(' ');
+        node.after(' ');
+      });
+    description = runProjection(root);
+  }
+  return { chapters: projections, description };
+}
+
+function epubPackage({ sources, packagePath }) {
+  const docs = new Map();
+  for (const [path, xml] of Object.entries(sources)) {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    if (doc.querySelector('parsererror')) throw new Error('Malformed XML in the EPUB manifest or an XHTML document');
+    docs.set(path, doc);
+  }
+  const opf = docs.get(packagePath);
+  const dc = 'http://purl.org/dc/elements/1.1/';
+  const values = field => [...opf.getElementsByTagNameNS(dc, field)].map(node => node.textContent);
+  const manifest = [...opf.querySelectorAll('manifest > item')].map(node => ({
+    id: node.getAttribute('id'), href: node.getAttribute('href'), type: node.getAttribute('media-type'),
+    properties: (node.getAttribute('properties') ?? '').split(/\s+/),
+  }));
+  const entries = new Map(manifest.map(item => [item.id, item]));
+  const spineNode = opf.querySelector('spine');
+  const spine = [...spineNode.querySelectorAll('itemref')].map(node => node.getAttribute('idref'));
+  const nav = manifest.find(item => item.properties.includes('nav'));
+  const ncx = entries.get(spineNode.getAttribute('toc'));
+  const tree = list => [...list.children].map(li => {
+    const [link, child] = li.children;
+    return { label: link?.textContent, href: link?.getAttribute('href'), children: child ? tree(child) : [] };
+  });
+  const navTree = tree(docs.get('OEBPS/' + nav?.href)?.querySelector('nav > ol'));
+  function ncxTree(node) {
+    return [...node.children].filter(child => child.localName === 'navPoint').map(point => ({
+      label: point.querySelector('navLabel > text')?.textContent,
+      href: point.querySelector('content')?.getAttribute('src'),
+      children: ncxTree(point),
+    }));
+  }
+  const content = entries.get('contents');
+  const contentsTree = content && tree(docs.get('OEBPS/' + content.href)?.querySelector('body > ol'));
+  const links = [];
+  const targets = {};
+  for (const [path, doc] of docs) {
+    targets[path] = [...doc.querySelectorAll('[id]')].map(node => node.getAttribute('id'));
+    if (!path.endsWith('.xhtml')) continue;
+    for (const node of doc.querySelectorAll('[src], a[href], link[href], object[data]')) {
+      const resource = node.localName !== 'a';
+      const href = node.getAttribute('src') ?? node.getAttribute('href') ?? node.getAttribute('data');
+      links.push({ path, href, resource });
+    }
+  }
+  return {
+    title: values('title'), author: values('creator'), tags: values('subject'), source: values('source'),
+    description: values('description'), language: values('language'), manifest, spine, toc: ncx?.id,
+    navTree, ncxTree: ncxTree(docs.get('OEBPS/' + ncx?.href)?.querySelector('navMap')),
+    contentsTree, links, targets,
+  };
+}
+
+const normalize = value => value.normalize('NFC').replace(/[\s\u200b]+/gu, ' ').trim();
+const validXml = value => value.replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '');
+const projectedText = (runs, convert = value => value) =>
+  normalize(runs.map(run => run.literal ? run.value : convert(run.value)).join(''));
+const distinct = values => new Set(values).size === values.length;
+const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function compareNavigation(pkg, reference, titles, convert) {
+  const groupTrees = [];
+  const groupLists = new Map();
+  for (const [index, title] of titles.entries()) {
+    const href = 'chapter' + (index + 1) + '.xhtml';
+    let siblings = groupTrees;
+    for (const group of reference.groups[index]) {
+      if (!groupLists.has(group.index)) {
+        const section = { label: convert(group.label), href, children: [] };
+        siblings.push(section);
+        groupLists.set(group.index, section.children);
+      }
+      siblings = groupLists.get(group.index);
+    }
+    siblings.push({ label: title, href, children: [] });
+  }
+  const front = pkg.spine.filter(id => !/^chapter\d+$/.test(id)).map(id => {
+    const label = { 'cover-page': '封面', synopsis: '简介', contents: '目录' }[id];
+    return { label, href: pkg.manifest.find(item => item.id === id)?.href, children: [] };
+  });
+  const navigation = [...front, ...groupTrees];
+  assert(equal(pkg.navTree, navigation), 'EPUB Nav hierarchy, labels or chapter jumps disagree with the original catalog');
+  assert(equal(pkg.ncxTree, navigation), 'EPUB NCX hierarchy or chapter jumps disagree with Nav');
+  assert(equal(pkg.contentsTree, navigation.filter(item => item.href !== 'contents.xhtml')),
+    'Embedded contents do not match the navigation hierarchy');
+}
+
+function checkReferences(archive, pkg, coverStatus) {
+  const { manifest, spine } = pkg;
+  const ids = manifest.map(item => item.id);
+  const hrefs = manifest.map(item => 'OEBPS/' + item.href);
+  assert(ids.every(Boolean) && distinct(ids) && distinct(hrefs), 'EPUB manifest contains duplicate resources or missing IDs');
+  assert(equal([...hrefs].sort(), archive.entries.filter(name => name.startsWith('OEBPS/') && name !== 'OEBPS/package.opf').sort()),
+    'EPUB manifest and archive entries disagree');
+  assert(spine.every(id => manifest.find(item => item.id === id)?.type === 'application/xhtml+xml') && distinct(spine),
+    'EPUB spine contains an invalid or duplicated reference');
+  assert(manifest.filter(item => item.properties.includes('nav')).length === 1 &&
+    manifest.find(item => item.id === pkg.toc)?.type === 'application/x-dtbncx+xml', 'EPUB Nav or NCX declaration is invalid');
+  const covers = manifest.filter(item => item.properties.includes('cover-image'));
+  assert(covers.length === Number(coverStatus === 'included') && spine.includes('cover-page') === Boolean(covers.length),
+    'EPUB cover declaration does not match the reported cover and reading order');
+
+  const references = new Set();
+  for (const { path, href, resource } of pkg.links) {
+    const target = new URL(href, 'https://epub.invalid/' + path);
+    if (!resource && target.hostname !== 'epub.invalid') continue;
+    const local = decodeURIComponent(target.pathname.slice(1));
+    assert(href && target.hostname === 'epub.invalid' && hrefs.includes(local), 'EPUB contains a missing or remote packaged reference');
+    assert(!target.hash || pkg.targets[local]?.includes(decodeURIComponent(target.hash.slice(1))),
+      'EPUB contains a link to a missing fragment');
+    if (resource) references.add(local);
+  }
+  const images = manifest.filter(item => item.type.startsWith('image/'));
+  const hashes = images.map(item => {
+    const resource = 'OEBPS/' + item.href;
+    assert(references.has(resource), 'EPUB contains an unreferenced image resource');
+    return createHash('sha256').update(archive.entry(resource)).digest('hex');
+  });
+  assert(distinct(hashes), 'EPUB contains binary duplicate image resources');
+  return { images: images.length, coverStatus };
+}
+
+export function assertChapterContent(expected, actual, convert) {
+  assert(actual.chapters.length === expected.chapters.length, 'EPUB lacks the expected chapter count');
+  const sourceImages = new Map();
+  for (const [index, chapter] of expected.chapters.entries()) {
+    const output = actual.chapters[index];
+    const actualText = projectedText(output.runs);
+    const expectedText = projectedText(chapter.runs, chapter.mapped ? undefined : convert);
+    assert(actualText && !actualText.includes('\ufffd') && !actualText.includes('[抓取失败:') &&
+      actualText === validXml(expectedText), 'EPUB chapter ' + (index + 1) + ' text is incomplete, duplicated, garbled or incorrectly converted');
+    assert(!output.hasInjectedMarkup && equal(output.blocks, chapter.blocks) && output.separators === chapter.separators,
+      'EPUB chapter ' + (index + 1) + ' lost paragraph, line-break or formatting structure');
+    assert(output.images.length === chapter.images.length, 'EPUB chapter ' + (index + 1) + ' lost or gained an illustration');
+    for (const [position, image] of chapter.images.entries()) {
+      const href = output.images[position];
+      assert(!sourceImages.has(image) || sourceImages.get(image) === href, 'A shared source illustration was packaged twice');
+      sourceImages.set(image, href);
+    }
+  }
+}
+
+export async function inspectOnlineQuality(root, check, files) {
+  const { page, reference, selection, coverStatus } = files;
+  const compliance = files.epub && check('Q05', qualityCases.Q05, entry => checkEpubCompliance(files.epub, entry));
+  try {
+    let book;
+    let sources;
+    const prepare = async () => {
+      book ??= await page.evaluate(bookReference, { html: reference.detail, chapterPaths: selection.chapters });
+      sources ??= await page.evaluate(chapterProjections, { chapters: reference.chapters, synopsis: book.synopsis });
+    };
+    if (files.txt) await check('Q02', qualityCases.Q02, async entry => {
+      entry.details = { sha256: await sha256File(files.txt) };
+      await prepare();
+      const actual = files.parsed?.txt ?? await readBomTxt(files.txt);
+      const header = [book.title, '作者：' + book.author, '共 ' + selection.count + ' 章', '来源：' + reference.source,
+        '='.repeat(40)].join('\n');
+      const expected = header + '\n\n' + sources.chapters.map((chapter, index) =>
+        reference.titles[index] + '\n\n' + chapter.txt).join('\n\n\n');
+      assert(!actual.includes('\ufffd') && !actual.includes('[抓取失败:'), 'TXT contains a replacement character or a fetch-failure placeholder');
+      assert(actual.normalize('NFC') === expected.normalize('NFC'), 'TXT differs from the complete original paragraphs, chapter order, headers or image placeholders');
+    });
+
+    if (!files.epub) return;
+    let archive;
+    let convert;
+    await check('Q03', qualityCases.Q03, async entry => {
+      await prepare();
+      const OpenCC = createRequire(join(root, 'tests/offline/package.json'))('opencc-js');
+      convert = OpenCC.Converter({ from: 'twp', to: 'cn' });
+      archive = files.parsed?.archive ?? openEpub(files.epub);
+      const xmlDocuments = Object.fromEntries(archive.entries.filter(path => /^OEBPS\/.*\.(?:xhtml|opf|ncx)$/.test(path))
+        .map(path => [path, new TextDecoder('utf-8', { fatal: true }).decode(archive.entry(path))]));
+      const pkg = await page.evaluate(epubPackage, { sources: xmlDocuments, packagePath: 'OEBPS/package.opf' });
+      const expectedTags = [...new Set(book.tags.map(validXml).map(convert).map(validXml).map(tag => tag.trim()).filter(Boolean))];
+      const wantedDescription = projectedText(sources.description ?? [], value => convert(validXml(value)));
+      const expectedMetadata = {
+        title: [convert(book.title)], author: [book.author], language: ['zh-Hans'], source: [reference.source],
+        tags: expectedTags, description: wantedDescription ? [wantedDescription] : [],
+      };
+      const mismatched = Object.keys(expectedMetadata).filter(field => !equal(
+        field === 'description' ? pkg[field].map(normalize) : pkg[field], expectedMetadata[field]));
+      assert(!mismatched.length, 'EPUB OPF metadata differs from the original detail: ' + mismatched.join(', '));
+      assert(pkg.spine.includes('contents') && pkg.spine.includes('synopsis') === Boolean(book.synopsis),
+        'EPUB reading order does not contain the expected contents or synopsis');
+      compareNavigation(pkg, book, reference.titles.map(convert), convert);
+      entry.details = checkReferences(archive, pkg, coverStatus);
+    });
+
+    await check('Q04', qualityCases.Q04, async () => {
+      await prepare();
+      assert(archive && convert, 'EPUB chapter comparison requires an open archive and the pinned OpenCC converter');
+      const actual = await page.evaluate(chapterProjections, { chapters: reference.chapters.map((_, index) => ({
+        html: archive.xml('chapter' + (index + 1) + '.xhtml'), source: false,
+      })) });
+      assertChapterContent(sources, actual, convert);
+    });
+  } finally {
+    await compliance;
+  }
+}

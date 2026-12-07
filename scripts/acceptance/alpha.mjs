@@ -8,7 +8,8 @@ import { checkNetwork } from './network.mjs';
 import { checkOffline } from './offline.mjs';
 import { checkBrowsing } from './browsing.mjs';
 import { checkDownload } from './online-download.mjs';
-import { browserCases, downloadCases, missingCases, offlineCaseIds } from './cases.mjs';
+import { inspectOnlineQuality } from './file-quality.mjs';
+import { browserCases, downloadCases, missingCases, offlineCaseIds, qualityCases } from './cases.mjs';
 
 const args = process.argv.slice(2);
 if (args.length > 1 || args.some(arg => !['--build-only', '--network-only', '--offline-only', '--browsing-only', '--download-only', '--summary'].includes(arg))) {
@@ -21,7 +22,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const output = resolve(process.env.ESJ_ACCEPTANCE_REPORT ?? join(tmpdir(), `alpha-acceptance-${process.pid}.json`));
 const diagnosticsDir = resolve(process.env.ESJ_BROWSER_DIAGNOSTICS ?? output.replace(/(?:\.json)?$/, '-browser'));
 const report = {
-  schemaVersion: 5,
+  schemaVersion: 6,
   level: 'alpha',
   mode: args[0]?.slice(2) ?? 'all',
   startedAt: new Date().toISOString(),
@@ -74,7 +75,11 @@ function identify() {
 
 async function combineReports() {
   report.jobs = {};
-  const requiredCases = { offline: offlineCaseIds, browsing: Object.keys(browserCases), download: Object.keys(downloadCases) };
+  const requiredCases = {
+    offline: [...offlineCaseIds, 'Q01'],
+    browsing: Object.keys(browserCases),
+    download: [...Object.keys(downloadCases), ...Object.keys(qualityCases).filter(id => id !== 'Q01')],
+  };
   for (const [name, id] of [['build', 'A98'], ['network', 'N98'], ['offline', 'O98'], ['browsing', 'B98'], ['download', 'D98']]) {
     const key = 'ESJ_' + name.toUpperCase();
     const jobResult = process.env[key + '_RESULT'];
@@ -126,6 +131,14 @@ function cell(value) {
 function observations(entry) {
   const { details } = entry;
   if (!details) return '';
+  if (details.version && entry.id.startsWith('Q')) {
+    const counts = Object.entries(details.counts ?? {}).map(([severity, count]) => severity + ' ' + count).join(', ');
+    const codes = [...new Set((details.findings ?? []).map(finding => finding.code).filter(Boolean))].join(', ');
+    return ['EPUBCheck ' + details.version, details.java, details.sha256 && 'SHA-256 ' + details.sha256,
+      counts, 'exit ' + (details.exitCode ?? '—'), details.classification, codes, entry.reason].filter(Boolean).join(' · ');
+  }
+  if (entry.id.startsWith('Q') && details.sha256) return ['SHA-256 ' + details.sha256, entry.reason].filter(Boolean).join(' · ');
+  if (entry.id === 'Q03' && details.coverStatus) return 'Images: ' + details.images + ' · Cover: ' + details.coverStatus;
   if (details.file) {
     return `Candidate SHA-256: ${details.candidateSha256 ?? '—'} · Rebuild: ${details.rebuiltSha256}` +
       (entry.reason ? ' · ' + entry.reason : '');
@@ -152,7 +165,7 @@ function summary() {
     `- ${name}: ${job.jobResult} · attempt ${job.runAttempt ?? '—'} · ${job.durationMs ?? '—'} ms`);
   return [
     '## Alpha acceptance', '',
-    `**${report.conclusion}** · Build: **${report.build}** · Connectivity: **${report.connectivity}** · Offline: **${report.offline}** · Browsing: **${report.browsing}** · Download: **${report.download}** · ${report.durationMs} ms`, '',
+    `**${report.conclusion}** · Build: **${report.build}** · Connectivity: **${report.connectivity}** · Offline: **${report.offline}** · Browsing: **${report.browsing}** · Download: **${report.download}** · Quality: **${report.quality}** · ${report.durationMs} ms`, '',
     `- Candidate: ${cell(versions.alpha)} · Stable build: ${cell(versions.stable)} · Beta build: ${cell(versions.beta)}`,
     `- Git: ${cell(report.git.branch)} · ${cell(report.git.sha)}`,
     `- Runner: ${cell(env.runner)} · ${cell(env.image ?? env.platform)}/${cell(env.arch)} · Image: ${cell(env.imageVersion)} · Node.js: ${env.node} · npm: ${cell(env.npm)}`,
@@ -199,7 +212,17 @@ try {
   if (report.mode === 'all' || report.mode === 'network-only') await checkNetwork(root, check);
   if (report.mode === 'all' || report.mode === 'offline-only') await checkOffline(root, check);
   if (report.mode === 'all' || report.mode === 'browsing-only') await checkBrowsing(root, report, check, diagnosticsDir);
-  if (report.mode === 'all' || report.mode === 'download-only') await checkDownload(root, report, check);
+  if (report.mode === 'all' || report.mode === 'download-only') {
+    await checkDownload(root, report, check, { inspectFiles: files => inspectOnlineQuality(root, check, files) });
+    const blocked = report.checks.some(entry => entry.id.startsWith('D') && entry.status === 'BLOCKED');
+    for (const [id, name] of Object.entries(qualityCases)) {
+      if (id === 'Q01' || report.checks.some(entry => entry.id === id)) continue;
+      await check(id, name, () => ({
+        status: blocked ? 'BLOCKED' : 'SKIP',
+        reason: 'The required online export file was unavailable',
+      }));
+    }
+  }
 } finally {
   report.checks.sort((a, b) => a.id.localeCompare(b.id));
   report.build = conclusion(report.checks.filter(entry => entry.id.startsWith('A')));
@@ -207,6 +230,7 @@ try {
   report.offline = conclusion(report.checks.filter(entry => entry.id.startsWith('O')));
   report.browsing = conclusion(report.checks.filter(entry => entry.id.startsWith('B')));
   report.download = conclusion(report.checks.filter(entry => entry.id.startsWith('D')));
+  report.quality = conclusion(report.checks.filter(entry => entry.id.startsWith('Q')));
   report.conclusion = conclusion(report.checks);
   report.durationMs = Math.round(performance.now() - start);
   report.finishedAt = new Date().toISOString();
@@ -223,7 +247,7 @@ try {
   if (process.env.GITHUB_OUTPUT && report.mode.endsWith('-only')) {
     appendFileSync(process.env.GITHUB_OUTPUT, 'report=' + JSON.stringify(report) + '\n');
   }
-  console.log(`Alpha acceptance: ${report.conclusion} (build ${report.build}, connectivity ${report.connectivity}, offline ${report.offline}, browsing ${report.browsing}, download ${report.download}, ${report.durationMs} ms)`);
+  console.log(`Alpha acceptance: ${report.conclusion} (build ${report.build}, connectivity ${report.connectivity}, offline ${report.offline}, browsing ${report.browsing}, download ${report.download}, quality ${report.quality}, ${report.durationMs} ms)`);
   console.log(`Report: ${output}`);
   process.exitCode = { PASS: 0, FAIL: 1, BLOCKED: 2, SKIP: 1 }[report.conclusion];
 }
