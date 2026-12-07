@@ -101,7 +101,7 @@ npm run badges:version
 
 ## Alpha 自动验收
 
-GitHub Actions 的「Alpha acceptance」在 `dev` 推送与手动触发时默认运行全部检查。Build checks、Network connectivity、Offline regression 与 Online browsing 在独立的 GitHub 托管 Ubuntu 24.04 Runner 上并行执行，使用 `.node-version` 锁定的 Node.js 24.11.1。构建 Job 使用该版本自带的 npm 11.6.2。同一分支的新提交会取消过时任务。在相应 Job 的菜单选择「Re-run job」即可单独重跑该 Job，统一汇总随之重新生成。选择「Re-run all jobs」可重验原提交的全部检查。
+GitHub Actions 的「Alpha acceptance」在 `dev` 推送与手动触发时默认运行全部检查。Build checks、Network connectivity、Offline regression、Online browsing 与 Online download 在独立的 GitHub 托管 Ubuntu 24.04 Runner 上并行执行，使用 `.node-version` 锁定的 Node.js 24.11.1。构建 Job 使用该版本自带的 npm 11.6.2。同一分支的新提交会取消过时任务。在相应 Job 的菜单选择「Re-run job」即可单独重跑该 Job，统一汇总随之重新生成。选择「Re-run all jobs」可重验原提交的全部检查。
 
 ```sh
 gh api --method POST repos/Mr-233333/ESJ-Helper/actions/workflows/alpha-acceptance.yml/dispatches -f ref=dev
@@ -115,11 +115,12 @@ node scripts/acceptance/alpha.mjs --build-only
 node scripts/acceptance/alpha.mjs --network-only
 node scripts/acceptance/alpha.mjs --offline-only
 node scripts/acceptance/alpha.mjs --browsing-only
+node scripts/acceptance/alpha.mjs --download-only
 ```
 
 - **构建和静态检查**在两个独立临时目录中执行锁文件安装，调用项目已有的正式、Alpha、Beta 构建。检查语法、元数据及关键授权、脚本内版本、单文件模块依赖、ES2020 目标和 Safari Userscripts 4.x 的注入函数包裹。每种模式从缺少该产物的状态构建，并校验文件写入范围。正式构建允许生成正式脚本和版本徽章，Alpha 与 Beta 各自只允许生成自己的脚本。两轮产物必须逐字节一致，当前允许变化的构建字段为空。A41 另将仓库跟踪的当前 Alpha 候选脚本与新构建的 Alpha 比较 SHA-256；正式版和 Beta 历史产物只参与既有的构建模式检查。
 - **连通性**N01、N02 是非阻断首页探测。实测 `https://esjzone.one/` 返回 HTTP 200，地址仍为 `/`，标题为「論壇 - ESJ Zone」，主区域是论坛分类且没有书籍详情链接，原首页校验据此未通过。N03 检查《雨狐小姐的日常》详情，N06 检查同书第五话正文，N07 要求两个页面来自同一个可用镜像。OpenCC CDN 和 Sleazy Fork 元数据同为必测项目。无凭据 GET 延用每次 15 秒的上限，包含跳转及读取响应。仅网络超时及 HTTP 408、504 重试一次。报告逐次保留 HTTP 状态、最终地址、耗时与具体阻塞原因，探测结束丢弃响应正文。
-- **结论与报告**必测项目全部通过时退出码为 0。构建、配置或断言错误记为 `FAIL`，退出码为 1，依赖步骤可标记 `SKIP`。必测外部服务不可访问或返回登录、验证码等替代内容时记为 `BLOCKED`，退出码为 2。非阻断项目的状态照常记录。Unified acceptance result 核对四份报告来自同一提交并验证 Runner 结论，缺少报告时判为 `FAIL`。各 Job Summary 和 `alpha-build-report`、`alpha-network-report`、`alpha-offline-report`、`alpha-browsing-report`、`alpha-acceptance-report` 附件保留各项状态、耗时、失败原因和相关 SHA-256。独立重跑时，汇总注明各 Job 对应的运行尝试次数。取消运行时可能缺少报告。
+- **结论与报告**必测项目全部通过时退出码为 0。构建、配置或断言错误记为 `FAIL`，退出码为 1，依赖步骤可标记 `SKIP`。必测外部服务不可访问或返回登录、验证码等替代内容时记为 `BLOCKED`，退出码为 2。非阻断项目的状态照常记录。Unified acceptance result 核对五份报告来自同一提交并验证 Runner 结论，缺少报告时判为 `FAIL`。各 Job Summary 和 `alpha-build-report`、`alpha-network-report`、`alpha-offline-report`、`alpha-browsing-report`、`alpha-download-report`、`alpha-acceptance-report` 附件保留各项状态、耗时、失败原因和相关 SHA-256。独立重跑时，汇总注明各 Job 对应的运行尝试次数。取消运行时可能缺少报告。
 
 ### 故障注入记录
 
@@ -175,7 +176,28 @@ node scripts/acceptance/alpha.mjs --offline-only
 
 在临时检出中关闭脚本注入后，B02、B03、B09 检出缺失。移除弹窗打开调用后，B04 检出交互失败，依赖弹窗的 B05 和 B06 跳过。还注入了一次脚本来源的未捕获异常，B10 正确标为 `FAIL`。脚本故障均停留在已访问成功的主镜像。删除 O24 后，O99 检出缺失并阻断验收。故障改动未提交。另在临时模拟主站不可用的条件下复测，真实备用镜像通过 N07 与 B01–B10。首次 GitHub Actions 全量验收通过，在线 10 项用时 8.80 秒。随后单独重跑时，主站详情页超时，备用站返回 Cloudflare 403，汇总保留其他三项通过并记录 `BLOCKED`。[首次全量验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47734384903/attempts/1) · [独立重跑](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47734384903/attempts/2)
 
-多镜像兼容性、真实小说文件下载、各脚本管理器实机行为、Apple 图书分页及 EPUBCheck 留待后续验收。Beta 组合全部 Alpha 检查再追加扩展与人工验收，正式版再叠加发布验收。
+多镜像兼容性、各脚本管理器实机行为和 Apple 图书分页留待后续验收。
+
+### 真实网站下载冒烟测试
+
+安装本节前文的 Playwright 与 Chromium 后，在仓库根目录运行 `node scripts/acceptance/alpha.mjs --download-only`。该 Job 与其他四项检查并行，并可独立重跑。测试使用当前 Alpha 候选脚本和浏览器模拟的 GM 偏好接口，统一报告核对实际候选的版本及 SHA-256。
+
+固定下载《雨狐小姐的日常》的第五、六话（`580517.html`、`580652.html`）。以真实书页里的链接身份和顺序定位，然后用下载弹窗的范围预览确认。两个章节先在同一浏览器会话内并行确认公开可读。进入导出前，如当前镜像不可访问、缺少指定章节或目录位置不再连续，最多换一次镜像。导出开始后保留该镜像，已确认的外部访问故障为 `BLOCKED`，脚本、界面及产物异常为 `FAIL`。
+
+| 编号 | 检查内容 |
+| --- | --- |
+| D01–D02 | 候选脚本及齿轮版本、固定章节的身份和实际选区 |
+| D03–D04 | 通过界面各导出一次。TXT 保留原文，EPUB 用 OpenCC 简体及惯用语 |
+| D05–D06 | 两次导出均观察到进度、计时复位和完成，排除缺章及脚本来源的未捕获异常 |
+| D07–D08 | Chromium 实际下载到文件，检查文件名、UTF-8 BOM、EPUB 容器和书脊、所选章节数量及次序 |
+
+全程以同一浏览器会话和下载窗口完成，只使用两种组合。报告仅记录镜像、请求结果、转换组合、选区、字节数、耗时及验收结果。真实 TXT 和 EPUB 只保存在临时目录，最后自动删除。在线下载 Job 只上传 JSON。后续质量验收可以使用 `checkDownload` 的 `inspectFiles` 回调在清理之前使用同一对文件。回调接收临时文件路径、选区和候选身份，可读取现有导出，文件路径在回调完成后失效。
+
+本地真实主站完成 8/8 项，耗时 26.01 秒。原文 TXT 为 36,710 字节，OpenCC EPUB 为 53,556 字节，两份均包含第五、六话。访问时若两个镜像受阻，统一结论保持 `BLOCKED`。
+
+故障注入使用临时检出和自编离线样本。关闭实际浏览器下载交付时 D03 失败，保留两个章节的声明但移除第二章正文时 D08 失败，移除 UTF-8 BOM 时 D07 失败。另验证了回调可以读取两个文件，回调结束后临时目录已清除。
+
+完整文件质量、EPUBCheck、压力测试和 Beta 转换组合留待后续。Beta 组合全部 Alpha 检查再追加扩展与人工验收，正式版再叠加发布验收。
 
 ## 发布说明验收
 

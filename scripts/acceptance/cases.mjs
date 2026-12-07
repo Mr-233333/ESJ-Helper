@@ -16,6 +16,17 @@ export const browserCases = {
   B10: 'No uncaught error attributed to ESJ Helper',
 };
 
+export const downloadCases = {
+  D01: 'Actual Alpha candidate mounts on the public book',
+  D02: 'Fixed public chapters are selected by identity',
+  D03: 'Original TXT downloads from the live interface',
+  D04: 'Simplified EPUB with OpenCC and idioms downloads from the live interface',
+  D05: 'Both exports show progress, completion and elapsed time',
+  D06: 'No failed chapter or uncaught ESJ Helper error',
+  D07: 'Actual files have the expected names and basic formats',
+  D08: 'Exported chapters match the chosen count and order',
+};
+
 export function missingCases(expected, entries) {
   const counts = new Map();
   for (const { id } of entries) counts.set(id, (counts.get(id) ?? 0) + 1);

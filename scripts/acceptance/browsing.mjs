@@ -1,106 +1,12 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { metadata } from './build.mjs';
 import { browserCases, missingCases } from './cases.mjs';
-import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress, withGuestMirror } from './mirrors.mjs';
+import { guestBook, mirrorOf, withGuestMirror } from './mirrors.mjs';
+import { assertCandidateMount, collectErrors, dialogSelector, openCandidateBrowser, openPublicPage } from './browser-session.mjs';
 
-const candidateName = 'ESJ-Helper.alpha.user.js';
-const candidateSource = 'esj-helper-candidate.user.js';
 const settingHash = '#esj-helper-settings-view';
 const gmKey = 'esj-helper-preferences';
-const dialogSelector = '#esj-download-panel #esj-download-dialog';
-
-function preparePage() {
-  window.__esjSmoke = {
-    readyState: document.readyState,
-    beforeBody: !document.body,
-    startedAt: performance.now(),
-  };
-  window.GM = {
-    async getValue(key, fallback) {
-      const stored = localStorage.getItem('__esj_smoke_gm:' + key);
-      return stored === null ? fallback : JSON.parse(stored);
-    },
-    async setValue(key, value) {
-      localStorage.setItem('__esj_smoke_gm:' + key, JSON.stringify(value));
-    },
-  };
-}
-
-function browserProxy() {
-  const value = process.env.HTTPS_PROXY || process.env.https_proxy;
-  if (!value) return;
-  const url = new URL(value);
-  return { server: url.origin, username: decodeURIComponent(url.username) || undefined,
-    password: decodeURIComponent(url.password) || undefined, bypass: process.env.NO_PROXY || process.env.no_proxy };
-}
-
-function collectErrors(page, errors, mirror, pageKind) {
-  page.on('pageerror', error => {
-    const stack = error.stack ?? '';
-    const isHelper = stack.includes(candidateSource);
-    if (errors.length >= 30 && !isHelper) return;
-    const frame = stack.match(/esj-helper-candidate\.user\.js:\d+:\d+/)?.[0];
-    // Page errors can contain response text, login codes or other user data.
-    errors.push({ mirror, page: pageKind, source: isHelper ? 'ESJ Helper' : 'site or unattributed', type: error.name, frame });
-  });
-}
-
-async function openPublicPage(page, mirror, key) {
-  const url = mirrorUrl(mirror, guestBook[key]);
-  const start = performance.now();
-  const pageBudget = 12_000;
-  const remaining = () => Math.max(200, pageBudget - (performance.now() - start));
-  const result = { url, finalUrl: null, httpStatus: null, expectedContent: false };
-  const finish = issue => ({ ...result, durationMs: Math.round(performance.now() - start), ...issue });
-  let awaitingNativeReady = false;
-  try {
-    const response = await page.goto(url, { waitUntil: 'commit', timeout: pageBudget });
-    result.httpStatus = response?.status() ?? 0;
-    result.finalUrl = publicAddress(page.url());
-    const final = new URL(page.url());
-    const challenge = response?.headers()['cf-mitigated'] === 'challenge';
-    const headerIssue = accessIssue(result.httpStatus, final, { challenge });
-    if (headerIssue) return finish(headerIssue);
-    if (final.protocol !== 'https:' || !mirrorOf(final.hostname) || final.pathname !== guestBook[key]) {
-      return finish({ code: 'unexpected-url', reason: 'Navigation did not reach the fixed public page' });
-    }
-    const observation = await page.waitForFunction(({ kind, title, chapter }) => {
-      if (/just a moment|access denied|attention required|request blocked|captcha/i.test(document.title)) {
-        return 'challenge';
-      }
-      if (!document.querySelector('.offcanvas-wrapper') || !document.querySelector('.navbar') ||
-          !document.title.includes(title)) return false;
-      if (kind === 'detail') {
-        return Boolean(document.querySelector('.book-detail h2') && document.querySelector('.site-footer') &&
-          document.querySelector('#chapterList a[href*="' + chapter + '"]')) && 'ok';
-      }
-      if (!/第五[話话]/.test(document.title)) return false;
-      const body = document.querySelector('.forum-content');
-      if (body?.querySelector('#oops')) return 'chapter-unavailable';
-      return (body?.textContent.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 100 && 'ok';
-    }, { kind: key, title: guestBook.title, chapter: guestBook.chapter }, { timeout: remaining() })
-      .then(handle => handle.jsonValue());
-    if (observation !== 'ok') return finish({ code: observation, reason: observation === 'challenge'
-      ? 'Challenge or access restriction page returned' : 'ESJ Zone returned an unavailable chapter placeholder' });
-    // Export interactions depend on the site's own DOM/jQuery initialization.
-    if (key === 'detail') {
-      awaitingNativeReady = true;
-      await page.waitForLoadState('domcontentloaded', { timeout: remaining() });
-    }
-    return finish({ expectedContent: true });
-  } catch (error) {
-    const netError = /net::ERR_[A-Z_]+/.exec(error.message)?.[0];
-    if (!netError && error.name !== 'TimeoutError' && !/Execution context was destroyed/.test(error.message)) throw error;
-    if (awaitingNativeReady) return finish({ code: 'site-startup-timeout', reason: 'The site did not finish its DOM startup in time' });
-    const reason = netError ?? (result.httpStatus ? 'Public page did not expose the expected site content in time'
-      : 'Browser navigation returned no response within the time limit');
-    return finish({ code: netError ?? (result.httpStatus ? 'unexpected-content' : 'timeout'), reason });
-  }
-}
 
 async function capture(dir, mirror, key, page) {
   await mkdir(dir, { recursive: true });
@@ -148,16 +54,7 @@ async function browseCases(run, book, chapter, candidate, evidence) {
     return { durationMs: evidence.attempts.at(-1).detail.durationMs };
   });
   await run('B02', async () => {
-    for (const page of [book, chapter]) {
-      const mount = await page.evaluate(() => ({
-        probe: window.__esjSmoke,
-        styles: document.querySelectorAll('#esj-helper-ui-typography').length,
-      }));
-      assert.equal(mount.probe?.readyState, 'loading', 'The candidate started after document parsing');
-      assert.equal(mount.probe?.beforeBody, true, 'The candidate did not start before the body');
-      assert.equal(mount.probe?.returned, true, 'The checked-in script did not return from initial execution');
-      assert.equal(mount.styles, 1, 'The initial typography marker is missing or duplicated');
-    }
+    for (const page of [book, chapter]) await assertCandidateMount(page);
   });
   let clicked = false;
   await run('B03', async () => {
@@ -274,18 +171,10 @@ export async function checkBrowsing(root, report, check, diagnosticsDir) {
   let browser;
   let session;
   const ready = await check('B97', 'Pinned browser and candidate file are ready', async () => {
-    const script = await readFile(join(root, candidateName));
-    const text = script.toString('utf8');
-    const [version] = metadata(text).version ?? [];
-    assert.equal(version, report.versions.alpha);
-    report.candidate = { file: candidateName, version, sha256: createHash('sha256').update(script).digest('hex') };
-    const { chromium } = createRequire(join(root, 'tests/offline/package.json'))('playwright');
-    browser = await chromium.launch({ proxy: browserProxy(), timeout: 8_000 });
+    const prepared = await openCandidateBrowser(root, report.versions.alpha);
+    ({ browser, session } = prepared);
+    report.candidate = prepared.candidate;
     evidence.chromium = browser.version();
-    session = await browser.newContext({ acceptDownloads: false });
-    session.setDefaultTimeout(2400);
-    await session.addInitScript({ content: '(\n' + preparePage.toString() + '\n)();\n' + text +
-      '\nwindow.__esjSmoke.returned = true;\n//# sourceURL=' + candidateSource });
   });
   try {
     if (!ready) return;
@@ -307,7 +196,7 @@ export async function checkBrowsing(root, report, check, diagnosticsDir) {
         await Promise.all([capture(diagnosticsDir, mirror, 'detail', book), capture(diagnosticsDir, mirror, 'chapter', episode)]);
         await Promise.all([book.close(), episode.close()]);
       }
-      return { detail, chapter, book, episode };
+      return { detail, chapter, session: { book, episode } };
     });
     const { selectedMirror, attempts, book, episode } = publicPages;
     evidence.selectedMirror = selectedMirror;

@@ -6,6 +6,11 @@ export const guestBook = {
   chapterTitle: /第五[話话]/,
 };
 
+export const downloadChapters = [
+  { path: guestBook.chapter, title: /第五[話话]/, simplified: '第五话：情债2' },
+  { path: '/forum/1788983302/580652.html', title: /第六[話话]/, simplified: '第六话：情债3' },
+];
+
 const mirrors = ['esjzone.one', 'esjzone.cc'];
 export const mirrorOf = hostname => mirrors.find(host => hostname === host || hostname === 'www.' + host);
 export const mirrorUrl = (mirror, path) => 'https://' + (mirror === 'esjzone.cc' ? 'www.' : '') + mirror + path;
@@ -26,17 +31,17 @@ export function publicAddress(value) {
   return url.origin + url.pathname;
 }
 
-export async function withGuestMirror(visit) {
+export async function withGuestMirror(visit, pagesToVerify = ['detail', 'chapter']) {
   const attempts = [];
   for (const mirror of mirrors) {
     const start = performance.now();
-    const { detail, chapter, ...session } = await visit(mirror);
-    const pages = [detail, chapter];
+    const { session, ...observations } = await visit(mirror);
+    const pages = pagesToVerify.map(key => observations[key]);
     const finalMirrors = pages.map(page => page.finalUrl && mirrorOf(new URL(page.finalUrl).hostname));
     const complete = pages.every(page => page.expectedContent) && finalMirrors[0] && finalMirrors[0] === finalMirrors[1];
     const reason = complete ? undefined : pages.filter(page => !page.expectedContent)
       .map(page => page.reason).join(' / ') || 'Public detail and chapter did not resolve to the same mirror';
-    attempts.push({ mirror, detail, chapter, reason, durationMs: Math.round(performance.now() - start) });
+    attempts.push({ mirror, ...observations, reason, durationMs: Math.round(performance.now() - start) });
     if (complete) return { selectedMirror: finalMirrors[0], attempts, ...session };
   }
   return { selectedMirror: null, attempts };

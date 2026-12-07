@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
@@ -127,17 +126,7 @@ export async function download(page, format) {
   return result.path();
 }
 
-export function openEpub(file) {
-  const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).trimEnd().split('\n');
-  assert.equal(new Set(entries).size, entries.length, 'EPUB contains duplicate archive members');
-  const entry = name => {
-    assert.ok(entries.includes(name), 'Missing archive member: ' + name);
-    return execFileSync('unzip', ['-p', file, name]);
-  };
-  assert.equal(entries[0], 'mimetype');
-  assert.equal(entry('mimetype').toString(), 'application/epub+zip');
-  return { entries, entry, xml: name => entry('OEBPS/' + name).toString() };
-}
+export { openEpub } from '../../scripts/acceptance/download-files.mjs';
 
 export async function golden(name) {
   return readFile(new URL('./golden/' + name, import.meta.url), 'utf8');

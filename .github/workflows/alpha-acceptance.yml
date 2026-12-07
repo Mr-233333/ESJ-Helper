@@ -127,9 +127,35 @@ jobs:
           overwrite: true
           retention-days: 14
 
+  download:
+    name: Online download
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      report: ${{ steps.checks.outputs.report }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-acceptance-browser
+      - name: Run online download smoke tests
+        id: checks
+        env:
+          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-download.json
+        run: node scripts/acceptance/alpha.mjs --download-only
+      - name: Upload metadata-only download report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: alpha-download-report
+          path: ${{ runner.temp }}/alpha-download.json
+          overwrite: true
+          retention-days: 14
+
   summary:
     name: Unified acceptance result
-    needs: [build, network, offline, browsing]
+    needs: [build, network, offline, browsing, download]
     if: ${{ always() && !cancelled() && github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -151,6 +177,8 @@ jobs:
           ESJ_OFFLINE_RESULT: ${{ needs.offline.result }}
           ESJ_BROWSING_REPORT: ${{ needs.browsing.outputs.report }}
           ESJ_BROWSING_RESULT: ${{ needs.browsing.result }}
+          ESJ_DOWNLOAD_REPORT: ${{ needs.download.outputs.report }}
+          ESJ_DOWNLOAD_RESULT: ${{ needs.download.result }}
           ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-acceptance.json
         run: node scripts/acceptance/alpha.mjs --summary
       - name: Upload unified report

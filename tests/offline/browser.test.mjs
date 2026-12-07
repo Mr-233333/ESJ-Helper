@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readBomTxt } from '../../scripts/acceptance/download-files.mjs';
 import { after, before, test } from 'node:test';
 import { bookPath, download, exportField, fixturePage, golden, launchBrowser, openEpub, openExport,
   origin, preferencesKey, settingsHash, showExport } from './browser-fixtures.mjs';
@@ -142,9 +143,8 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
 test('O10 TXT candidate download matches the complete golden text and UTF-8 BOM', async t => {
   const { page } = await checkout(t, { candidate: true });
   await openExport(page);
-  const bytes = await readFile(await download(page, 'txt'));
-  assert.deepEqual(bytes.subarray(0, 3), Buffer.from([0xef, 0xbb, 0xbf]));
-  assert.equal(bytes.subarray(3).toString('utf8'), (await golden('book.txt')).slice(0, -1));
+  const text = await readBomTxt(await download(page, 'txt'));
+  assert.equal(text, (await golden('book.txt')).slice(0, -1));
 });
 
 test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and expected metadata', async t => {
