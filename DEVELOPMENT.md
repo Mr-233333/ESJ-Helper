@@ -199,6 +199,8 @@ node scripts/acceptance/alpha.mjs --offline-only
 
 首次 Actions 在线下载检查在 17.68 秒内记录 `BLOCKED`。主站返回 HTTP 200，但浏览器在时限内未看到预期书页。备用站返回 Cloudflare 403。构建、连通性和 24 项离线回归仍通过。单独重跑两个受阻的在线 Job 后，汇总继续记录 `BLOCKED` 并复用其他三个 Job 的通过结果。下载附件只包含 `alpha-download.json`。[首次全量运行](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47825750131/attempts/1) · [在线 Job 重跑](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47825750131/attempts/2)
 
+后续 Actions 在 `esjzone.one` 实测下载 8/8 项通过，用时 7.82 秒。TXT 为 36,710 字节，EPUB 为 53,556 字节，均包含所选的两章。该轮在线浏览因主站书页请求超时、备用站返回 Cloudflare 403 而受阻，首次汇总为 `BLOCKED`。单独重跑在线浏览后，10 项用时 12.01 秒并全部通过，汇总复用下载报告，核对候选脚本的 SHA-256，最终五个 Job 均通过。[在线下载结果](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47826558485/attempts/1) · [五项统一结果](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47826558485/attempts/2)
+
 完整文件质量、EPUBCheck、压力测试和 Beta 转换组合留待后续。Beta 组合全部 Alpha 检查再追加扩展与人工验收，正式版再叠加发布验收。
 
 ## 发布说明验收
