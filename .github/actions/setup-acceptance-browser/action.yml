@@ -1,0 +1,20 @@
+name: Set up the acceptance browser
+description: Install the locked browser test packages and Chromium headless shell
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      with:
+        node-version-file: .node-version
+        cache: npm
+        cache-dependency-path: tests/offline/package-lock.json
+    - name: Install locked browser test dependencies
+      shell: bash
+      run: npm ci --prefix tests/offline --ignore-scripts --no-audit --no-fund
+    - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      with:
+        path: ~/.cache/ms-playwright
+        key: esj-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/offline/package-lock.json') }}
+    - name: Install the pinned Chromium headless shell and OS dependencies
+      shell: bash
+      run: npm exec --prefix tests/offline -- playwright install --only-shell --with-deps chromium

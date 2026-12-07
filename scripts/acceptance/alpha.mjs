@@ -6,18 +6,21 @@ import { fileURLToPath } from 'node:url';
 import { checkBuilds, declaredVersions, git } from './build.mjs';
 import { checkNetwork } from './network.mjs';
 import { checkOffline } from './offline.mjs';
+import { checkBrowsing } from './browsing.mjs';
+import { browserCases, missingCases, offlineCaseIds } from './cases.mjs';
 
 const args = process.argv.slice(2);
-if (args.length > 1 || args.some(arg => !['--build-only', '--network-only', '--offline-only', '--summary'].includes(arg))) {
-  console.error('Usage: node scripts/acceptance/alpha.mjs [--build-only|--network-only|--offline-only|--summary]');
+if (args.length > 1 || args.some(arg => !['--build-only', '--network-only', '--offline-only', '--browsing-only', '--summary'].includes(arg))) {
+  console.error('Usage: node scripts/acceptance/alpha.mjs [--build-only|--network-only|--offline-only|--browsing-only|--summary]');
   process.exit(1);
 }
 
 const start = performance.now();
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const output = resolve(process.env.ESJ_ACCEPTANCE_REPORT ?? join(tmpdir(), `alpha-acceptance-${process.pid}.json`));
+const diagnosticsDir = resolve(process.env.ESJ_BROWSER_DIAGNOSTICS ?? output.replace(/(?:\.json)?$/, '-browser'));
 const report = {
-  schemaVersion: 3,
+  schemaVersion: 4,
   level: 'alpha',
   mode: args[0]?.slice(2) ?? 'all',
   startedAt: new Date().toISOString(),
@@ -70,7 +73,7 @@ function identify() {
 
 async function combineReports() {
   report.jobs = {};
-  for (const [name, id] of [['build', 'A98'], ['network', 'N98'], ['offline', 'O98']]) {
+  for (const [name, id] of [['build', 'A98'], ['network', 'N98'], ['offline', 'O98'], ['browsing', 'B98']]) {
     const key = 'ESJ_' + name.toUpperCase();
     const jobResult = process.env[key + '_RESULT'];
     const job = report.jobs[name] = { jobResult };
@@ -87,6 +90,18 @@ async function combineReports() {
       report.checks.push(...part.checks);
       Object.assign(report.artifacts, part.artifacts);
       if (name === 'build') report.environment = part.environment;
+      if (name === 'offline' || name === 'browsing') {
+        const expected = name === 'offline' ? offlineCaseIds : Object.keys(browserCases);
+        const missing = missingCases(expected, part.checks);
+        assert.equal(missing.length, 0, 'Missing or duplicate cases: ' + missing.join(', '));
+      }
+      if (name === 'browsing') {
+        report.browsingEvidence = part.browsingEvidence;
+        report.candidate = part.candidate;
+        if (part.candidate && report.artifacts.alpha) {
+          assert.equal(part.candidate.sha256, report.artifacts.alpha.sha256, 'Browser did not test the same Alpha build');
+        }
+      }
       const status = conclusion(part.checks);
       assert.equal(part.conclusion, status, 'Job conclusion does not match its checks');
       assert(jobResult === (status === 'PASS' ? 'success' : 'failure'), 'Runner job status differs from its checks');
@@ -106,11 +121,15 @@ function observations(entry) {
     return `Candidate SHA-256: ${details.candidateSha256 ?? '—'} · Rebuild: ${details.rebuiltSha256}` +
       (entry.reason ? ' · ' + entry.reason : '');
   }
-  return details.attempts.map(attempt => {
-    const target = attempt.finalUrl ?? details.url;
+  if (details.mirrorAttempts) {
+    return 'Selected mirror: ' + (details.selectedMirror ?? '—') + ' · ' + details.mirrorAttempts
+      .map(attempt => attempt.mirror + ': ' + (attempt.reason ?? 'verified') + ' (' + attempt.durationMs + ' ms)').join(' / ');
+  }
+  return details.attempts?.map(attempt => {
+    const target = attempt.finalUrl ?? attempt.url ?? details.url;
     const result = attempt.expectedContent ? 'expected content verified' : attempt.reason;
     return `#${attempt.number} ${attempt.durationMs} ms · HTTP ${attempt.httpStatus ?? '—'} · ${target} · ${result}`;
-  }).join(' / ');
+  }).join(' / ') ?? '';
 }
 
 function summary() {
@@ -124,18 +143,26 @@ function summary() {
     `- ${name}: ${job.jobResult} · attempt ${job.runAttempt ?? '—'} · ${job.durationMs ?? '—'} ms`);
   return [
     '## Alpha acceptance', '',
-    `**${report.conclusion}** · Build: **${report.build}** · Connectivity: **${report.connectivity}** · Offline: **${report.offline}** · ${report.durationMs} ms`, '',
+    `**${report.conclusion}** · Build: **${report.build}** · Connectivity: **${report.connectivity}** · Offline: **${report.offline}** · Browsing: **${report.browsing}** · ${report.durationMs} ms`, '',
     `- Candidate: ${cell(versions.alpha)} · Stable build: ${cell(versions.stable)} · Beta build: ${cell(versions.beta)}`,
     `- Git: ${cell(report.git.branch)} · ${cell(report.git.sha)}`,
     `- Runner: ${cell(env.runner)} · ${cell(env.image ?? env.platform)}/${cell(env.arch)} · Image: ${cell(env.imageVersion)} · Node.js: ${env.node} · npm: ${cell(env.npm)}`,
     ...jobs,
+    ...(report.browsingEvidence ? [
+      '### Browser diagnostics', '',
+      '- Chromium ' + cell(report.browsingEvidence.chromium) + ' · Selected mirror: ' + cell(report.browsingEvidence.selectedMirror),
+      ...(report.candidate ? ['- Tested candidate SHA-256: ' + cell(report.candidate.sha256)] : []),
+      ...report.browsingEvidence.attempts.flatMap(attempt => [attempt.detail, attempt.chapter].map(page =>
+        '- ' + cell(attempt.mirror) + ' · ' + cell(page.finalUrl ?? page.url) + ' · HTTP ' + cell(page.httpStatus) +
+        ' · ' + page.durationMs + ' ms · ' + cell(page.reason ?? attempt.reason ?? 'verified'))),
+    ] : []),
     '', '| ID | Check | Scope | Result | ms | Details |', '| --- | --- | --- | --- | ---: | --- |', ...rows,
     '', '### Build artifacts (SHA-256)', '', ...(artifacts.length ? artifacts : ['—']), '',
   ].join('\n');
 }
 
 try {
-  const identity = { 'network-only': 'N00', 'offline-only': 'O00', summary: 'S00' }[report.mode] ?? 'A00';
+  const identity = { 'network-only': 'N00', 'offline-only': 'O00', 'browsing-only': 'B00', summary: 'S00' }[report.mode] ?? 'A00';
   await check(identity, 'Repository and candidate identity', identify);
   if (report.mode === 'summary') await combineReports();
   if (report.mode === 'all' || report.mode === 'build-only') {
@@ -150,11 +177,13 @@ try {
   }
   if (report.mode === 'all' || report.mode === 'network-only') await checkNetwork(root, check);
   if (report.mode === 'all' || report.mode === 'offline-only') await checkOffline(root, check);
+  if (report.mode === 'all' || report.mode === 'browsing-only') await checkBrowsing(root, report, check, diagnosticsDir);
 } finally {
   report.checks.sort((a, b) => a.id.localeCompare(b.id));
   report.build = conclusion(report.checks.filter(entry => entry.id.startsWith('A')));
   report.connectivity = conclusion(report.checks.filter(entry => entry.id.startsWith('N')));
   report.offline = conclusion(report.checks.filter(entry => entry.id.startsWith('O')));
+  report.browsing = conclusion(report.checks.filter(entry => entry.id.startsWith('B')));
   report.conclusion = conclusion(report.checks);
   report.durationMs = Math.round(performance.now() - start);
   report.finishedAt = new Date().toISOString();
@@ -171,7 +200,7 @@ try {
   if (process.env.GITHUB_OUTPUT && report.mode.endsWith('-only')) {
     appendFileSync(process.env.GITHUB_OUTPUT, 'report=' + JSON.stringify(report) + '\n');
   }
-  console.log(`Alpha acceptance: ${report.conclusion} (build ${report.build}, connectivity ${report.connectivity}, offline ${report.offline}, ${report.durationMs} ms)`);
+  console.log(`Alpha acceptance: ${report.conclusion} (build ${report.build}, connectivity ${report.connectivity}, offline ${report.offline}, browsing ${report.browsing}, ${report.durationMs} ms)`);
   console.log(`Report: ${output}`);
   process.exitCode = { PASS: 0, FAIL: 1, BLOCKED: 2, SKIP: 1 }[report.conclusion];
 }

@@ -2,10 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Script } from 'node:vm';
 import { metadata } from './build.mjs';
-
-const mirrors = ['esjzone.one', 'www.esjzone.one', 'esjzone.cc', 'www.esjzone.cc'];
-const bookPath = '/detail/1788983302.html';
-const chapterPath = '/forum/1788983302/580517.html';
+import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress, withGuestMirror } from './mirrors.mjs';
 
 function sourceUrl(root, path, constant) {
   const text = readFileSync(join(root, path), 'utf8');
@@ -15,7 +12,7 @@ function sourceUrl(root, path, constant) {
 }
 
 function sitePage(body, url, path) {
-  return mirrors.includes(url.hostname) && url.pathname === path &&
+  return url.protocol === 'https:' && mirrorOf(url.hostname) && url.pathname === path &&
     /<title>[^<]*ESJ\s*Zone[^<]*<\/title>/i.test(body) &&
     /class=["'][^"']*\boffcanvas-wrapper\b/.test(body) &&
     /class=["'][^"']*\bnavbar\b/.test(body);
@@ -41,31 +38,26 @@ async function limitedText(response) {
   }
 }
 
-async function probeAttempt(url, validate) {
+async function probeAttempt(url, validate, timeout) {
   const details = { httpStatus: null, finalUrl: null, expectedContent: false };
   const blocked = (code, reason) => ({ ...details, code, reason });
   try {
     const response = await fetch(url, {
       credentials: 'omit',
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeout),
     });
     details.httpStatus = response.status;
-    details.finalUrl = response.url;
-    if (!response.ok || response.headers.get('cf-mitigated') === 'challenge') {
+    const final = new URL(response.url);
+    details.finalUrl = publicAddress(final);
+    const issue = accessIssue(response.status, final, { challenge: response.headers.get('cf-mitigated') === 'challenge' });
+    if (issue) {
       await response.body?.cancel().catch(() => {});
-      if (response.headers.get('cf-mitigated') === 'challenge') {
-        return blocked('challenge', 'Cloudflare marked the response as a challenge');
-      }
-      if ([408, 504].includes(response.status)) return blocked('timeout', 'HTTP request or gateway timeout');
-      return blocked('http', 'Unexpected HTTP status');
+      return blocked(issue.code, issue.reason);
     }
     const body = await limitedText(response);
-    const final = new URL(response.url);
-    const challenge = /<title>[^<]*(?:just a moment|access denied|attention required|request blocked|captcha)/i;
-    if (challenge.test(body)) return blocked('challenge', 'Challenge or access restriction page returned');
-    if (mirrors.includes(final.hostname) && /^\/my\/login(?:\/|$)/.test(final.pathname)) {
-      return blocked('login-required', 'Redirected to the ESJ Zone login page');
-    }
+    const title = /<title[^>]*>([^<]*)/i.exec(body)?.[1];
+    const documentIssue = accessIssue(response.status, final, { title });
+    if (documentIssue) return blocked(documentIssue.code, documentIssue.reason);
     const result = validate(body, final, response.headers);
     if (result !== true) {
       return blocked(result?.code ?? 'unexpected-content', result?.reason ?? 'Response did not match the expected public content');
@@ -80,11 +72,11 @@ async function probeAttempt(url, validate) {
   }
 }
 
-async function probe(url, validate) {
+async function probe(url, validate, timeout = 15_000) {
   const attempts = [];
   for (let number = 1; number <= 2; number++) {
     const start = performance.now();
-    const result = await probeAttempt(url, validate);
+    const result = await probeAttempt(url, validate, timeout);
     attempts.push({ number, durationMs: Math.round(performance.now() - start), ...result });
     if (result.code !== 'timeout') break;
   }
@@ -92,7 +84,7 @@ async function probe(url, validate) {
   return {
     status: expectedContent ? 'PASS' : 'BLOCKED',
     reason,
-    details: { url, httpStatus, finalUrl, expectedContent, code, attempts },
+    details: { url, httpStatus, finalUrl, expectedContent, code, reason, attempts },
   };
 }
 
@@ -120,7 +112,8 @@ function chapterBody(body) {
 }
 
 function chapter(body, url) {
-  if (!sitePage(body, url, chapterPath) || !/<title>[^<]*雨狐小姐的日常[^<]*<\/title>/.test(body)) return false;
+  const title = /<title[^>]*>([^<]*)/i.exec(body)?.[1] ?? '';
+  if (!sitePage(body, url, guestBook.chapter) || !title.includes(guestBook.title) || !guestBook.chapterTitle.test(title)) return false;
   const content = chapterBody(body).replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
   if (/\bid\s*=\s*(?:["']oops["']|oops(?=[\s>]))/.test(content)) {
     return { code: 'chapter-unavailable', reason: 'ESJ Zone returned an unavailable or restricted chapter placeholder' };
@@ -130,8 +123,8 @@ function chapter(body, url) {
 }
 
 export async function checkNetwork(root, check) {
-  const detail = (body, url) => sitePage(body, url, bookPath) &&
-    /id=["']chapterList["']/.test(body) && /雨狐小姐的日常/.test(body) && /\/forum\/1788983302\/\d+\.html/.test(body);
+  const detail = (body, url) => sitePage(body, url, guestBook.detail) &&
+    /id=["']chapterList["']/.test(body) && body.includes(guestBook.title) && body.includes(guestBook.chapter);
   const cdn = (body, url, headers) => {
     if (url.hostname !== 'cdn.jsdelivr.net' || !/javascript/.test(headers.get('content-type') ?? '') ||
         !body.includes('OpenCC=') || !body.includes('ConverterFactory')) return false;
@@ -149,10 +142,41 @@ export async function checkNetwork(root, check) {
   const endpoints = [
     ['N01', 'ESJ Zone .one homepage', () => 'https://esjzone.one/', homepage, false],
     ['N02', 'ESJ Zone .cc homepage', () => 'https://esjzone.cc/', homepage, false],
-    ['N03', 'Public guest book detail', () => `https://esjzone.one${bookPath}`, detail],
     ['N04', 'OpenCC CDN', () => sourceUrl(root, 'src/conversion/opencc.js', 'OPENCC_URL'), cdn],
     ['N05', 'Sleazy Fork update metadata', () => sourceUrl(root, 'src/updates.js', 'RELEASE_META_URL'), release],
-    ['N06', 'Public guest chapter text', () => 'https://esjzone.one' + chapterPath, chapter],
   ];
-  await Promise.all(endpoints.map(([id, name, url, validate, required]) => check(id, name, () => probe(url(), validate), required)));
+  const samples = withGuestMirror(async mirror => {
+    const [book, episode] = await Promise.all([
+      probe(mirrorUrl(mirror, guestBook.detail), detail, 8_000),
+      probe(mirrorUrl(mirror, guestBook.chapter), chapter, 8_000),
+    ]);
+    return { detail: book.details, chapter: episode.details };
+  });
+
+  await Promise.all([
+    ...endpoints.map(([id, name, url, validate, required]) => check(id, name, () => probe(url(), validate), required)),
+    ...[['N03', 'Public guest book detail', 'detail'], ['N06', 'Public guest chapter text', 'chapter']]
+      .map(([id, name, key]) => check(id, name, async () => {
+        const { selectedMirror, attempts } = await samples;
+        const last = attempts.at(-1)[key];
+        return {
+          status: selectedMirror || last.expectedContent ? 'PASS' : 'BLOCKED',
+          reason: last.expectedContent ? undefined : last.reason,
+          details: {
+            selectedMirror,
+            attempts: attempts.flatMap(attempt => attempt[key].attempts.map(result => ({
+              url: attempt[key].url, mirror: attempt.mirror, ...result,
+            }))),
+          },
+        };
+      })),
+    check('N07', 'Public guest samples are available together on one mirror', async () => {
+      const { selectedMirror, attempts } = await samples;
+      return {
+        status: selectedMirror ? 'PASS' : 'BLOCKED',
+        reason: selectedMirror ? undefined : 'Neither mirror served both fixed public pages',
+        details: { selectedMirror, mirrorAttempts: attempts.map(({ mirror, reason, durationMs }) => ({ mirror, reason, durationMs })) },
+      };
+    }),
+  ]);
 }
