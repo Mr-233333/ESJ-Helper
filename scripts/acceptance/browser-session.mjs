@@ -78,7 +78,7 @@ export async function openPublicPage(page, mirror, key, pageBudget = 12_000) {
       const body = document.querySelector('.forum-content');
       if (body?.querySelector('#oops')) return 'chapter-unavailable';
       return (body?.textContent.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 100 && 'ok';
-    }, { kind: key, title: guestBook.title, chapter: guestBook.chapter }, { timeout: remaining() })
+    }, { kind: key, title: guestBook.title, chapter: guestBook.chapter }, { timeout: remaining(), polling: 100 })
       .then(handle => handle.jsonValue());
     if (observation !== 'ok') return finish({ code: observation, reason: observation === 'challenge'
       ? 'Challenge or access restriction page returned' : 'ESJ Zone returned an unavailable chapter placeholder' });

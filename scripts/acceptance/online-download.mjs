@@ -9,7 +9,7 @@ import { accessIssue, downloadChapters, guestBook, mirrorOf, publicAddress, with
 
 const keys = ['detail', ...downloadChapters.map((_, index) => 'chapter' + (index + 1))];
 const fixedPaths = new Set(downloadChapters.map(chapter => chapter.path));
-const elapsedFormat = /^(?:\d+h\d{2}m\d{2}|\d+m\d{2}|\d+)s$/;
+const elapsedFormat = /^(?:(\d+)h(\d{2})m(\d{2})|(\d+)m(\d{2})|(\d+))s$/;
 
 async function probeChapters(page) {
   return page.evaluate(({ bookTitle, chapters }) => Promise.all(chapters.map(async chapter => {
@@ -148,11 +148,13 @@ function monitorExport(dialog, format) {
     const timer = node.querySelector('[role=timer]');
     const close = node.querySelector('.esj-close');
     const state = window.__esjExportState = { started: false, reset: false, terminal: false, completed: false, progress: [] };
+    let startedAt;
 
     function update() {
       const busy = close.disabled;
       const message = status.textContent;
       if (busy) {
+        startedAt ??= performance.now();
         state.started = true;
         state.reset ||= !timer.hidden && timer.textContent === '0s';
       }
@@ -168,6 +170,7 @@ function monitorExport(dialog, format) {
       state.chaptersFailed = /有\s*\d+\s*章下[載载]失[敗败]/.test(message);
       state.openccError = /(?:無法載入|无法加载) OpenCC/.test(message);
       state.error = status.hasAttribute('data-error');
+      if (!busy) state.durationMs ??= Math.round(performance.now() - startedAt);
       state.terminal = !busy;
     }
 
@@ -274,7 +277,12 @@ async function exerciseDownloads(run, page, catalog, target, evidence, directory
     for (const { attempt } of Object.values(outputs)) {
       const { ui } = attempt;
       assert(ui.started && ui.reset && ui.completed && ui.terminal, 'Expected a busy state, elapsed reset and completion');
-      assert(elapsedFormat.test(ui.elapsed ?? ''), 'Final elapsed time was absent or invalid');
+      const elapsed = elapsedFormat.exec(ui.elapsed ?? '');
+      assert(elapsed, 'Final elapsed time was absent or invalid');
+      const [, hours = '0', minutes = elapsed[4] ?? '0', seconds = elapsed[5] ?? elapsed[6]] = elapsed;
+      const displayedSeconds = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+      assert(Math.abs(displayedSeconds - Math.floor(ui.durationMs / 1000)) <= 1,
+        'The displayed timer did not match the observed export duration');
       const total = range.titles.length;
       assert(ui.progress.some(([done, count]) => done < count && count === total) &&
         ui.progress.some(([done, count]) => done === total && count === total),

@@ -197,6 +197,8 @@ node scripts/acceptance/alpha.mjs --offline-only
 
 故障注入使用临时检出和自编离线样本。关闭实际浏览器下载交付时 D03 失败，保留两个章节的声明但移除第二章正文时 D08 失败，移除 UTF-8 BOM 时 D07 失败。另验证了回调可以读取两个文件，回调结束后临时目录已清除。
 
+首次 Actions 在线下载检查在 17.68 秒内记录 `BLOCKED`。主站返回 HTTP 200，但浏览器在时限内未看到预期书页。备用站返回 Cloudflare 403。构建、连通性和 24 项离线回归仍通过。单独重跑两个受阻的在线 Job 后，汇总继续记录 `BLOCKED` 并复用其他三个 Job 的通过结果。下载附件只包含 `alpha-download.json`。[首次全量运行](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47825750131/attempts/1) · [在线 Job 重跑](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47825750131/attempts/2)
+
 完整文件质量、EPUBCheck、压力测试和 Beta 转换组合留待后续。Beta 组合全部 Alpha 检查再追加扩展与人工验收，正式版再叠加发布验收。
 
 ## 发布说明验收
