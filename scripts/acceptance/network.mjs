@@ -38,13 +38,13 @@ async function limitedText(response) {
   }
 }
 
-async function probeAttempt(url, validate, timeout) {
+async function probeAttempt(url, validate) {
   const details = { httpStatus: null, finalUrl: null, expectedContent: false };
   const blocked = (code, reason) => ({ ...details, code, reason });
   try {
     const response = await fetch(url, {
       credentials: 'omit',
-      signal: AbortSignal.timeout(timeout),
+      signal: AbortSignal.timeout(15_000),
     });
     details.httpStatus = response.status;
     const final = new URL(response.url);
@@ -72,11 +72,11 @@ async function probeAttempt(url, validate, timeout) {
   }
 }
 
-async function probe(url, validate, timeout = 15_000) {
+async function probe(url, validate) {
   const attempts = [];
   for (let number = 1; number <= 2; number++) {
     const start = performance.now();
-    const result = await probeAttempt(url, validate, timeout);
+    const result = await probeAttempt(url, validate);
     attempts.push({ number, durationMs: Math.round(performance.now() - start), ...result });
     if (result.code !== 'timeout') break;
   }
@@ -147,8 +147,8 @@ export async function checkNetwork(root, check) {
   ];
   const samples = withGuestMirror(async mirror => {
     const [book, episode] = await Promise.all([
-      probe(mirrorUrl(mirror, guestBook.detail), detail, 8_000),
-      probe(mirrorUrl(mirror, guestBook.chapter), chapter, 8_000),
+      probe(mirrorUrl(mirror, guestBook.detail), detail),
+      probe(mirrorUrl(mirror, guestBook.chapter), chapter),
     ]);
     return { detail: book.details, chapter: episode.details };
   });
