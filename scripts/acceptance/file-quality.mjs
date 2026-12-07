@@ -178,6 +178,15 @@ const projectedText = (runs, convert = value => value) =>
 const distinct = values => new Set(values).size === values.length;
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+async function project(page, extract, input, failure) {
+  try {
+    return await page.evaluate(extract, input);
+  } catch {
+    // A Playwright exception can include fragments of the input page.
+    throw new Error(failure);
+  }
+}
+
 function compareNavigation(pkg, reference, titles, convert) {
   const groupTrees = [];
   const groupLists = new Map();
@@ -267,8 +276,10 @@ export async function inspectOnlineQuality(root, check, files) {
     let book;
     let sources;
     const prepare = async () => {
-      book ??= await page.evaluate(bookReference, { html: reference.detail, chapterPaths: selection.chapters });
-      sources ??= await page.evaluate(chapterProjections, { chapters: reference.chapters, synopsis: book.synopsis });
+      book ??= await project(page, bookReference, { html: reference.detail, chapterPaths: selection.chapters },
+        'Unable to read the original book metadata or catalog from the preflight response');
+      sources ??= await project(page, chapterProjections, { chapters: reference.chapters, synopsis: book.synopsis },
+        'Unable to derive the expected chapter text and layout from the preflight responses');
     };
     if (files.txt) await check('Q02', qualityCases.Q02, async entry => {
       entry.details = { sha256: await sha256File(files.txt) };
@@ -289,10 +300,16 @@ export async function inspectOnlineQuality(root, check, files) {
       await prepare();
       const OpenCC = createRequire(join(root, 'tests/offline/package.json'))('opencc-js');
       convert = OpenCC.Converter({ from: 'twp', to: 'cn' });
-      archive = files.parsed?.archive ?? openEpub(files.epub);
-      const xmlDocuments = Object.fromEntries(archive.entries.filter(path => /^OEBPS\/.*\.(?:xhtml|opf|ncx)$/.test(path))
-        .map(path => [path, new TextDecoder('utf-8', { fatal: true }).decode(archive.entry(path))]));
-      const pkg = await page.evaluate(epubPackage, { sources: xmlDocuments, packagePath: 'OEBPS/package.opf' });
+      let xmlDocuments;
+      try {
+        archive = files.parsed?.archive ?? openEpub(files.epub);
+        xmlDocuments = Object.fromEntries(archive.entries.filter(path => /^OEBPS\/.*\.(?:xhtml|opf|ncx)$/.test(path))
+          .map(path => [path, new TextDecoder('utf-8', { fatal: true }).decode(archive.entry(path))]));
+      } catch {
+        throw new Error('EPUB archive entries could not be read as UTF-8 documents');
+      }
+      const pkg = await project(page, epubPackage, { sources: xmlDocuments, packagePath: 'OEBPS/package.opf' },
+        'Malformed or missing EPUB package, navigation or XHTML XML');
       const expectedTags = [...new Set(book.tags.map(validXml).map(convert).map(validXml).map(tag => tag.trim()).filter(Boolean))];
       const wantedDescription = projectedText(sources.description ?? [], value => convert(validXml(value)));
       const expectedMetadata = {
@@ -311,9 +328,9 @@ export async function inspectOnlineQuality(root, check, files) {
     await check('Q04', qualityCases.Q04, async () => {
       await prepare();
       assert(archive && convert, 'EPUB chapter comparison requires an open archive and the pinned OpenCC converter');
-      const actual = await page.evaluate(chapterProjections, { chapters: reference.chapters.map((_, index) => ({
+      const actual = await project(page, chapterProjections, { chapters: reference.chapters.map((_, index) => ({
         html: archive.xml('chapter' + (index + 1) + '.xhtml'), source: false,
-      })) });
+      })) }, 'Unable to read the exported chapter XHTML for content comparison');
       assertChapterContent(sources, actual, convert);
     });
   } finally {

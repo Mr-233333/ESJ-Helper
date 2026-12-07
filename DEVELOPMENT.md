@@ -229,6 +229,8 @@ node scripts/acceptance/alpha.mjs --download-only
 
 故障注入只改动离线样本的临时副本。移除原有正文时 Q04 的完整性对照失败。移除已被引用的插图时 EPUBCheck 报 `RSC-001`，为 1 项 Error。破坏 XHTML 标签时报告 `RSC-016`，为 1 项 Fatal。缺少 Java 时记录工具失败。
 
+合成 TXT／EPUB 的补充验证中，Q02–Q05 均通过，EPUBCheck 耗时 5.17 秒。这组验证使用真实脚本导出的合成样本。GitHub Actions 的 Q01 同样为 0 Fatal、0 Error、0 Warning，用时 4.76 秒。首轮和受阻 Job 重跑均未拿到线上文件，在线 Q02–Q05 保留 `BLOCKED`，离线与构建已通过。[首次 Actions](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47829946901/attempts/1) · [受阻 Job 重跑](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47829946901/attempts/2)
+
 ## 发布说明验收
 
 - 正式版以上一正式版为对照。Beta 以上一同系列的公开 Beta 为对照，同系列首个 Beta 以上一正式版为对照。按对应标签之间的实际变更核对每条说明。
