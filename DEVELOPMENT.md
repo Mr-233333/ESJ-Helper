@@ -101,7 +101,7 @@ npm run badges:version
 
 ## Alpha 自动验收
 
-GitHub Actions 的「Alpha acceptance」在 `dev` 推送与手动触发时默认运行全部检查。Build checks、Network connectivity、Offline regression、Online browsing 与 Online download 在独立的 GitHub 托管 Ubuntu 24.04 Runner 上并行执行，使用 `.node-version` 锁定的 Node.js 24.11.1。构建 Job 使用该版本自带的 npm 11.6.2。同一分支的新提交会取消过时任务。在相应 Job 的菜单选择「Re-run job」即可单独重跑该 Job，统一汇总随之重新生成。选择「Re-run all jobs」可重验原提交的全部检查。
+GitHub Actions 的「Alpha acceptance」在 `dev` 推送与手动触发时默认运行全部检查。Build checks、Network connectivity、Offline regression 与 Online acceptance 在独立的 GitHub 托管 Ubuntu 24.04 Runner 上并行执行，使用 `.node-version` 锁定的 Node.js 24.11.1。构建 Job 使用该版本自带的 npm 11.6.2。同一分支的新提交会取消过时任务。在相应 Job 的菜单选择「Re-run job」即可单独重跑该 Job，统一汇总随之重新生成。选择「Re-run all jobs」可重验原提交的全部检查。
 
 ```sh
 gh api --method POST repos/Mr-233333/ESJ-Helper/actions/workflows/alpha-acceptance.yml/dispatches -f ref=dev
@@ -114,13 +114,15 @@ node scripts/acceptance/alpha.mjs
 node scripts/acceptance/alpha.mjs --build-only
 node scripts/acceptance/alpha.mjs --network-only
 node scripts/acceptance/alpha.mjs --offline-only
+node scripts/acceptance/alpha.mjs --online-only
 node scripts/acceptance/alpha.mjs --browsing-only
 node scripts/acceptance/alpha.mjs --download-only
 ```
 
 - **构建和静态检查**在两个独立临时目录中执行锁文件安装，调用项目已有的正式、Alpha、Beta 构建。检查语法、元数据及关键授权、脚本内版本、单文件模块依赖、ES2020 目标和 Safari Userscripts 4.x 的注入函数包裹。每种模式从缺少该产物的状态构建，并校验文件写入范围。正式构建允许生成正式脚本和版本徽章，Alpha 与 Beta 各自只允许生成自己的脚本。两轮产物必须逐字节一致，当前允许变化的构建字段为空。A41 另将仓库跟踪的当前 Alpha 候选脚本与新构建的 Alpha 比较 SHA-256；正式版和 Beta 历史产物只参与既有的构建模式检查。
-- **连通性**N01、N02 是非阻断首页探测。实测 `https://esjzone.one/` 返回 HTTP 200，地址仍为 `/`，标题为「論壇 - ESJ Zone」，主区域是论坛分类且没有书籍详情链接，原首页校验据此未通过。N03 检查《雨狐小姐的日常》详情，N06 检查同书第五话正文，N07 要求两个页面来自同一个可用镜像。OpenCC CDN 和 Sleazy Fork 元数据同为必测项目。无凭据 GET 延用每次 15 秒的上限，包含跳转及读取响应。仅网络超时及 HTTP 408、504 重试一次。报告逐次保留 HTTP 状态、最终地址、耗时与具体阻塞原因，探测结束丢弃响应正文。
-- **结论与报告**必测项目全部通过时退出码为 0。构建、配置或断言错误记为 `FAIL`，退出码为 1，依赖步骤可标记 `SKIP`。必测外部服务不可访问或返回登录、验证码等替代内容时记为 `BLOCKED`，退出码为 2。非阻断项目的状态照常记录。Unified acceptance result 核对五份报告来自同一提交并验证 Runner 结论，缺少报告时判为 `FAIL`。各 Job Summary 和 `alpha-build-report`、`alpha-network-report`、`alpha-offline-report`、`alpha-browsing-report`、`alpha-download-report`、`alpha-acceptance-report` 附件保留各项状态、耗时、失败原因和相关 SHA-256。独立重跑时，汇总注明各 Job 对应的运行尝试次数。取消运行时可能缺少报告。
+- **连通性**N01、N02 是非阻断首页探测。实测 `https://esjzone.one/` 返回 HTTP 200，地址仍为 `/`，标题为「論壇 - ESJ Zone」，主区域是论坛分类且没有书籍详情链接，原首页校验据此未通过。N03 检查《雨狐小姐的日常》详情，N06 检查同书第五话正文，N07 要求两个页面来自同一个可用镜像。OpenCC CDN 和 Sleazy Fork 元数据同为必测项目。无凭据 GET 延用每次 15 秒的上限，包含跳转及读取响应。仅网络超时及 HTTP 408、504 间隔 5 秒重试一次。报告逐次保留 HTTP 状态、最终地址、耗时与具体阻塞原因，探测结束丢弃响应正文。
+- **通过标准**固定清单共 67 项，包含构建 13、网络 7、离线回归 24、浏览 10、下载 8、文件质量 5。N01、N02 为非阻断，其余 65 项必测。全部必测通过时退出 0。构建、报告或功能断言错误记为 `FAIL`，退出 1。外部服务不可用记为 `BLOCKED`，退出 2。依赖用例未执行记为 `SKIP`，必测项跳过仍会阻断验收。
+- **报告与故障排查**先看 Unified acceptance result，按 A/N/O/B/D/Q 分组核对结果、数量、耗时和失败原因。汇总检查四份报告的版本、分支、提交、用例唯一性、必测标志及 Runner 结论。A41 校验仓库里当前候选脚本与干净构建的 SHA-256，汇总再校对在线使用的脚本。缺少报告或用例、重复用例及哈希不符均会阻断。检查 `alpha-online-report` 中每次预检的 HTTP 状态、最终地址、镜像、原因及 Chromium 版本。执行过的用例耗时会分组汇总，Job 和统一报告另记录实际用时，独立重跑保留各报告的尝试编号。CI 仅保存脱敏 JSON，不保存截图、正文、Cookie、原始 EPUBCheck 文件或电子书。
 
 ### 故障注入记录
 
@@ -170,9 +172,11 @@ node scripts/acceptance/alpha.mjs --offline-only
 | B07–B08 | 齿轮与候选版本、进入设置、修改并保留偏好、退出并恢复网页 |
 | B09–B10 | 固定公开第五话可见正文和助手挂载、观察期间没有助手来源的未捕获异常或意外文件下载 |
 
-两项线上检查使用 `scripts/acceptance/mirrors.mjs`。优先尝试 `esjzone.one`，请求同一镜像上的 `/detail/1788983302.html` 与 `/forum/1788983302/580517.html`。遇到超时、访问限制、首页替代或其他访问异常时，最多切换一次到 `www.esjzone.cc`。实际探测中，`esjzone.cc` 根域的固定路径可能跳回论坛索引，使用带 `www` 的站点地址可加载对应书页与章节。两个镜像都无法完成这对页面时记为 `BLOCKED`。浏览器每个镜像并行打开两个页面，每页约有 12 秒完成内容校验。详情页还需在该时限内触发 `DOMContentLoaded`，因为下载弹窗依赖站点自身初始化。镜像选定后在同一会话执行交互，点击后另等最多 4 秒确认弹窗打开。交互失败记为 `FAIL`，不会重新换镜像。站点自身或无法归因的未捕获异常会与来自候选脚本的异常分开记录。
+GitHub Actions 的 Online acceptance 使用 `--online-only`。正常一次通过时只启动一个 Chromium 实例和一个站点会话，以同一份详情页及第五话导航响应完成浏览、下载预检和原文对照。第六话只做一次预检。两次导出本身仍通过真实界面执行。先以原始偏好做 D、Q，关闭下载弹窗后运行 B，最后由 B08 修改并恢复测试偏好。复用站点 HTTP 缓存及已打开的页面，运行中检查偏好和弹窗是否隔离。
 
-浏览测试不提交导出任务。失败时，报告和日志记录候选身份、尝试的镜像、HTTP 结果和必要的定位信息。截图遮挡简介和章节主区，附件不包含 HTML、正文、Cookie 或运行轨迹。可用 `ESJ_BROWSER_DIAGNOSTICS` 指定本地失败证据目录。必测用例清单由 `cases.mjs` 明确列出，离线与在线汇总均检查缺失或重复编号。离线用例跳过会导致失败，在线用例受阻或依赖步骤未执行时也无法通过整体验收。
+镜像优先 `esjzone.one`，备用为 `www.esjzone.cc`。每次预检从导航发起到所需 DOM 就绪共 30 秒，详情页等待 `DOMContentLoaded`。HTTP 408、504、连接超时或重置、HTTP 200 但必要 DOM 超时等明确临时故障，允许全程合计一次、等待 5 秒后同镜像重试。访问限制或 Cloudflare Challenge 直接记录并进入备用镜像，两个镜像都无法满足要求时标记 `BLOCKED`。如果只有详情页和第五话可用，浏览仍可独立验收，下载及在线质量受阻。验收中的业务失败不切换镜像。在线浏览器总预算 195 秒，CI 命令还有 225 秒外层上限。
+
+本地 `--browsing-only` 只执行浏览断言，`--download-only` 只执行下载及实际文件质量检查。可用 `ESJ_BROWSER_DIAGNOSTICS` 开启本地截图与排查 JSON。两边 CI 只上传 JSON。
 
 在临时检出中关闭脚本注入后，B02、B03、B09 检出缺失。移除弹窗打开调用后，B04 检出交互失败，依赖弹窗的 B05 和 B06 跳过。还注入了一次脚本来源的未捕获异常，B10 正确标为 `FAIL`。脚本故障均停留在已访问成功的主镜像。删除 O24 后，O99 检出缺失并阻断验收。故障改动未提交。另在临时模拟主站不可用的条件下复测，真实备用镜像通过 N07 与 B01–B10。首次 GitHub Actions 全量验收通过，在线 10 项用时 8.80 秒。随后单独重跑时，主站详情页超时，备用站返回 Cloudflare 403，汇总保留其他三项通过并记录 `BLOCKED`。[首次全量验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47734384903/attempts/1) · [独立重跑](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47734384903/attempts/2)
 
@@ -180,9 +184,9 @@ node scripts/acceptance/alpha.mjs --offline-only
 
 ### 真实网站下载冒烟测试
 
-安装本节前文的 Playwright 与 Chromium 后，在仓库根目录运行 `node scripts/acceptance/alpha.mjs --download-only`。该 Job 与其他四项检查并行，并可独立重跑。测试使用当前 Alpha 候选脚本和浏览器模拟的 GM 偏好接口，统一报告核对实际候选的版本及 SHA-256。
+安装本节前文的 Playwright 与 Chromium 后，在仓库根目录运行 `node scripts/acceptance/alpha.mjs --download-only`。CI 中这部分由 Online acceptance 执行，与构建、连通性和离线检查并行。测试使用当前 Alpha 候选脚本和浏览器模拟的 GM 偏好接口，统一报告核对实际候选的版本及 SHA-256。
 
-固定下载《雨狐小姐的日常》的第五、六话（`580517.html`、`580652.html`）。以真实书页里的链接身份和顺序定位，然后用下载弹窗的范围预览确认。两个章节先在同一浏览器会话内并行确认公开可读。进入导出前，如当前镜像不可访问、缺少指定章节或目录位置不再连续，最多换一次镜像。导出开始后保留该镜像，已确认的外部访问故障为 `BLOCKED`，脚本、界面及产物异常为 `FAIL`。
+固定下载《雨狐小姐的日常》的第五、六话（`580517.html`、`580652.html`）。以真实书页里的链接身份和顺序定位，然后用下载弹窗的范围预览确认。两章均先在同一浏览器会话内确认公开可读。进入导出前，如当前镜像不可访问、缺少指定章节或目录位置不再连续，最多换一次镜像。导出开始后保留该镜像，已确认的外部访问故障为 `BLOCKED`，脚本、界面及产物异常为 `FAIL`。
 
 | 编号 | 检查内容 |
 | --- | --- |
@@ -191,7 +195,7 @@ node scripts/acceptance/alpha.mjs --offline-only
 | D05–D06 | 两次导出均观察到进度、计时复位和完成，排除缺章及脚本来源的未捕获异常 |
 | D07–D08 | Chromium 实际下载到文件，检查文件名、UTF-8 BOM、EPUB 容器和书脊、所选章节数量及次序 |
 
-全程以同一浏览器会话和下载窗口完成，只使用两种组合。报告仅记录镜像、请求结果、转换组合、选区、字节数、耗时及验收结果。真实 TXT 和 EPUB 只保存在临时目录，最后自动删除。在线下载 Job 只上传 JSON。后续质量验收可以使用 `checkDownload` 的 `inspectFiles` 回调在清理之前使用同一对文件。回调接收临时文件路径、选区和候选身份，可读取现有导出，文件路径在回调完成后失效。
+全程以同一浏览器会话和下载窗口完成，只使用两种组合。报告仅记录镜像、请求结果、转换组合、选区、字节数、耗时及验收结果。真实 TXT 和 EPUB 只保存在临时目录，最后自动删除。Online acceptance 只上传 JSON。质量验收通过 `inspectFiles` 回调在清理之前使用同一对文件。回调接收临时文件路径、选区和候选身份，可读取现有导出，文件路径在回调完成后失效。
 
 本地真实主站完成 8/8 项，耗时 26.01 秒。原文 TXT 为 36,710 字节，OpenCC EPUB 为 53,556 字节，两份均包含第五、六话。访问时若两个镜像受阻，统一结论保持 `BLOCKED`。
 
@@ -203,7 +207,7 @@ node scripts/acceptance/alpha.mjs --offline-only
 
 ### 导出文件质量与 EPUB 合规
 
-文件验收沿用 `Offline regression` 和 `Online download`。O11 将既有的合成 EPUB 交给 Q01，在线导出则由 `inspectFiles` 在清理前检查已有的 TXT 与 EPUB。书页与章节的对照从原有导航响应及章节预检取得，仅保存在内存中，质量检查不重新抓取章节或再次导出。
+文件验收使用 `Offline regression` 和 `Online acceptance`。O11 将既有的合成 EPUB 交给 Q01，在线导出则由 `inspectFiles` 在清理前检查已有的 TXT 与 EPUB。书页与章节的对照从原有导航响应及章节预检取得，仅保存在内存中，质量检查不重新抓取章节或再次导出。
 
 | 编号 | 检查内容 |
 | --- | --- |
@@ -225,11 +229,19 @@ node scripts/acceptance/alpha.mjs --download-only
 
 固定使用 W3C EPUBCheck 5.4.0 和 Temurin 21.0.13.1+2。CI 与本地安装脚本均验证两个官方压缩包的 SHA-256。CI 只缓存压缩包，每次重新核对 SHA-256 并解包。校验器同时核对退出码和结构化报告，Fatal、Error、Warning 均为 0 才通过。工具缺失、超时、无有效报告或结果自相矛盾归为工具失败。出版物的错误或警告归为出版物失败。统计包含校验器版本、文件 SHA-256、时长、退出码及严重级别数目。仅发布经过筛选的错误代码和内部路径、行列号，原始检测消息、正文和小说文件都不会上传。
 
-本地合成 EPUB 的 Q01 通过，Fatal、Error、Warning 均为 0，首次验证耗时 6.70 秒。后续 Alpha 验收继续使用相同的五个 Job。完整性能压力测试、Beta 扩展组合和发布流程整合留待后续。
+本地合成 EPUB 的 Q01 通过，Fatal、Error、Warning 均为 0，首次验证耗时 6.70 秒。
 
 故障注入只改动离线样本的临时副本。移除原有正文时 Q04 的完整性对照失败。移除已被引用的插图时 EPUBCheck 报 `RSC-001`，为 1 项 Error。破坏 XHTML 标签时报告 `RSC-016`，为 1 项 Fatal。缺少 Java 时记录工具失败。
 
 合成 TXT／EPUB 的补充验证中，Q02–Q05 均通过，EPUBCheck 耗时 5.17 秒。这组验证使用真实脚本导出的合成样本。GitHub Actions 的 Q01 同样为 0 Fatal、0 Error、0 Warning，用时 4.76 秒。首轮和受阻 Job 重跑均未拿到线上文件，在线 Q02–Q05 保留 `BLOCKED`，离线与构建已通过。[首次 Actions](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47829946901/attempts/1) · [受阻 Job 重跑](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47829946901/attempts/2)
+
+### CircleCI 对照运行
+
+`.circleci/config.yml` 的 Linux x64 Docker Medium Job 仅允许 `dev`。使用和 GitHub Actions 相同版本的 Node.js、Playwright、Chromium、Temurin、EPUBCheck 与相同的 `--online-only`。两边按锁文件缓存 npm 包与 Chromium，验证压缩包哈希并缓存 Java 和 EPUBCheck 的官方归档。CircleCI 只上传 `alpha-online.json`，其报告记录同一模式、提交、候选 SHA-256、平台与预检历史。
+
+如项目还未初始化，在 CircleCI 的 Projects 中打开 ESJ-Helper，选择 Set Up Project，并选用 `dev` 上已有的 `.circleci/config.yml`。配置与检出分支均选 `dev`。随后在项目的 Pipelines 触发运行，分支选 `dev`、布尔参数 `online_acceptance` 设为 `true`。参数默认关闭，避免每次推送都重复访问站点。使用 API 时，在项目界面查看对应 Pipeline 的触发地址，传入相同参数。API 凭据仅从调用环境读取。
+
+初步基准为每个平台 5 轮。选用相同提交与候选 SHA-256，先核对 Chromium 版本，再将两平台在相近时段交替触发，不并发打同一镜像。逐轮保存包括失败、受阻及缺报告在内的运行条目。对照 HTTP 连通、预检 DOM 就绪、403/Challenge、超时及 B/D/Q 全通过比例，汇总运行时间中位数和范围，并从 CircleCI Usage 汇总实际积分。样本不足时可增加到 10–20 轮。正式 Alpha 当前由 GitHub Actions 判定。
 
 ## 发布说明验收
 

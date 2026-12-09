@@ -1,0 +1,63 @@
+version: 2.1
+
+parameters:
+  online_acceptance:
+    type: boolean
+    default: false
+
+jobs:
+  online-acceptance:
+    docker:
+      - image: cimg/node:24.11.1
+    resource_class: medium
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - esj-v1-npm-24.11.1-{{ checksum "tests/offline/package-lock.json" }}
+      - run:
+          name: Install locked acceptance dependencies
+          command: |
+            test "$(node -p 'process.versions.node')" = "$(cat .node-version)"
+            npm ci --prefix tests/offline --ignore-scripts --no-audit --no-fund
+      - save_cache:
+          key: esj-v1-npm-24.11.1-{{ checksum "tests/offline/package-lock.json" }}
+          paths: [~/.npm]
+      - restore_cache:
+          keys:
+            - esj-v1-chromium-{{ arch }}-{{ checksum "tests/offline/package-lock.json" }}
+      - run:
+          name: Install pinned Chromium and its Linux libraries
+          command: npm exec --prefix tests/offline -- playwright install --only-shell --with-deps chromium
+      - save_cache:
+          key: esj-v1-chromium-{{ arch }}-{{ checksum "tests/offline/package-lock.json" }}
+          paths: [~/.cache/ms-playwright]
+      - restore_cache:
+          keys:
+            - esj-v1-quality-{{ arch }}-{{ checksum "scripts/acceptance/quality-tools.mjs" }}
+      - run:
+          name: Verify and install the pinned Java runtime and EPUBCheck
+          command: node scripts/acceptance/install-quality-tools.mjs
+      - save_cache:
+          key: esj-v1-quality-{{ arch }}-{{ checksum "scripts/acceptance/quality-tools.mjs" }}
+          paths: [/tmp/esj-quality-tools/archives]
+      - run:
+          name: Run browsing, download and online file quality checks
+          no_output_timeout: 5m
+          environment:
+            ESJ_ACCEPTANCE_REPORT: /tmp/alpha-online.json
+          command: timeout --kill-after=10s 225s node scripts/acceptance/alpha.mjs --online-only
+      - store_artifacts:
+          path: /tmp/alpha-online.json
+          destination: alpha-online.json
+
+workflows:
+  alpha-online:
+    when: << pipeline.parameters.online_acceptance >>
+    jobs:
+      - online-acceptance:
+          filters:
+            branches:
+              only: dev
+            tags:
+              ignore: /.*/

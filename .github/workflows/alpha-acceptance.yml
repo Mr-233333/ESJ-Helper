@@ -100,37 +100,8 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  browsing:
-    name: Online browsing
-    if: github.ref == 'refs/heads/dev'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 6
-    outputs:
-      report: ${{ steps.checks.outputs.report }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-acceptance-browser
-      - name: Run online browsing smoke tests
-        id: checks
-        env:
-          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-browsing.json
-          ESJ_BROWSER_DIAGNOSTICS: ${{ runner.temp }}/esj-browser-diagnostics
-        run: node scripts/acceptance/alpha.mjs --browsing-only
-      - name: Upload browser report and diagnostics
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: alpha-browsing-report
-          path: |
-            ${{ runner.temp }}/alpha-browsing.json
-            ${{ runner.temp }}/esj-browser-diagnostics
-          overwrite: true
-          retention-days: 14
-
-  download:
-    name: Online download
+  online:
+    name: Online acceptance
     if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -143,23 +114,23 @@ jobs:
       - uses: ./.github/actions/setup-acceptance-browser
         with:
           quality: 'true'
-      - name: Run online download smoke tests
+      - name: Run browsing, download and online file quality checks
         id: checks
         env:
-          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-download.json
-        run: node scripts/acceptance/alpha.mjs --download-only
-      - name: Upload metadata-only download report
+          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-online.json
+        run: timeout --kill-after=10s 225s node scripts/acceptance/alpha.mjs --online-only
+      - name: Upload metadata-only online report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: alpha-download-report
-          path: ${{ runner.temp }}/alpha-download.json
+          name: alpha-online-report
+          path: ${{ runner.temp }}/alpha-online.json
           overwrite: true
           retention-days: 14
 
   summary:
     name: Unified acceptance result
-    needs: [build, network, offline, browsing, download]
+    needs: [build, network, offline, online]
     if: ${{ always() && !cancelled() && github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -179,10 +150,8 @@ jobs:
           ESJ_NETWORK_RESULT: ${{ needs.network.result }}
           ESJ_OFFLINE_REPORT: ${{ needs.offline.outputs.report }}
           ESJ_OFFLINE_RESULT: ${{ needs.offline.result }}
-          ESJ_BROWSING_REPORT: ${{ needs.browsing.outputs.report }}
-          ESJ_BROWSING_RESULT: ${{ needs.browsing.result }}
-          ESJ_DOWNLOAD_REPORT: ${{ needs.download.outputs.report }}
-          ESJ_DOWNLOAD_RESULT: ${{ needs.download.result }}
+          ESJ_ONLINE_REPORT: ${{ needs.online.outputs.report }}
+          ESJ_ONLINE_RESULT: ${{ needs.online.result }}
           ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-acceptance.json
         run: node scripts/acceptance/alpha.mjs --summary
       - name: Upload unified report

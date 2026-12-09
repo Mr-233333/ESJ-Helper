@@ -1,21 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { browserCases, missingCases } from './cases.mjs';
-import { guestBook, mirrorOf, withGuestMirror } from './mirrors.mjs';
-import { assertCandidateMount, collectErrors, dialogSelector, openCandidateBrowser, openPublicPage } from './browser-session.mjs';
+import { guestBook } from './mirrors.mjs';
+import { assertCandidateMount, dialogSelector } from './browser-session.mjs';
 
 const settingHash = '#esj-helper-settings-view';
 const gmKey = 'esj-helper-preferences';
-
-async function capture(dir, mirror, key, page) {
-  await mkdir(dir, { recursive: true });
-  const path = join(dir, mirror + '-' + key + '.png');
-  const mask = page.locator(key === 'chapter'
-    ? 'body:not(:has(.offcanvas-wrapper)), .offcanvas-wrapper, .forum-content'
-    : '#details, .forum-content');
-  await page.screenshot({ path, mask: [mask], animations: 'disabled', timeout: 1300 }).catch(() => {});
-}
 
 function liveCatalog(input) {
   const title = document.querySelector('.book-detail h2')?.textContent.trim();
@@ -34,12 +22,12 @@ function liveCatalog(input) {
 
 function checkRuntimeErrors(evidence) {
   const helperErrors = evidence.errors.filter(error => error.source === 'ESJ Helper' &&
-    evidence.attempts.some(attempt => attempt.mirror === error.mirror && attempt[error.page].expectedContent));
+    evidence.selectedMirror && evidence.acceptedAttempt === error.attempt);
   assert.equal(helperErrors.length, 0, 'Uncaught ESJ Helper error (see safe diagnostics)');
   assert.equal(evidence.unexpectedDownload, false, 'A file download was unexpectedly triggered');
 }
 
-async function browseCases(run, book, chapter, candidate, evidence) {
+export async function browseCases(run, book, chapter, candidate, evidence) {
   const trigger = book.locator('#esj-download-trigger');
   const dialog = book.locator(dialogSelector);
   const settings = book.locator('#esj-helper-settings-page');
@@ -51,7 +39,7 @@ async function browseCases(run, book, chapter, candidate, evidence) {
   await run('B01', async () => {
     assert.equal(catalog.title, guestBook.title, 'Unexpected detail heading');
     assert.ok(catalog.publicChapter && catalog.numbered > 5, 'The expected catalog was not displayed');
-    return { durationMs: evidence.attempts.at(-1).detail.durationMs };
+    return { durationMs: evidence.detailDurationMs };
   });
   await run('B02', async () => {
     for (const page of [book, chapter]) await assertCandidateMount(page);
@@ -153,83 +141,4 @@ async function browseCases(run, book, chapter, candidate, evidence) {
     assert.equal(await chapter.locator('#esj-helper-settings .version').textContent(), 'ESJ Helper V' + candidate.version);
   });
   await run('B10', () => checkRuntimeErrors(evidence));
-}
-
-export async function checkBrowsing(root, report, check, diagnosticsDir) {
-  const records = [];
-  const evidence = { selectedMirror: null, attempts: [], errors: [], unexpectedDownload: false };
-  report.browsingEvidence = evidence;
-  const run = (id, action) => check(id, browserCases[id], async entry => {
-    records.push(entry);
-    if (!action) return { status: 'SKIP', reason: 'A preceding browser interaction failed' };
-    try {
-      return await action(entry);
-    } catch (error) {
-      throw new Error(error.message.split('\n')[0].slice(0, 400));
-    }
-  });
-  let browser;
-  let session;
-  const ready = await check('B97', 'Pinned browser and candidate file are ready', async () => {
-    const prepared = await openCandidateBrowser(root, report.versions.alpha);
-    ({ browser, session } = prepared);
-    report.candidate = prepared.candidate;
-    evidence.chromium = browser.version();
-  });
-  try {
-    if (!ready) return;
-    const publicPages = await withGuestMirror(async mirror => {
-      const book = await session.newPage();
-      const episode = await session.newPage();
-      for (const [kind, page] of [['detail', book], ['chapter', episode]]) {
-        collectErrors(page, evidence.errors, mirror, kind);
-        page.on('download', download => {
-          evidence.unexpectedDownload = true;
-          void download.cancel().catch(() => {});
-        });
-      }
-      const [detail, chapter] = await Promise.all([
-        openPublicPage(book, mirror, 'detail'), openPublicPage(episode, mirror, 'chapter'),
-      ]);
-      if (!detail.expectedContent || !chapter.expectedContent ||
-          mirrorOf(new URL(detail.finalUrl).hostname) !== mirrorOf(new URL(chapter.finalUrl).hostname)) {
-        await Promise.all([capture(diagnosticsDir, mirror, 'detail', book), capture(diagnosticsDir, mirror, 'chapter', episode)]);
-        await Promise.all([book.close(), episode.close()]);
-      }
-      return { detail, chapter, session: { book, episode } };
-    });
-    const { selectedMirror, attempts, book, episode } = publicPages;
-    evidence.selectedMirror = selectedMirror;
-    evidence.attempts = attempts;
-
-    if (!selectedMirror) {
-      for (const id of Object.keys(browserCases)) {
-        await run(id, () => {
-          if (id === 'B10') checkRuntimeErrors(evidence);
-          const sample = { B01: 'detail', B09: 'chapter' }[id];
-          const durationMs = sample ? attempts.reduce((total, attempt) => total + attempt[sample].durationMs, 0) : 0;
-          return { status: 'BLOCKED', reason: 'Neither mirror served both fixed public pages', durationMs };
-        });
-      }
-    } else {
-      await browseCases(run, book, episode, report.candidate, evidence);
-      if (records.some(entry => entry.status !== 'PASS')) {
-        await Promise.all([capture(diagnosticsDir, selectedMirror, 'detail', book), capture(diagnosticsDir, selectedMirror, 'chapter', episode)]);
-      }
-    }
-  } catch (error) {
-    await check('B96', 'Browser test session completed', () => { throw error; });
-  } finally {
-    await browser?.close();
-    await check('B99', 'Every expected online browser case has one result', () => {
-      const missing = missingCases(Object.keys(browserCases), records);
-      assert.equal(missing.length, 0, 'Missing or duplicate browser cases: ' + missing.join(', '));
-    });
-    if (records.some(entry => entry.status !== 'PASS') || records.length !== Object.keys(browserCases).length) {
-      await mkdir(diagnosticsDir, { recursive: true });
-      await writeFile(join(diagnosticsDir, 'browser-diagnostics.json'), JSON.stringify({
-        ...evidence, candidate: report.candidate, checks: records,
-      }, null, 2));
-    }
-  }
 }

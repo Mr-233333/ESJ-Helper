@@ -1,29 +1,26 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { assertCandidateMount, collectErrors, dialogSelector, openCandidateBrowser, openPublicPage } from './browser-session.mjs';
-import { downloadCases, missingCases } from './cases.mjs';
+import { assertCandidateMount, dialogSelector } from './browser-session.mjs';
 import { assertTxtChapterOrder, openEpub, readBomTxt } from './download-files.mjs';
-import { accessIssue, downloadChapters, guestBook, mirrorOf, publicAddress, withGuestMirror } from './mirrors.mjs';
+import { accessIssue, downloadChapters, guestBook, mirrorOf, publicAddress } from './mirrors.mjs';
 
-const keys = ['detail', ...downloadChapters.map((_, index) => 'chapter' + (index + 1))];
 const fixedPaths = new Set(downloadChapters.map(chapter => chapter.path));
 const elapsedFormat = /^(?:(\d+)h(\d{2})m(\d{2})|(\d+)m(\d{2})|(\d+))s$/;
 
-async function probeChapters(page) {
-  return page.evaluate(({ bookTitle, chapters }) => Promise.all(chapters.map(async chapter => {
+export async function probeCompanionChapter(page, budget) {
+  const result = await page.evaluate(async ({ bookTitle, chapter, budget }) => {
     const url = new URL(chapter.path, location.origin);
     const start = performance.now();
     const details = { url: url.href, finalUrl: null, httpStatus: null, expectedContent: false };
     const finish = extra => ({ ...details, ...extra, durationMs: Math.round(performance.now() - start) });
     try {
-      const response = await fetch(url, { credentials: 'same-origin', signal: AbortSignal.timeout(8_000) });
+      const response = await fetch(url, { credentials: 'same-origin', signal: AbortSignal.timeout(budget) });
       const final = new URL(response.url);
       details.httpStatus = response.status;
       details.finalUrl = final.origin + final.pathname;
       if (!response.ok || response.headers.get('cf-mitigated') === 'challenge') {
-        return finish({ reason: 'Public chapter returned HTTP ' + response.status });
+        return finish({ challenge: response.headers.get('cf-mitigated') === 'challenge', reason: 'Public chapter returned HTTP ' + response.status });
       }
       if (final.protocol !== 'https:' || final.pathname !== chapter.path) {
         return finish({ reason: 'Public chapter redirected to a different page' });
@@ -36,15 +33,19 @@ async function probeChapters(page) {
       return titleMatches && !body?.querySelector('#oops') && letters >= 100
         ? finish({ expectedContent: true, html }) : finish({ reason: 'Expected public chapter title or readable body was unavailable' });
     } catch (error) {
-      return finish({ reason: error.name === 'TimeoutError' ? 'Public chapter request timed out' : 'Public chapter request failed' });
+      return finish(error.name === 'TimeoutError' ? { code: 'timeout', reason: 'Public chapter request timed out' }
+        : { code: 'request-error', reason: 'Public chapter request failed' });
     }
-  })), {
-    bookTitle: guestBook.title,
-    chapters: downloadChapters.map(chapter => ({ path: chapter.path, title: chapter.title.source })),
+  }, { bookTitle: guestBook.title, budget,
+    chapter: { path: downloadChapters[1].path, title: downloadChapters[1].title.source },
   });
+  if (result.httpStatus && !result.expectedContent) {
+    Object.assign(result, accessIssue(result.httpStatus, new URL(result.finalUrl), result));
+  }
+  return result;
 }
 
-function observeRelevantRequests(page, records) {
+export function observeRelevantRequests(page, records) {
   const requests = new Map();
   page.on('request', request => {
     const url = new URL(request.url());
@@ -95,11 +96,11 @@ function externalFailure(records, { chaptersFailed, openccError, started, termin
 
 function assertNoHelperErrors(evidence) {
   assert(!evidence.errors.some(error => error.source === 'ESJ Helper' &&
-    evidence.attempts.some(attempt => attempt.mirror === error.mirror && attempt.detail.expectedContent)),
+    evidence.acceptedAttempt === error.attempt),
   'Uncaught error from the actual Alpha candidate');
 }
 
-async function readFixedCatalog(page) {
+export async function readFixedCatalog(page) {
   const catalog = await page.locator('#chapterList a[href*="/forum/"]').evaluateAll(links => links
     .map(link => ({ path: link.pathname, title: link.textContent.trim() || link.dataset.title?.trim() }))
     .filter(link => link.title));
@@ -250,7 +251,7 @@ async function epubSections(page, epub) {
   }, { sections, manifest: epub.xml('package.opf'), container: epub.entry('META-INF/container.xml').toString() });
 }
 
-async function exerciseDownloads(run, page, catalog, reference, target, evidence, directory, deadline, inspectFiles) {
+export async function exerciseDownloads(run, page, catalog, reference, target, evidence, directory, deadline, inspectFiles) {
   const dialog = page.locator(dialogSelector);
   const mounted = await run('D01', async () => {
     await assertCandidateMount(page);
@@ -331,89 +332,6 @@ async function exerciseDownloads(run, page, catalog, reference, target, evidence
     await inspectFiles({
       txt: outputs.txt?.path, epub: outputs.epub?.path, selection: evidence.selection, candidate: target,
       page, parsed, reference: { ...reference, titles: range.titles }, coverStatus: outputs.epub?.attempt.ui.coverStatus,
-    });
-  }
-}
-
-export async function checkDownload(root, report, check, { inspectFiles } = {}) {
-  const deadline = performance.now() + 57_000;
-  const evidence = { selectedMirror: null, attempts: [], exports: [], requests: [], errors: [] };
-  report.downloadEvidence = evidence;
-  const records = [];
-  const run = (id, action) => check(id, downloadCases[id], async entry => {
-    records.push(entry);
-    if (!action) return { status: 'SKIP', reason: 'A preceding download check did not pass' };
-    try {
-      return await action();
-    } catch (error) {
-      throw new Error(error.message.split('\n')[0].slice(0, 300));
-    }
-  });
-  let browser;
-  let session;
-  let directory;
-  try {
-    const ready = await check('D97', 'Pinned browser and actual candidate artifact are ready', async () => {
-      directory = await mkdtemp(join(tmpdir(), 'esj-alpha-download-'));
-      const prepared = await openCandidateBrowser(root, report.versions.alpha, { acceptDownloads: true, downloadsPath: directory });
-      ({ browser, session } = prepared);
-      evidence.candidate = prepared.candidate;
-      evidence.chromium = browser.version();
-      if (report.artifacts?.alpha) {
-        assert.equal(prepared.candidate.sha256, report.artifacts.alpha.sha256, 'Online downloads did not test the same Alpha build');
-      }
-    });
-    if (!ready) return;
-    const selection = await withGuestMirror(async mirror => {
-      const page = await session.newPage();
-      collectErrors(page, evidence.errors, mirror, 'detail');
-      let originalDetail;
-      const detail = await openPublicPage(page, mirror, 'detail', 16_000, async response => {
-        originalDetail = await response.text();
-      });
-      const catalog = detail.expectedContent ? await readFixedCatalog(page) : undefined;
-      if (!catalog) {
-        if (detail.expectedContent) Object.assign(detail, { expectedContent: false, reason: 'Fixed consecutive links were unavailable in the site catalog' });
-        await page.close();
-        return Object.fromEntries([
-          ['detail', detail], ...keys.slice(1).map(key => [key, { expectedContent: false, reason: 'Detail page unavailable' }]),
-        ]);
-      }
-      const chapters = await probeChapters(page);
-      const observations = Object.fromEntries(chapters.map(({ html, ...observation }, index) => [keys[index + 1], observation]));
-      const valid = chapters.every(chapter => chapter.expectedContent &&
-        mirrorOf(new URL(chapter.finalUrl).hostname) === mirrorOf(new URL(detail.finalUrl).hostname));
-      if (!valid) await page.close();
-      const reference = { detail: originalDetail, source: detail.finalUrl,
-        chapters: chapters.map(chapter => ({ html: chapter.html, url: chapter.finalUrl, source: true })) };
-      return { detail, ...observations, session: { page, catalog, reference } };
-    }, keys);
-    evidence.selectedMirror = selection.selectedMirror;
-    evidence.attempts = selection.attempts;
-    if (!selection.selectedMirror) {
-      for (const id of Object.keys(downloadCases)) {
-        await run(id, () => {
-          if (id === 'D06') assertNoHelperErrors(evidence);
-          return { status: 'BLOCKED', reason: 'Neither mirror served the book and both fixed public chapters' };
-        });
-      }
-      return;
-    }
-
-    observeRelevantRequests(selection.page, evidence.requests);
-    await exerciseDownloads(run, selection.page, selection.catalog, selection.reference,
-      evidence.candidate, evidence, directory, deadline, inspectFiles);
-  } catch (error) {
-    await check('D96', 'Online download session completed', () => { throw new Error(error.message.split('\n')[0]); });
-  } finally {
-    try {
-      await browser?.close();
-    } finally {
-      if (directory) await rm(directory, { recursive: true, force: true });
-    }
-    await check('D99', 'Every expected online download case has one result', () => {
-      const missing = missingCases(Object.keys(downloadCases), records);
-      assert.equal(missing.length, 0, 'Missing or duplicate download cases: ' + missing.join(', '));
     });
   }
 }

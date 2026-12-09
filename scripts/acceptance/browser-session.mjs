@@ -35,21 +35,23 @@ function browserProxy() {
     password: decodeURIComponent(url.password) || undefined, bypass: process.env.NO_PROXY || process.env.no_proxy };
 }
 
-export function collectErrors(page, errors, mirror, pageKind) {
+export function collectErrors(page, errors, mirror, pageKind, attempt) {
   page.on('pageerror', error => {
     const stack = error.stack ?? '';
     const isHelper = stack.includes(candidateSource);
     if (errors.length >= 30 && !isHelper) return;
     const frame = stack.match(/esj-helper-candidate\.user\.js:\d+:\d+/)?.[0];
     // Page errors can contain response text, login codes or other user data.
-    errors.push({ mirror, page: pageKind, source: isHelper ? 'ESJ Helper' : 'site or unattributed', type: error.name, frame });
+    errors.push({ mirror, attempt, page: pageKind, source: isHelper ? 'ESJ Helper' : 'site or unattributed', type: error.name, frame });
   });
 }
 
-export async function openPublicPage(page, mirror, key, pageBudget = 12_000, onReady) {
+export const publicPageBudgetMs = 30_000;
+
+export async function openPublicPage(page, mirror, key, pageBudget = publicPageBudgetMs, onReady) {
   const url = mirrorUrl(mirror, guestBook[key]);
   const start = performance.now();
-  const remaining = () => Math.max(200, pageBudget - (performance.now() - start));
+  const remaining = () => Math.max(1, Math.floor(pageBudget - (performance.now() - start)));
   const result = { url, finalUrl: null, httpStatus: null, expectedContent: false };
   const finish = issue => ({ ...result, durationMs: Math.round(performance.now() - start), ...issue });
   let awaitingNativeReady = false;
@@ -83,7 +85,7 @@ export async function openPublicPage(page, mirror, key, pageBudget = 12_000, onR
     if (observation !== 'ok') return finish({ code: observation, reason: observation === 'challenge'
       ? 'Challenge or access restriction page returned' : 'ESJ Zone returned an unavailable chapter placeholder' });
     // Export interactions depend on the site's own DOM/jQuery initialization.
-    if (key === 'detail') {
+    if (key === 'detail' || onReady) {
       awaitingNativeReady = true;
       await page.waitForLoadState('domcontentloaded', { timeout: remaining() });
     }
@@ -95,7 +97,8 @@ export async function openPublicPage(page, mirror, key, pageBudget = 12_000, onR
     if (awaitingNativeReady) return finish({ code: 'site-startup-timeout', reason: 'The site did not finish its DOM startup in time' });
     const reason = netError ?? (result.httpStatus ? 'Public page did not expose the expected site content in time'
       : 'Browser navigation returned no response within the time limit');
-    return finish({ code: netError ?? (result.httpStatus ? 'unexpected-content' : 'timeout'), reason });
+    return finish({ code: netError ?? (error.name === 'TimeoutError'
+      ? (result.httpStatus ? 'site-content-timeout' : 'timeout') : 'navigation-interrupted'), reason });
   }
 }
 

@@ -6,23 +6,23 @@ import { fileURLToPath } from 'node:url';
 import { checkBuilds, declaredVersions, git } from './build.mjs';
 import { checkNetwork } from './network.mjs';
 import { checkOffline } from './offline.mjs';
-import { checkBrowsing } from './browsing.mjs';
-import { checkDownload } from './online-download.mjs';
+import { checkOnline } from './online.mjs';
 import { inspectOnlineQuality } from './file-quality.mjs';
-import { browserCases, downloadCases, missingCases, offlineCaseIds, qualityCases } from './cases.mjs';
+import { acceptanceCases, advisoryCaseIds, allCaseIds, missingCases, qualityCases } from './cases.mjs';
 
 const args = process.argv.slice(2);
-if (args.length > 1 || args.some(arg => !['--build-only', '--network-only', '--offline-only', '--browsing-only', '--download-only', '--summary'].includes(arg))) {
-  console.error('Usage: node scripts/acceptance/alpha.mjs [--build-only|--network-only|--offline-only|--browsing-only|--download-only|--summary]');
+const modes = [...Object.keys(acceptanceCases), 'summary'].map(mode => '--' + mode);
+if (args.length > 1 || args.some(arg => !modes.includes(arg))) {
+  console.error('Usage: node scripts/acceptance/alpha.mjs [' + modes.join('|') + ']');
   process.exit(1);
 }
 
 const start = performance.now();
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const output = resolve(process.env.ESJ_ACCEPTANCE_REPORT ?? join(tmpdir(), `alpha-acceptance-${process.pid}.json`));
-const diagnosticsDir = resolve(process.env.ESJ_BROWSER_DIAGNOSTICS ?? output.replace(/(?:\.json)?$/, '-browser'));
+const diagnosticsDir = process.env.ESJ_BROWSER_DIAGNOSTICS && resolve(process.env.ESJ_BROWSER_DIAGNOSTICS);
 const report = {
-  schemaVersion: 6,
+  schemaVersion: 7,
   level: 'alpha',
   mode: args[0]?.slice(2) ?? 'all',
   startedAt: new Date().toISOString(),
@@ -30,7 +30,8 @@ const report = {
   git: { branch: null, sha: null },
   versions: {},
   environment: {
-    runner: process.env.RUNNER_ENVIRONMENT ?? 'local',
+    executionPlatform: process.env.GITHUB_ACTIONS === 'true' ? 'GitHub Actions' : process.env.CIRCLECI === 'true' ? 'CircleCI' : 'local',
+    runner: process.env.RUNNER_ENVIRONMENT ?? (process.env.CIRCLECI === 'true' ? 'medium' : 'local'),
     image: process.env.ImageOS ?? null,
     imageVersion: process.env.ImageVersion ?? null,
     platform: platform(),
@@ -68,19 +69,33 @@ function conclusion(entries) {
 }
 
 function identify() {
-  report.git.branch = process.env.GITHUB_REF_NAME || git(root, 'rev-parse', '--abbrev-ref', 'HEAD');
+  report.git.branch = process.env.GITHUB_REF_NAME || process.env.CIRCLE_BRANCH || git(root, 'rev-parse', '--abbrev-ref', 'HEAD');
   report.git.sha = git(root, 'rev-parse', 'HEAD');
+  const runnerCommit = process.env.GITHUB_SHA || process.env.CIRCLE_SHA1;
+  if (runnerCommit) assert.equal(report.git.sha, runnerCommit, 'Checked-out SHA differs from the CI event');
   report.versions = declaredVersions(root);
+}
+
+const statuses = ['PASS', 'FAIL', 'BLOCKED', 'SKIP'];
+
+function assertCases(expected, entries) {
+  const inconsistent = missingCases(expected, entries);
+  assert.equal(inconsistent.length, 0, 'Missing or duplicate cases: ' + inconsistent.join(', '));
+  assert.equal(new Set(entries.map(entry => entry.id)).size, entries.length, 'Duplicate check identifiers');
+  for (const entry of entries) {
+    assert(statuses.includes(entry.status) && Number.isFinite(entry.durationMs) && entry.durationMs >= 0 &&
+      typeof entry.required === 'boolean', 'Invalid check result: ' + entry.id);
+    if (expected.includes(entry.id)) {
+      assert.equal(entry.required, !advisoryCaseIds.includes(entry.id), 'Case required flag changed: ' + entry.id);
+    } else {
+      assert(!allCaseIds.includes(entry.id), 'Unexpected core case in this report: ' + entry.id);
+    }
+  }
 }
 
 async function combineReports() {
   report.jobs = {};
-  const requiredCases = {
-    offline: [...offlineCaseIds, 'Q01'],
-    browsing: Object.keys(browserCases),
-    download: [...Object.keys(downloadCases), ...Object.keys(qualityCases).filter(id => id !== 'Q01')],
-  };
-  for (const [name, id] of [['build', 'A98'], ['network', 'N98'], ['offline', 'O98'], ['browsing', 'B98'], ['download', 'D98']]) {
+  for (const [name, id] of [['build', 'A98'], ['network', 'N98'], ['offline', 'O98'], ['online', 'I98']]) {
     const key = 'ESJ_' + name.toUpperCase();
     const jobResult = process.env[key + '_RESULT'];
     const job = report.jobs[name] = { jobResult };
@@ -91,36 +106,42 @@ async function combineReports() {
         part.git.sha === report.git.sha && part.git.branch === report.git.branch, 'Report does not match this job and commit');
       assert.deepEqual(part.versions, report.versions, 'Job used different version declarations');
       const { startedAt, finishedAt, durationMs, runAttempt } = part;
-      assert(part.checks.length && Number.isFinite(durationMs) && Number.isFinite(Date.parse(startedAt)) &&
-        Number.isFinite(Date.parse(finishedAt)), 'Job report lacks checks or elapsed time');
-      Object.assign(job, { startedAt, finishedAt, durationMs, runAttempt });
+      assert(Array.isArray(part.checks) && Number.isFinite(durationMs) && durationMs >= 0 &&
+        Date.parse(finishedAt) >= Date.parse(startedAt), 'Job report lacks checks or elapsed time');
+      assertCases(acceptanceCases[part.mode], part.checks);
+      Object.assign(job, { startedAt, finishedAt, durationMs, runAttempt, platform: part.environment.executionPlatform });
       report.checks.push(...part.checks);
-      Object.assign(report.artifacts, part.artifacts);
-      if (name === 'build') report.environment = part.environment;
-      if (requiredCases[name]) {
-        const missing = missingCases(requiredCases[name], part.checks);
-        assert.equal(missing.length, 0, 'Missing or duplicate cases: ' + missing.join(', '));
-      }
-      if (name === 'browsing') {
-        report.browsingEvidence = part.browsingEvidence;
-        report.candidate = part.candidate;
-        if (part.candidate && report.artifacts.alpha) {
-          assert.equal(part.candidate.sha256, report.artifacts.alpha.sha256, 'Browser did not test the same Alpha build');
-        }
+      if (name === 'build') {
+        report.environment = part.environment;
+        report.artifacts = part.artifacts;
       }
       const status = conclusion(part.checks);
-      if (name === 'download') {
+      if (name === 'online') {
+        const tested = report.candidate = part.candidate;
+        report.onlineEvidence = part.onlineEvidence;
         report.downloadEvidence = part.downloadEvidence;
-        const tested = part.downloadEvidence?.candidate;
-        if (status === 'PASS') assert(tested && tested.version === report.versions.alpha, 'Missing identity of the downloaded candidate');
-        if (tested && report.artifacts.alpha) {
-          assert.equal(tested.sha256, report.artifacts.alpha.sha256, 'Online downloads did not test the same Alpha build');
+        report.browsingEvidence = part.browsingEvidence;
+        if (status === 'PASS') assert(tested, 'Missing identity of the tested candidate');
+        if (tested) {
+          assert(tested.version === report.versions.alpha, 'Online candidate version differs from this commit');
+          assert(/^[a-f0-9]{64}$/.test(report.artifacts.alpha?.sha256), 'Missing independently rebuilt Alpha SHA-256');
+          assert.equal(tested.sha256, report.artifacts.alpha.sha256, 'Online did not test the same Alpha build');
         }
       }
       assert.equal(part.conclusion, status, 'Job conclusion does not match its checks');
       assert(jobResult === (status === 'PASS' ? 'success' : 'failure'), 'Runner job status differs from its checks');
     });
   }
+}
+
+function countCases(ids) {
+  const entries = report.checks.filter(entry => ids.includes(entry.id));
+  return {
+    expected: ids.length,
+    ...Object.fromEntries(statuses.map(status => [status, entries.filter(entry => entry.status === status).length])),
+    missing: ids.filter(id => !entries.some(entry => entry.id === id)).length,
+    durationMs: entries.reduce((time, entry) => time + entry.durationMs, 0),
+  };
 }
 
 function cell(value) {
@@ -170,22 +191,27 @@ function summary() {
     `- Git: ${cell(report.git.branch)} · ${cell(report.git.sha)}`,
     `- Runner: ${cell(env.runner)} · ${cell(env.image ?? env.platform)}/${cell(env.arch)} · Image: ${cell(env.imageVersion)} · Node.js: ${env.node} · npm: ${cell(env.npm)}`,
     ...jobs,
-    ...(report.browsingEvidence ? [
-      '### Browser diagnostics', '',
-      '- Chromium ' + cell(report.browsingEvidence.chromium) + ' · Selected mirror: ' + cell(report.browsingEvidence.selectedMirror),
+    '- CI platform: ' + cell(env.executionPlatform),
+    '', '| Stage | Expected | PASS | FAIL | BLOCKED | SKIP | Missing | Case time (ms) |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ...Object.entries(report.stageCounts).filter(([, stage]) => stage.expected).map(([name, stage]) =>
+      '| ' + [name, stage.expected, stage.PASS, stage.FAIL, stage.BLOCKED, stage.SKIP, stage.missing, stage.durationMs].join(' | ') + ' |'),
+    ...(report.onlineEvidence ? [
+      '### Online acceptance', '',
+      '- Chromium ' + cell(report.onlineEvidence.chromium) + ' · Selected mirror: ' + cell(report.onlineEvidence.selectedMirror),
       ...(report.candidate ? ['- Tested candidate SHA-256: ' + cell(report.candidate.sha256)] : []),
-      ...report.browsingEvidence.attempts.flatMap(attempt => [attempt.detail, attempt.chapter].map(page =>
-        '- ' + cell(attempt.mirror) + ' · ' + cell(page.finalUrl ?? page.url) + ' · HTTP ' + cell(page.httpStatus) +
-        ' · ' + page.durationMs + ' ms · ' + cell(page.reason ?? attempt.reason ?? 'verified'))),
+      ...report.onlineEvidence.attempts.flatMap(attempt => [
+        '- Attempt ' + attempt.number + ' · ' + cell(attempt.mirror) + ' · ' + attempt.durationMs + ' ms · ' +
+          cell(attempt.reason ?? 'verified') + (attempt.next ? ' · ' + cell(attempt.next) : ''),
+        ...[attempt.detail, attempt.chapter, attempt.companion].filter(Boolean).map(page =>
+          '  - ' + cell(page.finalUrl ?? page.url) + ' · HTTP ' + cell(page.httpStatus) +
+          ' · ' + page.durationMs + ' ms · ' + cell(page.reason ?? 'verified')),
+      ]),
     ] : []),
     ...(report.downloadEvidence ? [
       '### Online downloads', '',
-      '- Chromium ' + cell(report.downloadEvidence.chromium) + ' · Selected mirror: ' + cell(report.downloadEvidence.selectedMirror),
-      ...(report.downloadEvidence.candidate ? ['- Tested candidate SHA-256: ' + cell(report.downloadEvidence.candidate.sha256)] : []),
       ...(report.downloadEvidence.selection ? ['- Range: ' + report.downloadEvidence.selection.from + '–' +
         report.downloadEvidence.selection.to + ' · ' + report.downloadEvidence.selection.count + ' chapters'] : []),
-      ...report.downloadEvidence.attempts.map(attempt =>
-        '- Mirror attempt ' + cell(attempt.mirror) + ' · ' + attempt.durationMs + ' ms · ' + cell(attempt.reason ?? 'verified')),
       ...report.downloadEvidence.exports.map(item =>
         '- ' + item.format.toUpperCase() + ' · ' + cell(item.mode) + ' · ' + cell(item.chapterCount) + ' chapters · ' +
         cell(item.bytes) + ' bytes · ' + item.durationMs + ' ms' + (item.blocked ? ' · ' + cell(item.blocked) : '')),
@@ -196,7 +222,7 @@ function summary() {
 }
 
 try {
-  const identity = { 'network-only': 'N00', 'offline-only': 'O00', 'browsing-only': 'B00', 'download-only': 'D00', summary: 'S00' }[report.mode] ?? 'A00';
+  const identity = { 'network-only': 'N00', 'offline-only': 'O00', 'browsing-only': 'B00', 'download-only': 'D00', 'online-only': 'I00', summary: 'S00' }[report.mode] ?? 'A00';
   await check(identity, 'Repository and candidate identity', identify);
   if (report.mode === 'summary') await combineReports();
   if (report.mode === 'all' || report.mode === 'build-only') {
@@ -211,9 +237,13 @@ try {
   }
   if (report.mode === 'all' || report.mode === 'network-only') await checkNetwork(root, check);
   if (report.mode === 'all' || report.mode === 'offline-only') await checkOffline(root, check);
-  if (report.mode === 'all' || report.mode === 'browsing-only') await checkBrowsing(root, report, check, diagnosticsDir);
-  if (report.mode === 'all' || report.mode === 'download-only') {
-    await checkDownload(root, report, check, { inspectFiles: files => inspectOnlineQuality(root, check, files) });
+  const browsing = ['all', 'online-only', 'browsing-only'].includes(report.mode);
+  const download = ['all', 'online-only', 'download-only'].includes(report.mode);
+  if (browsing || download) {
+    await checkOnline(root, report, check, { browsing, download, diagnosticsDir,
+      inspectFiles: files => inspectOnlineQuality(root, check, files) });
+  }
+  if (download) {
     const blocked = report.checks.some(entry => entry.id.startsWith('D') && entry.status === 'BLOCKED');
     for (const [id, name] of Object.entries(qualityCases)) {
       if (id === 'Q01' || report.checks.some(entry => entry.id === id)) continue;
@@ -223,6 +253,13 @@ try {
       }));
     }
   }
+  const expected = acceptanceCases[report.mode] ?? allCaseIds;
+  const auditId = {
+    'build-only': 'A97', 'network-only': 'N97', 'offline-only': 'O97',
+    'browsing-only': 'B94', 'download-only': 'D94', 'online-only': 'I94',
+  }[report.mode] ?? 'S99';
+  await check(auditId, 'All expected core checks have a single valid result', entry =>
+    assertCases(expected, report.checks.filter(result => result !== entry)));
 } finally {
   report.checks.sort((a, b) => a.id.localeCompare(b.id));
   report.build = conclusion(report.checks.filter(entry => entry.id.startsWith('A')));
@@ -231,6 +268,12 @@ try {
   report.browsing = conclusion(report.checks.filter(entry => entry.id.startsWith('B')));
   report.download = conclusion(report.checks.filter(entry => entry.id.startsWith('D')));
   report.quality = conclusion(report.checks.filter(entry => entry.id.startsWith('Q')));
+  report.online = conclusion(report.checks.filter(entry => /^[BDI]/.test(entry.id) || /^Q0[2-5]$/.test(entry.id)));
+  const expected = acceptanceCases[report.mode] ?? allCaseIds;
+  report.stageCounts = Object.fromEntries(Object.entries({
+    build: 'A', connectivity: 'N', offline: 'O', browsing: 'B', download: 'D', quality: 'Q',
+  }).map(([stage, prefix]) => [stage, countCases(expected.filter(id => id.startsWith(prefix)))]));
+  report.coreCounts = countCases(expected);
   report.conclusion = conclusion(report.checks);
   report.durationMs = Math.round(performance.now() - start);
   report.finishedAt = new Date().toISOString();

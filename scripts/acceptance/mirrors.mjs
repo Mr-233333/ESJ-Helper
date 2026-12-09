@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 export const guestBook = {
   title: '雨狐小姐的日常',
   author: '明太子沙律',
@@ -31,18 +33,41 @@ export function publicAddress(value) {
   return url.origin + url.pathname;
 }
 
-export async function withGuestMirror(visit, pagesToVerify = ['detail', 'chapter']) {
+export const retryDelayMs = 5_000;
+
+const temporaryFailures = new Set([
+  'timeout', 'site-content-timeout', 'site-startup-timeout',
+  'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_TIMED_OUT', 'net::ERR_CONNECTION_RESET',
+]);
+
+export async function withGuestMirror(visit, pagesToVerify = ['detail', 'chapter'], { retry = false } = {}) {
   const attempts = [];
-  for (const mirror of mirrors) {
+  let retried = false;
+  for (let index = 0; index < mirrors.length;) {
+    const mirror = mirrors[index];
     const start = performance.now();
-    const { session, ...observations } = await visit(mirror);
+    const number = attempts.length + 1;
+    const { session, discard, ...observations } = await visit(mirror, number);
     const pages = pagesToVerify.map(key => observations[key]);
     const finalMirrors = pages.map(page => page.finalUrl && mirrorOf(new URL(page.finalUrl).hostname));
-    const complete = pages.every(page => page.expectedContent) && finalMirrors[0] && finalMirrors[0] === finalMirrors[1];
-    const reason = complete ? undefined : pages.filter(page => !page.expectedContent)
-      .map(page => page.reason).join(' / ') || 'Public detail and chapter did not resolve to the same mirror';
-    attempts.push({ mirror, ...observations, reason, durationMs: Math.round(performance.now() - start) });
+    const complete = finalMirrors[0] && pages.every((page, index) =>
+      page.expectedContent && finalMirrors[index] === finalMirrors[0]);
+    const failures = pages.filter(page => !page.expectedContent);
+    const reason = complete ? undefined : failures.map(page => page.reason).join(' / ') ||
+      'The public pages did not resolve to the same mirror';
+    attempts.push({ number, mirror, ...observations, reason, durationMs: Math.round(performance.now() - start) });
     if (complete) return { selectedMirror: finalMirrors[0], attempts, ...session };
+    await discard?.();
+    const transient = failures.some(page => temporaryFailures.has(page.code)) &&
+      failures.every(page => temporaryFailures.has(page.code) || page.code === 'dependency');
+    if (retry && !retried && transient) {
+      retried = true;
+      attempts.at(-1).next = 'retry after 5 seconds';
+      await delay(retryDelayMs);
+    } else {
+      if (index + 1 < mirrors.length) attempts.at(-1).next = 'fallback mirror';
+      index++;
+    }
   }
   return { selectedMirror: null, attempts };
 }

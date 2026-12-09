@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Script } from 'node:vm';
+import { setTimeout as delay } from 'node:timers/promises';
 import { metadata } from './build.mjs';
-import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress, withGuestMirror } from './mirrors.mjs';
+import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress, retryDelayMs, withGuestMirror } from './mirrors.mjs';
 
 function sourceUrl(root, path, constant) {
   const text = readFileSync(join(root, path), 'utf8');
@@ -79,6 +80,7 @@ async function probe(url, validate) {
     const result = await probeAttempt(url, validate);
     attempts.push({ number, durationMs: Math.round(performance.now() - start), ...result });
     if (result.code !== 'timeout') break;
+    if (number === 1) await delay(retryDelayMs);
   }
   const { httpStatus, finalUrl, expectedContent, code, reason } = attempts.at(-1);
   return {
