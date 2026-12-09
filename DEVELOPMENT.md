@@ -122,7 +122,7 @@ node scripts/acceptance/alpha.mjs --download-only
 - **构建和静态检查**在两个独立临时目录中执行锁文件安装，调用项目已有的正式、Alpha、Beta 构建。检查语法、元数据及关键授权、脚本内版本、单文件模块依赖、ES2020 目标和 Safari Userscripts 4.x 的注入函数包裹。每种模式从缺少该产物的状态构建，并校验文件写入范围。正式构建允许生成正式脚本和版本徽章，Alpha 与 Beta 各自只允许生成自己的脚本。两轮产物必须逐字节一致，当前允许变化的构建字段为空。A41 另将仓库跟踪的当前 Alpha 候选脚本与新构建的 Alpha 比较 SHA-256；正式版和 Beta 历史产物只参与既有的构建模式检查。
 - **连通性**N01、N02 是非阻断首页探测。实测 `https://esjzone.one/` 返回 HTTP 200，地址仍为 `/`，标题为「論壇 - ESJ Zone」，主区域是论坛分类且没有书籍详情链接，原首页校验据此未通过。N03 检查《雨狐小姐的日常》详情，N06 检查同书第五话正文，N07 要求两个页面来自同一个可用镜像。OpenCC CDN 和 Sleazy Fork 元数据同为必测项目。无凭据 GET 延用每次 15 秒的上限，包含跳转及读取响应。仅网络超时及 HTTP 408、504 间隔 5 秒重试一次。报告逐次保留 HTTP 状态、最终地址、耗时与具体阻塞原因，探测结束丢弃响应正文。
 - **通过标准**固定清单共 67 项，包含构建 13、网络 7、离线回归 24、浏览 10、下载 8、文件质量 5。N01、N02 为非阻断，其余 65 项必测。全部必测通过时退出 0。构建、报告或功能断言错误记为 `FAIL`，退出 1。外部服务不可用记为 `BLOCKED`，退出 2。依赖用例未执行记为 `SKIP`，必测项跳过仍会阻断验收。
-- **报告与故障排查**先看 Unified acceptance result，按 A/N/O/B/D/Q 分组核对结果、数量、耗时和失败原因。汇总检查四份报告的版本、分支、提交、用例唯一性、必测标志及 Runner 结论。A41 校验仓库里当前候选脚本与干净构建的 SHA-256，汇总再校对在线使用的脚本。缺少报告或用例、重复用例及哈希不符均会阻断。检查 `alpha-online-report` 中每次预检的 HTTP 状态、最终地址、镜像、原因及 Chromium 版本。执行过的用例耗时会分组汇总，Job 和统一报告另记录实际用时，独立重跑保留各报告的尝试编号。CI 仅保存脱敏 JSON，不保存截图、正文、Cookie、原始 EPUBCheck 文件或电子书。
+- **报告与故障排查**先看 Unified acceptance result，按 A/N/O/B/D/Q 分组核对结果、数量、耗时和失败原因。汇总检查四份报告的版本、分支、提交、用例唯一性、必测标志及 Runner 结论。A41 校验仓库里当前候选脚本与干净构建的 SHA-256，汇总再校对在线使用的脚本。缺少报告或用例、重复用例及哈希不符均会阻断。检查 `alpha-online-report` 中每次预检的 HTTP 状态、最终地址、镜像、原因及 Chromium 版本。执行过的用例耗时会分组汇总，在线报告另列预检、浏览、下载、质量各阶段的实际耗时，Job 和统一报告记录总用时，独立重跑保留各报告的尝试编号。CI 仅保存脱敏 JSON，不保存截图、正文、Cookie、原始 EPUBCheck 文件或电子书。
 
 ### 故障注入记录
 
@@ -235,13 +235,28 @@ node scripts/acceptance/alpha.mjs --download-only
 
 合成 TXT／EPUB 的补充验证中，Q02–Q05 均通过，EPUBCheck 耗时 5.17 秒。这组验证使用真实脚本导出的合成样本。GitHub Actions 的 Q01 同样为 0 Fatal、0 Error、0 Warning，用时 4.76 秒。首轮和受阻 Job 重跑均未拿到线上文件，在线 Q02–Q05 保留 `BLOCKED`，离线与构建已通过。[首次 Actions](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47829946901/attempts/1) · [受阻 Job 重跑](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47829946901/attempts/2)
 
+### 第六阶段实测
+
+候选为 `2.6.0-alpha.3`，仓库候选、干净构建和在线 Chromium 实际注入的 SHA-256 均为 `360bfa94dc1192564533717f893d2c9466a1d1d92aa8ed137de0302e31a36ef0`。
+
+| 触发方式 | Actions 总耗时 | 在线 Job | 在线测试命令 | 结果 |
+| --- | ---: | ---: | ---: | --- |
+| [dev 推送](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48240307911) | 1 分 53 秒 | 90 秒 | 23.88 秒 | 65 项必测通过，两个非阻断首页返回论坛索引，保留 `BLOCKED` |
+| [手动触发](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48240586434) | 1 分 29 秒 | 69 秒 | 31.55 秒 | 两次真实导出的 B/D/Q 以及汇总均通过 |
+
+推送这轮在 `esjzone.one` 一次预检完成书页及两章访问。TXT 为 36,710 字节，EPUB 为 53,556 字节。Q02–Q05 首次在 CI 真站全通过，Q01 和 Q05 使用 EPUBCheck 5.4.0 与 Temurin 21.0.13.1+2，均为零 Fatal、Error、Warning，分别耗时 3.31、3.28 秒。手动触发的 Q05 同样通过，用时 5.02 秒。本地 Chromium 实测也完成 B01–B10、D01–D08 和 Q02–Q05。
+
+拆分时每次验收需要两台在线 Runner、两套浏览器环境安装，以及两次书页和第五话预检。整合后在线 Job 分别为 1 次，npm、Chromium 与工具归档均命中缓存。作为时长参考，第五阶段的浏览和下载 Job 在[受阻基线](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47830783243)合计占用 Runner 118 秒。第四阶段[成功运行与单项重跑](https://github.com/Mr-233333/ESJ-Helper/actions/runs/47826558485/attempts/2)合计 86 秒，未包含在线 Q。第六阶段两次在线 Runner 为 90、69 秒，均完成了 Q；样本的联网条件和覆盖范围不同，耗时差异无法单独归因于整合。
+
+临时故障注入确认，关闭候选注入后 B02、B03、B09 判为 `FAIL`，并留在原镜像。两个镜像返回 Challenge 时各访问一次，在线 22 项为 `BLOCKED`，退出码为 2。模拟超时后在 5.01 秒发起唯一一次重试，混用镜像的响应随后被拒绝。基于实际 CI 报告的临时副本移除在线报告、移除 O24、重复 Q05、修改 Q05 的必测属性及替换候选哈希，均退出 1。故障改动和在线文件均未提交。
+
 ### CircleCI 对照运行
 
 `.circleci/config.yml` 的 Linux x64 Docker Medium Job 仅允许 `dev`。使用和 GitHub Actions 相同版本的 Node.js、Playwright、Chromium、Temurin、EPUBCheck 与相同的 `--online-only`。两边按锁文件缓存 npm 包与 Chromium，验证压缩包哈希并缓存 Java 和 EPUBCheck 的官方归档。CircleCI 只上传 `alpha-online.json`，其报告记录同一模式、提交、候选 SHA-256、平台与预检历史。
 
 如项目还未初始化，在 CircleCI 的 Projects 中打开 ESJ-Helper，选择 Set Up Project，并选用 `dev` 上已有的 `.circleci/config.yml`。配置与检出分支均选 `dev`。随后在项目的 Pipelines 触发运行，分支选 `dev`、布尔参数 `online_acceptance` 设为 `true`。参数默认关闭，避免每次推送都重复访问站点。使用 API 时，在项目界面查看对应 Pipeline 的触发地址，传入相同参数。API 凭据仅从调用环境读取。
 
-初步基准为每个平台 5 轮。选用相同提交与候选 SHA-256，先核对 Chromium 版本，再将两平台在相近时段交替触发，不并发打同一镜像。逐轮保存包括失败、受阻及缺报告在内的运行条目。对照 HTTP 连通、预检 DOM 就绪、403/Challenge、超时及 B/D/Q 全通过比例，汇总运行时间中位数和范围，并从 CircleCI Usage 汇总实际积分。样本不足时可增加到 10–20 轮。正式 Alpha 当前由 GitHub Actions 判定。
+初步基准为每个平台 5 轮。选用相同提交与候选 SHA-256，先核对 Chromium 版本，再将两平台在相近时段交替触发，不并发打同一镜像。逐轮保存包括失败、受阻及缺报告在内的运行条目。对照 HTTP 连通、预检 DOM 就绪、403/Challenge、超时及 B/D/Q 全通过比例，汇总运行时间中位数和范围，并从 CircleCI Usage 汇总实际积分。样本不足时可增加到 10–20 轮。正式 Alpha 当前由 GitHub Actions 判定。CircleCI CLI 1.23.0 已验证并展开配置。项目页面当前要求重新登录，尚无 CircleCI Runner、对照样本或积分记录。
 
 ## 发布说明验收
 

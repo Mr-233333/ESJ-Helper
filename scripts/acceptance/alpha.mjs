@@ -200,6 +200,7 @@ function summary() {
       '### Online acceptance', '',
       '- Chromium ' + cell(report.onlineEvidence.chromium) + ' · Selected mirror: ' + cell(report.onlineEvidence.selectedMirror),
       ...(report.candidate ? ['- Tested candidate SHA-256: ' + cell(report.candidate.sha256)] : []),
+      ...Object.entries(report.onlineEvidence.timingsMs).map(([stage, ms]) => '- ' + cell(stage) + ' wall time: ' + ms + ' ms'),
       ...report.onlineEvidence.attempts.flatMap(attempt => [
         '- Attempt ' + attempt.number + ' · ' + cell(attempt.mirror) + ' · ' + attempt.durationMs + ' ms · ' +
           cell(attempt.reason ?? 'verified') + (attempt.next ? ' · ' + cell(attempt.next) : ''),

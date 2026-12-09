@@ -63,7 +63,7 @@ async function capture(dir, mirror, pages) {
 }
 
 export async function checkOnline(root, report, check, { browsing, download, inspectFiles, diagnosticsDir }) {
-  const evidence = { selectedMirror: null, attempts: [], errors: [] };
+  const evidence = { selectedMirror: null, attempts: [], errors: [], timingsMs: {} };
   report.onlineEvidence = evidence;
   const downloadEvidence = { exports: [], requests: [] };
   const browseEvidence = { unexpectedDownload: false };
@@ -106,6 +106,7 @@ export async function checkOnline(root, report, check, { browsing, download, ins
     }
     const pages = download ? ['detail', 'chapter', 'companion'] : ['detail', 'chapter'];
     let browseOnly;
+    const preflightStarted = performance.now();
     const selection = await withGuestMirror(async (mirror, attempt) => {
       const result = await preflight(session, mirror, attempt, evidence, download, unexpectedDownloads);
       if (!browsing || !download || !result.detail.expectedContent || !result.chapter.expectedContent) return result;
@@ -120,6 +121,7 @@ export async function checkOnline(root, report, check, { browsing, download, ins
       };
       return result;
     }, pages, { retry: true });
+    evidence.timingsMs.preflight = Math.round(performance.now() - preflightStarted);
     const { attempts } = selection;
     const selected = selection.selectedMirror ? selection : browseOnly;
     if (selection.selectedMirror) await browseOnly?.discard();
@@ -135,7 +137,6 @@ export async function checkOnline(root, report, check, { browsing, download, ins
 
     // Exports use untouched preferences. The browsing test changes preferences only afterwards.
     // Keep the site page and HTTP cache; the download dialog is dismissed before testing its defaults.
-    const preflightErrors = [...evidence.errors];
     const prefs = () => book.evaluate(() => Object.entries(localStorage)
       .filter(([key]) => key.startsWith('__esj_smoke_gm:') && key.includes('preferences')));
     let browsingPage = book;
@@ -144,11 +145,22 @@ export async function checkOnline(root, report, check, { browsing, download, ins
       const initialPreferences = await prefs();
       observeRelevantRequests(book, downloadEvidence.requests);
       selection.allowExports(true);
+      const downloadStarted = performance.now();
+      let qualityTime = 0;
       try {
         await exerciseDownloads(run, book, selection.catalog, selection.reference, report.candidate,
-          downloadEvidence, directory, performance.now() + 57_000, inspectFiles);
+          downloadEvidence, directory, downloadStarted + 57_000, inspectFiles && (async files => {
+            const qualityStarted = performance.now();
+            try {
+              await inspectFiles(files);
+            } finally {
+              qualityTime = performance.now() - qualityStarted;
+              evidence.timingsMs.quality = Math.round(qualityTime);
+            }
+          }));
       } finally {
         selection.allowExports(false);
+        evidence.timingsMs.download = Math.round(performance.now() - downloadStarted - qualityTime);
       }
       if (browsing) {
         const dialog = book.locator(dialogSelector + '[open]');
@@ -166,13 +178,17 @@ export async function checkOnline(root, report, check, { browsing, download, ins
       for (const id of Object.keys(browserCases)) await run(id, false);
     }
     if (browsing && browsingPage) {
-      const initialErrorCount = evidence.errors.length;
-      Object.assign(browseEvidence, { acceptedAttempt, selectedMirror, detailDurationMs: attempts.find(attempt => attempt.number === acceptedAttempt).detail.durationMs });
-      Object.defineProperties(browseEvidence, {
-        errors: { get: () => [...preflightErrors, ...evidence.errors.slice(initialErrorCount)] },
-        unexpectedDownload: { get: () => unexpectedDownloads.has(acceptedAttempt), enumerable: true },
-      });
-      await browseCases(run, browsingPage, chapter, report.candidate, browseEvidence);
+      const browsingStarted = performance.now();
+      const detailDurationMs = attempts.find(attempt => attempt.number === acceptedAttempt).detail.durationMs;
+      try {
+        await browseCases(run, browsingPage, chapter, report.candidate, {
+          acceptedAttempt, selectedMirror, detailDurationMs, errors: evidence.errors,
+          get unexpectedDownload() { return unexpectedDownloads.has(acceptedAttempt); },
+        });
+      } finally {
+        browseEvidence.unexpectedDownload = unexpectedDownloads.has(acceptedAttempt);
+        evidence.timingsMs.browsing = Math.round(performance.now() - browsingStarted);
+      }
     }
     if (diagnosticsDir && records.some(entry => entry.status !== 'PASS')) {
       await mkdir(diagnosticsDir, { recursive: true });
