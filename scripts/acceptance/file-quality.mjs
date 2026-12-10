@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { verifyCover } from './cover.mjs';
+import { verifyCover, verifyIllustrations } from './cover.mjs';
+import { publicAddress } from './mirrors.mjs';
 import { qualityCases } from './cases.mjs';
 import { openEpub, readBomTxt } from './download-files.mjs';
 import { checkEpubCompliance } from './epubcheck.mjs';
@@ -34,7 +35,7 @@ function bookReference({ html, chapterPaths }) {
   return { title, author, tags, synopsis, groups };
 }
 
-export function chapterProjections({ chapters, synopsis }) {
+export function chapterProjections({ chapters, synopsis, beta }) {
   const parser = new DOMParser();
   const inline = 'a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr';
   const literal = 'code,pre,rp,svg,math,[lang|="ja" i],[lang|="ko" i]';
@@ -101,7 +102,31 @@ export function chapterProjections({ chapters, synopsis }) {
         const lines = clone.textContent.split('\u0001').filter(meaningful).length;
         return [node.localName, lines];
       });
-    return { txt, mapped: Boolean(mapped), hasInjectedMarkup, images, blocks, runs: runProjection(body),
+    let structure;
+    if (beta) {
+      const shape = node => [node.localName, ...[...node.children].map(shape)];
+      const rubies = [...body.querySelectorAll('ruby')];
+      const annotations = [...body.querySelectorAll('ruby rt')].map(node => {
+        const preserve = kana.test(node.textContent) || Boolean(node.closest('[lang|="ja" i],[lang|="ko" i]'));
+        return { preserve, runs: preserve ? [{ value: node.textContent, literal: true }] : runProjection(node) };
+      });
+      const breaks = [];
+      const walker = doc.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      let hasContent = false;
+      let count = 0;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.localName === 'br') count++;
+        else if (node.localName === 'img' || node.localName === 'hr' || (node.nodeType === Node.TEXT_NODE && meaningful(node.data))) {
+          if (hasContent && count) breaks.push(count);
+          count = 0;
+          hasContent = true;
+        }
+      }
+      structure = { ruby: rubies.map(shape), annotations, breaks,
+        parentheses: [...body.querySelectorAll('ruby rp')].map(node => node.textContent) };
+    }
+    return { txt, mapped: Boolean(mapped), hasInjectedMarkup, images, blocks, runs: runProjection(body), structure,
+      title: beta && !source ? doc.querySelector('h1')?.textContent : undefined,
       separators: body.querySelectorAll('hr, [role=separator]').length };
   });
   let description;
@@ -186,11 +211,11 @@ async function project(page, extract, input, failure) {
     return await page.evaluate(extract, input);
   } catch {
     // A Playwright exception can include fragments of the input page.
-    throw new Error(failure);
+    assert.fail(failure);
   }
 }
 
-function compareNavigation(pkg, reference, titles, convert) {
+function compareNavigation(pkg, reference, titles, convert, traditional = false) {
   const groupTrees = [];
   const groupLists = new Map();
   for (const [index, title] of titles.entries()) {
@@ -207,7 +232,7 @@ function compareNavigation(pkg, reference, titles, convert) {
     siblings.push({ label: title, href, children: [] });
   }
   const front = pkg.spine.filter(id => !/^chapter\d+$/.test(id)).map(id => {
-    const label = { 'cover-page': '封面', synopsis: '简介', contents: '目录' }[id];
+    const label = { 'cover-page': '封面', synopsis: traditional ? '簡介' : '简介', contents: traditional ? '目錄' : '目录' }[id];
     return { label, href: pkg.manifest.find(item => item.id === id)?.href, children: [] };
   });
   const navigation = [...front, ...groupTrees];
@@ -272,70 +297,115 @@ export function assertChapterContent(expected, actual, convert) {
   }
 }
 
+export async function readQualitySources(page, reference, chapterPaths, beta = false) {
+  const book = await project(page, bookReference, { html: reference.detail, chapterPaths },
+    'Unable to read the original book metadata or catalog from the preflight response');
+  const sources = await project(page, chapterProjections, { chapters: reference.chapters, synopsis: book.synopsis, beta },
+    'Unable to derive the expected chapter text and layout from the preflight responses');
+  return { book, sources };
+}
+
+function checkRubyAndBreaks(source, output, convert) {
+  const [before, after] = [source.structure, output.structure];
+  assert(equal(before.ruby, after.ruby) && equal(before.parentheses, after.parentheses),
+    'EPUB lost or changed the Ruby, RT or RP markup');
+  assert(equal(before.breaks, after.breaks), 'EPUB changed an internal line break sequence');
+  const expected = before.annotations.map(({ runs }) => validXml(projectedText(runs, source.mapped ? undefined : convert)));
+  assert(equal(expected, after.annotations.map(({ runs }) => projectedText(runs))),
+    'EPUB changed protected Japanese readings or incorrectly converted Chinese ruby');
+  return { ruby: before.ruby.length, annotations: before.annotations.length, rp: before.parentheses.length,
+    protected: before.annotations.filter(item => item.preserve).length,
+    changed: expected.filter((value, index) => value !== projectedText(before.annotations[index].runs)).length,
+    breakRuns: before.breaks.length };
+}
+
 export async function inspectOnlineQuality(root, check, files) {
-  const { page, reference, selection, coverStatus } = files;
+  const { page, reference, selection, coverStatus, profile } = files;
   const compliance = files.epub && check('Q05', qualityCases.Q05, entry => checkEpubCompliance(files.epub, entry));
   try {
-    let book;
-    let sources;
-    const prepare = async () => {
-      book ??= await project(page, bookReference, { html: reference.detail, chapterPaths: selection.chapters },
-        'Unable to read the original book metadata or catalog from the preflight response');
-      sources ??= await project(page, chapterProjections, { chapters: reference.chapters, synopsis: book.synopsis },
-        'Unable to derive the expected chapter text and layout from the preflight responses');
-    };
+    let prepared = files.prepared;
+    const prepare = async () => prepared ??= await readQualitySources(page, reference, selection.chapters, Boolean(profile));
+    let convert = profile?.convert;
     if (files.txt) await check('Q02', qualityCases.Q02, async entry => {
       entry.details = { sha256: await sha256File(files.txt) };
-      await prepare();
+      const { book, sources } = await prepare();
       const actual = files.parsed?.txt ?? await readBomTxt(files.txt);
-      const header = [book.title, '作者：' + book.author, '共 ' + selection.count + ' 章', '来源：' + reference.source,
-        '='.repeat(40)].join('\n');
+      const header = [convert ? convert(book.title) : book.title, ...(book.author ? ['作者：' + book.author] : []),
+        '共 ' + selection.count + ' 章', '来源：' + reference.source, '='.repeat(40)].join('\n');
       const expected = header + '\n\n' + sources.chapters.map((chapter, index) =>
-        reference.titles[index] + '\n\n' + chapter.txt).join('\n\n\n');
+        (convert ? convert(reference.titles[index]) : reference.titles[index]) + '\n\n' +
+        (convert && !chapter.mapped ? convert(chapter.txt) : chapter.txt)).join('\n\n\n');
       assert(!actual.includes('\ufffd') && !actual.includes('[抓取失败:'), 'TXT contains a replacement character or a fetch-failure placeholder');
       assert(actual.normalize('NFC') === expected.normalize('NFC'), 'TXT differs from the complete original paragraphs, chapter order, headers or image placeholders');
+      if (profile) Object.assign(entry.details, { lines: actual.split('\n').length,
+        imagePlaceholders: (actual.match(/\[图\]/g) ?? []).length });
     });
 
     if (!files.epub) return;
     let archive;
-    let convert;
+    let pkg;
     await check('Q03', qualityCases.Q03, async entry => {
-      await prepare();
-      const OpenCC = createRequire(join(root, 'tests/offline/package.json'))('opencc-js');
-      convert = OpenCC.Converter({ from: 'twp', to: 'cn' });
+      const { book, sources } = await prepare();
+      if (!profile) {
+        const OpenCC = createRequire(join(root, 'tests/offline/package.json'))('opencc-js');
+        convert = OpenCC.Converter({ from: 'twp', to: 'cn' });
+      }
       let xmlDocuments;
       try {
         archive = files.parsed?.archive ?? openEpub(files.epub);
         xmlDocuments = Object.fromEntries(archive.entries.filter(path => /^OEBPS\/.*\.(?:xhtml|opf|ncx)$/.test(path))
           .map(path => [path, new TextDecoder('utf-8', { fatal: true }).decode(archive.entry(path))]));
       } catch {
-        throw new Error('EPUB archive entries could not be read as UTF-8 documents');
+        assert.fail('EPUB archive entries could not be read as UTF-8 documents');
       }
-      const pkg = await project(page, epubPackage, { sources: xmlDocuments, packagePath: 'OEBPS/package.opf' },
+      pkg = await project(page, epubPackage, { sources: xmlDocuments, packagePath: 'OEBPS/package.opf' },
         'Malformed or missing EPUB package, navigation or XHTML XML');
       const expectedTags = [...new Set(book.tags.map(validXml).map(convert).map(validXml).map(tag => tag.trim()).filter(Boolean))];
       const wantedDescription = projectedText(sources.description ?? [], value => convert(validXml(value)));
       const expectedMetadata = {
-        title: [convert(book.title)], author: [book.author], language: ['zh-Hans'], source: [reference.source],
-        tags: expectedTags, description: wantedDescription ? [wantedDescription] : [],
+        title: [convert(book.title)], author: book.author ? [book.author] : [], language: [profile?.language ?? 'zh-Hans'],
+        source: [reference.source], tags: expectedTags, description: wantedDescription ? [wantedDescription] : [],
       };
       const mismatched = Object.keys(expectedMetadata).filter(field => !equal(
         field === 'description' ? pkg[field].map(normalize) : pkg[field], expectedMetadata[field]));
       assert(!mismatched.length, 'EPUB OPF metadata differs from the original detail: ' + mismatched.join(', '));
       assert(pkg.spine.includes('contents') && pkg.spine.includes('synopsis') === Boolean(book.synopsis),
         'EPUB reading order does not contain the expected contents or synopsis');
-      compareNavigation(pkg, book, reference.titles.map(convert), convert);
+      if (profile) {
+        const chapterFiles = archive.entries.filter(path => /^OEBPS\/chapter\d+\.xhtml$/.test(path));
+        const ordered = reference.titles.map((_, index) => 'chapter' + (index + 1));
+        assert(equal(chapterFiles.sort(), ordered.map(id => 'OEBPS/' + id + '.xhtml').sort()) &&
+          equal(pkg.spine.filter(id => /^chapter\d+$/.test(id)), ordered), 'EPUB contains missing, extra, or reordered chapters');
+      }
+      const traditional = typeof profile?.traditionalContents === 'function'
+        ? await profile.traditionalContents() : profile?.traditionalContents;
+      compareNavigation(pkg, book, reference.titles.map(convert), convert, traditional);
       entry.details = checkReferences(archive, pkg, coverStatus);
       return verifyCover(page, files.cover, archive, pkg, coverStatus, entry.details);
     });
 
-    await check('Q04', qualityCases.Q04, async () => {
-      await prepare();
-      assert(archive && convert, 'EPUB chapter comparison requires an open archive and the pinned OpenCC converter');
+    await check('Q04', qualityCases.Q04, async entry => {
+      const { sources } = await prepare();
+      assert(archive && convert, 'EPUB chapter comparison requires an open archive and the expected converter');
       const actual = await project(page, chapterProjections, { chapters: reference.chapters.map((_, index) => ({
         html: archive.xml('chapter' + (index + 1) + '.xhtml'), source: false,
-      })) }, 'Unable to read the exported chapter XHTML for content comparison');
+      })), beta: Boolean(profile) }, 'Unable to read the exported chapter XHTML for content comparison');
+      if (profile && sources.chapters.some((chapter, index) => actual.chapters[index].images.length < chapter.images.length)) {
+        await Promise.all(files.cover.readings);
+        const unavailable = sources.chapters.flatMap(chapter => chapter.images).find(url =>
+          !files.cover.bodies.some(image => image.url === url) &&
+          files.cover.evidence.requests.some(request => request.url === publicAddress(url) && request.external));
+        if (unavailable) return { status: 'BLOCKED', reason: 'A public chapter illustration could not be retrieved', details: { url: publicAddress(unavailable) } };
+      }
       assertChapterContent(sources, actual, convert);
+      if (profile) {
+        assert(equal(actual.chapters.map(chapter => chapter.title), reference.titles.map(convert)),
+          'EPUB chapter heading differs from the selected source chapter');
+        entry.details = {
+          chapters: sources.chapters.map((chapter, index) => checkRubyAndBreaks(chapter, actual.chapters[index], convert)),
+          illustrations: await verifyIllustrations(page, files.cover, archive, sources.chapters, actual.chapters, pkg.manifest),
+        };
+      }
     });
   } finally {
     await compliance;

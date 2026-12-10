@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { accessIssue, guestBook, guestHost, publicAddress } from './mirrors.mjs';
 
 const coverHost = 'img.ketiv.net';
+const betaImageHosts = new Set([coverHost, 'i.imgs.ovh', 'i.ibb.co']);
 const maxImageBytes = 12 * 1024 * 1024;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -50,10 +51,11 @@ export function installGmRequest() {
   window.GM.xmlHttpRequest = details => request(details, true);
 }
 
-function allowedUrl(value) {
+function allowedUrl(value, beta = false) {
   const url = new URL(value);
-  return url.protocol === 'https:' && url.host === coverHost && !url.username && !url.password &&
-    /^\/image\/[\w-]+$/.test(url.pathname);
+  if (url.protocol !== 'https:' || url.username || url.password) return false;
+  if (url.host === coverHost) return /^\/image\/[\w-]+$/.test(url.pathname);
+  return beta && betaImageHosts.has(url.host) && /\.(?:png|jpe?g|gif|webp|svg)$/i.test(url.pathname);
 }
 
 async function imageBody(response) {
@@ -74,13 +76,13 @@ export async function registerImageBridge(context, fetchImage = fetch) {
     const state = pages.get(page);
     if (!state || frame !== page.mainFrame()) return { kind: 'error' };
     const source = new URL(frame.url());
-    if (source.protocol !== 'https:' || source.host !== guestHost || source.pathname !== guestBook.detail) return { kind: 'error' };
+    if (source.protocol !== 'https:' || source.host !== guestHost || source.pathname !== state.detailPath) return { kind: 'error' };
     if (input?.cancel) {
       const running = pending.get(input.cancel);
       if (running?.page === page) running.controller.abort();
       return { kind: 'abort' };
     }
-    if (!state.urls.has(input?.url) || !allowedUrl(input.url) || input.method !== 'GET' || !input.anonymous ||
+    if (!state.urls.has(input?.url) || !allowedUrl(input.url, state.beta) || input.method !== 'GET' || !input.anonymous ||
         !['blob', 'arraybuffer'].includes(input.type) || pending.has(input.id)) return { kind: 'error' };
     const record = { route: 'GM', url: publicAddress(input.url) };
     state.evidence.requests.push(record);
@@ -98,7 +100,7 @@ export async function registerImageBridge(context, fetchImage = fetch) {
         if (response.status >= 300 && response.status < 400 && issue?.code !== 'challenge') {
           const target = new URL(response.headers.get('location') ?? '', url);
           await response.body?.cancel();
-          if (hops === 3 || !allowedUrl(target.href)) {
+          if (hops === 3 || !allowedUrl(target.href, state.beta)) {
             record.failure = 'Unapproved or excessive image redirect';
             return { kind: 'error' };
           }
@@ -117,7 +119,7 @@ export async function registerImageBridge(context, fetchImage = fetch) {
         record.sha256 = digest(bytes);
         if (!bytes.length || (!record.mime.startsWith('image/') && record.mime !== 'application/octet-stream')) {
           record.external = 'Image host returned an empty or non-image response';
-        } else state.bodies.push({ bytes, record });
+        } else state.bodies.push({ bytes, record, url: input.url });
         return { kind: 'success', status: response.status, statusText: response.statusText, finalUrl: url.href,
           mime: record.mime, payload: bytes.toString('base64') };
       }
@@ -130,47 +132,79 @@ export async function registerImageBridge(context, fetchImage = fetch) {
       pending.delete(input.id);
     }
   });
-  return async (page, detailHtml) => {
-    const urls = await page.evaluate(html => {
+  return async (page, detailHtml, betaSample) => {
+    const images = await page.evaluate(({ html, beta }) => {
       const doc = new DOMParser().parseFromString(html, 'text/html');
-      return [...new Set([...doc.querySelectorAll('.product-gallery img, .book-cover img, img.book-cover, img[itemprop="image"]')]
-        .flatMap(node => ['data-original', 'data-src', 'src'].map(attr => node.getAttribute(attr)))
-        .filter(Boolean).map(url => new URL(url, location.href).href))];
-    }, detailHtml);
-    const evidence = { candidates: urls.map(publicAddress), requests: [] };
-    const state = { urls: new Set(urls), evidence, bodies: [], readings: [] };
+      const candidates = [...doc.querySelectorAll('.product-gallery img, .book-cover img, img.book-cover, img[itemprop="image"]')]
+        .flatMap(node => ['data-original', 'data-src', 'src'].map(attr => node.getAttribute(attr)));
+      const illustrations = [];
+      if (beta) {
+        for (const node of doc.querySelectorAll('meta[property="og:image:secure_url"],meta[property="og:image"],' +
+          'meta[name="twitter:image"],meta[property="twitter:image"],meta[itemprop="image"]')) candidates.push(node.content);
+        for (const node of doc.querySelectorAll('#details .description img')) {
+          const urls = ['data-original', 'data-src', 'src'].map(attr => node.getAttribute(attr));
+          illustrations.push(urls.find(Boolean));
+          if (/封面|表紙|\bcover\b/i.test([node.alt, node.title].join(' '))) candidates.push(...urls);
+        }
+      }
+      function resolve(value) {
+        try {
+          const url = new URL(value.trim(), location.href);
+          if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return [];
+          if (beta) url.hash = '';
+          return [url.href];
+        } catch { return []; }
+      }
+      const covers = [...new Set(candidates.filter(Boolean).flatMap(resolve))];
+      return beta ? { candidates: covers, illustrations: illustrations.filter(Boolean).flatMap(resolve) } : covers;
+    }, { html: detailHtml, beta: Boolean(betaSample) });
+    const coverUrls = new Set(betaSample ? images.candidates : images);
+    const urls = new Set([...coverUrls, ...(images.illustrations ?? []), ...(betaSample?.illustrations ?? [])]);
+    const evidence = { candidates: [...coverUrls].map(publicAddress), requests: [] };
+    const state = { urls, coverUrls, evidence, bodies: [], readings: [],
+      detailPath: betaSample?.detailPath ?? guestBook.detail, beta: Boolean(betaSample) };
     pages.set(page, state);
     const requests = new Map();
     page.on('request', request => {
       if (request.resourceType() !== 'fetch') return;
       const prior = requests.get(request.redirectedFrom());
       if (!prior && !state.urls.has(request.url())) return;
-      const record = { route: 'fetch', url: prior?.url ?? publicAddress(request.url()), finalUrl: publicAddress(request.url()) };
-      requests.set(request, record);
+      const record = { route: 'fetch', url: prior?.record.url ?? publicAddress(request.url()), finalUrl: publicAddress(request.url()) };
+      requests.set(request, { record, url: prior?.url ?? request.url() });
       evidence.requests.push(record);
     });
     page.on('requestfailed', request => {
-      const record = requests.get(request);
-      if (record) record.failure = request.failure()?.errorText.match(/net::ERR_[A-Z_]+/)?.[0] ?? 'Browser image request failed';
+      const record = requests.get(request)?.record;
+      if (!record) return;
+      record.failure = request.failure()?.errorText.match(/net::ERR_[A-Z_]+/)?.[0] ?? 'Browser image request failed';
+      if (state.beta && /^net::ERR_(?:TIMED_OUT|CONNECTION_TIMED_OUT|CONNECTION_RESET|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|PROXY_CONNECTION_FAILED)$/
+        .test(record.failure)) record.external = record.failure;
     });
     page.on('console', message => {
-      if (message.type() === 'error' && /CORS policy/i.test(message.text()) && urls.some(url => message.text().includes(url))) {
+      if (message.type() === 'error' && /CORS policy/i.test(message.text()) && [...urls].some(url => message.text().includes(url))) {
         evidence.cors = true;
       }
     });
     page.on('response', response => {
-      const record = requests.get(response.request());
-      if (!record) return;
+      const observed = requests.get(response.request());
+      if (!observed) return;
+      const { record, url } = observed;
       record.httpStatus = response.status();
       record.mime = response.headers()['content-type']?.split(';')[0].trim();
       if (record.httpStatus >= 300 && record.httpStatus < 400) return;
       const issue = accessIssue(record.httpStatus, new URL(response.url()), { challenge: response.headers()['cf-mitigated'] === 'challenge' });
       if (issue) record.external = issue.reason;
-      if (!response.ok() || !record.mime?.startsWith('image/') || !allowedUrl(response.url())) return;
+      if (!response.ok()) return;
+      if (!record.mime?.startsWith('image/') && !(state.beta && record.mime === 'application/octet-stream')) {
+        if (state.beta) record.external = 'Image host returned a non-image response';
+        return;
+      }
+      if (!allowedUrl(response.url(), state.beta) && !(state.beta && new URL(response.url()).host === guestHost)) return;
       state.readings.push(response.body().then(bytes => {
         record.bytes = bytes.length;
         record.sha256 = digest(bytes);
-        state.bodies.push({ bytes, record });
+        if (bytes.length) state.bodies.push({ bytes, record, url });
+        else if (state.beta) record.external = 'Image host returned an empty response';
       }).catch(() => { record.failure = 'Browser response body unavailable'; }));
     });
     return state;
@@ -196,14 +230,16 @@ async function pixels(page, bytes, mime) {
 export async function verifyCover(page, state, archive, pkg, status, details) {
   assert(state?.evidence.candidates.length, 'The fixed online sample no longer exposes its expected cover candidate');
   await Promise.all(state.readings);
-  if (!state.bodies.length && status !== 'included' && state.evidence.requests.some(request => request.external)) {
+  const sources = state.bodies.filter(body => state.coverUrls.has(body.url));
+  const addresses = new Set(state.evidence.candidates);
+  if (!sources.length && status !== 'included' && state.evidence.requests.some(request => addresses.has(request.url) && request.external)) {
     details.coverStage = 'remote-image-response';
     return { status: 'BLOCKED', reason: 'The public cover service did not deliver usable image data' };
   }
-  assert(state.bodies.length, 'No real source cover bytes were captured by the acceptance harness');
+  assert(sources.length, 'No real source cover bytes were captured by the acceptance harness');
   details.coverStage = 'source-decode';
   let validSource = false;
-  for (const { bytes: input, record } of state.bodies) {
+  for (const { bytes: input, record } of sources) {
     let original;
     try { original = await pixels(page, input, record.mime); }
     catch { record.decode = 'invalid'; continue; }
@@ -231,4 +267,35 @@ export async function verifyCover(page, state, archive, pkg, status, details) {
   }
   if (!validSource && status !== 'included') return { status: 'BLOCKED', reason: 'The public cover response could not be decoded as an image' };
   assert.fail('Embedded cover does not match the decoded sample image');
+}
+
+export async function verifyIllustrations(page, state, archive, expected, actual, manifest) {
+  await Promise.all(state.readings);
+  const verified = new Map();
+  for (const [chapter, output] of expected.map((chapter, index) => [chapter, actual[index]])) {
+    for (const [index, url] of chapter.images.entries()) {
+      const href = output.images[index];
+      const item = manifest.find(entry => entry.href === href);
+      assert(item?.type.startsWith('image/'), 'An illustration does not point to a packaged image');
+      if (verified.has(url)) continue;
+      const data = archive.entry('OEBPS/' + href);
+      assert(data.length, 'A packaged illustration is empty');
+      const bytesSha256 = digest(data);
+      for (const { bytes, record } of state.bodies.filter(body => body.url === url)) {
+        if (record.sha256 !== bytesSha256) {
+          const original = await pixels(page, bytes, record.mime);
+          const packaged = await pixels(page, data, item.type);
+          const scale = Math.min(1, Math.sqrt(5_600_000 / (original.width * original.height)));
+          if (packaged.width !== Math.max(1, Math.floor(original.width * scale)) ||
+              packaged.height !== Math.max(1, Math.floor(original.height * scale))) continue;
+          const distance = packaged.sample.reduce((sum, value, i) => sum + Math.abs(value - original.sample[i]), 0);
+          if (distance / packaged.sample.length > 12) continue;
+        } else if (item.type !== 'image/svg+xml') await pixels(page, data, item.type);
+        verified.set(url, { path: href, bytes: data.length, sha256: bytesSha256, sourceSha256: record.sha256, route: record.route });
+        break;
+      }
+      assert(verified.has(url), 'A packaged illustration does not match the captured source image');
+    }
+  }
+  return [...verified.values()];
 }

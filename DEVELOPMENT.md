@@ -265,6 +265,27 @@ GitHub Alpha 的手动入口接受 `online_platform=github` 或 `online_platform
 
 仅 GitHub 的 CircleCI 手动调度步骤读取仓库 Secret `CIRCLECI_TOKEN` 与项目、Pipeline Definition 两个 Variables。它通过官方 v2 API 发起一次 Pipeline，最多等待 9 分钟，按约 8 秒间隔查询。首次触发后 Workflow 尚未登记的 404 会继续查询同一运行，最多容许五次登记轮询；调度按作业 UUID 核对项目、Pipeline 与 Workflow 归属，汇总验证实际 checkout SHA、候选版本和 SHA-256，以及完整的必测清单。签名下载重定向不传递认证头。原始报告和调度记录见 `alpha-circleci-report`，统一结果见 `alpha-acceptance-report`。GitHub 路径不需要该凭据。现有 Token 到期日为 2027-01-09，届时应通过仓库 Secrets 续期。
 
+## Beta 在线导出验收
+
+第一阶段在本地运行同一套 Chromium、GM 请求桥接、格式解析、报告规范和 EPUBCheck 5.4.0，仅访问 `https://www.esjzone.one`。默认安装当前仓库的 Alpha 构建作为基准。选择 `--candidate=beta` 时，改用仓库中实际保存的 Beta 构建，并校验其声明版本。
+
+```sh
+node scripts/acceptance/beta-online.mjs
+node scripts/acceptance/beta-online.mjs --candidate=beta
+```
+
+| 游客预检 | 书籍／章节 ID | 导出检查 |
+| --- | --- | --- |
+| BG01 | 雨狐小姐的日常 · 1788983302／581193 | BE01 TXT 原文。BE02 EPUB 原文 |
+| BG02 | 从零开始创造魔法 · 1795967436／627682 | BE03 TXT 默认引擎转繁。BE04 EPUB OpenCC 加惯用语转繁 |
+| BG03 | 〈Infinite Connect〉MMO裡的溫暖屍體 · 1589853571／84462 | BE05 EPUB OpenCC 转简。BE06 EPUB 原文 |
+
+每个样本先用游客访问书页和指定正文，再通过该书自身的下载弹窗选中对应章节。两次导出共用浏览器会话、书页与预检取得的原文。Beta 检查覆盖 TXT 的 UTF-8 BOM、完整文本、作者和书名、段落、换行和图片占位。EPUB 检查 OPF、章序、导航、引用、封面、真实插图、正文、行内换行以及 Ruby/RT/RP 结构与读音。根据实际源页面比较作品标签。图床验证仅使用固定书页和正文声明的图片地址，并比较从浏览器或匿名 GM 请求实际获得的图片。当前 Infinite Connect 的正文样本含 Ruby/RT/RP 和中文注音，实测中未发现含假名的 RT。日文假名和混合读音仍通过 Alpha O25 验证。
+
+预检和导出均保留 `PASS`、`FAIL`、`BLOCKED` 或 `SKIP`。对应格式会记录现有 Q02 或 Q03–Q05 子结果。报告路径可由 `ESJ_ACCEPTANCE_REPORT` 指定，电子书保存在临时目录并于测试结束后清理。报告只记录用例、耗时、状态、公共 URL、计数和哈希。现有 Alpha 入口及 67 项清单沿用原有流程。
+
+Alpha.4 基准的三组游客预检和六次文件下载均完成。BE01–BE04 通过，BE05 和 BE06 均保留 `FAIL`，原因是 EPUBCheck 5.4.0 在 Infinite Connect 的简介及正文报告 `RSC-005`。其中正文报告存在不完整的 `ruby`，原网页中确有不带 RT 的 Ruby。两份文件的正文、注音结构和封面比较通过。该 EPUB 格式问题须在业务修复后再验收。
+
 ## 发布说明验收
 
 - 正式版以上一正式版为对照。Beta 以上一同系列的公开 Beta 为对照，同系列首个 Beta 以上一正式版为对照。按对应标签之间的实际变更核对每条说明。

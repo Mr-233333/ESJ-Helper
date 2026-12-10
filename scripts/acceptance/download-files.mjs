@@ -8,7 +8,8 @@ export function openEpub(file) {
   const cache = new Map();
   const entry = name => {
     assert.ok(entries.includes(name), 'Missing archive member: ' + name);
-    if (!cache.has(name)) cache.set(name, execFileSync('unzip', ['-p', file, name]));
+    // Reserialized chapter illustrations can exceed unzip's default 1 MiB output buffer.
+    if (!cache.has(name)) cache.set(name, execFileSync('unzip', ['-p', file, name], { maxBuffer: 32 * 1024 * 1024 }));
     return cache.get(name);
   };
   assert.equal(entries[0], 'mimetype');

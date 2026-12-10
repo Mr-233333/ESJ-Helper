@@ -45,13 +45,13 @@ export async function probeCompanionChapter(page, budget) {
   return result;
 }
 
-export function observeRelevantRequests(page, records) {
+export function observeRelevantRequests(page, records, chapterPaths = fixedPaths) {
   const requests = new Map();
   page.on('request', request => {
     const url = new URL(request.url());
     const from = request.redirectedFrom();
     const previous = from && requests.get(from);
-    const fixedChapter = mirrorOf(url.hostname) && fixedPaths.has(url.pathname);
+    const fixedChapter = mirrorOf(url.hostname) && chapterPaths.has(url.pathname);
     const opencc = url.hostname === 'cdn.jsdelivr.net' && /^\/npm\/opencc-js@[^/]+\/dist\/umd\/full\.js$/.test(url.pathname);
     if (!previous && !fixedChapter && !opencc) return;
     const record = { target: previous?.target ?? (opencc ? 'OpenCC' : url.pathname), url: publicAddress(url) };
@@ -100,22 +100,23 @@ function assertNoHelperErrors(evidence) {
   'Uncaught error from the actual Alpha candidate');
 }
 
-export async function readFixedCatalog(page) {
+export async function readFixedCatalog(page, chapters = downloadChapters) {
   const catalog = await page.locator('#chapterList a[href*="/forum/"]').evaluateAll(links => links
     .map(link => ({ path: link.pathname, title: link.textContent.trim() || link.dataset.title?.trim() }))
     .filter(link => link.title));
-  const positions = downloadChapters.map(chapter => catalog.findIndex(entry => entry.path === chapter.path));
+  const positions = chapters.map(chapter => catalog.findIndex(entry => entry.path === chapter.path));
   if (!positions.every((position, index) => position >= 0 && (index === 0 || position === positions[index - 1] + 1))) return;
   const titles = positions.map(position => catalog[position].title);
   if (!titles.every(title => catalog.filter(entry => entry.title === title).length === 1)) return;
   return { positions, titles, catalogLength: catalog.length };
 }
 
-async function selectRange(dialog, { positions, titles, catalogLength }) {
+export async function selectRange(dialog, { positions, titles, catalogLength }) {
   const from = dialog.locator('[name=start]');
   const to = dialog.locator('[name=end]');
   const maximum = Number(await to.getAttribute('max'));
   const desired = '「' + titles.join('」至「') + '」';
+  if (titles.length === 1) assert(maximum > 1, 'A single-entry catalog cannot be selected without exporting the full book');
   // Catalog-only entries can shift the range by the difference between the lists.
   const earliest = Math.max(1, positions[0] + 1 - Math.max(0, catalogLength - maximum));
   for (let start = Math.min(positions[0] + 1, maximum - titles.length + 1); start >= earliest; start--) {
@@ -126,20 +127,22 @@ async function selectRange(dialog, { positions, titles, catalogLength }) {
       return { start, end, titles };
     }
   }
-  throw new Error('No valid range preview matched the two linked public chapters');
+  throw new Error('No valid range preview matched the selected public chapters');
 }
 
-async function configureExport(dialog, format) {
+async function configureExport(dialog, { script: mode, engine: engineName, idioms: withIdioms }) {
   const script = dialog.locator('[name=script]');
-  const mode = format === 'txt' ? 'original' : 'simplified';
   await script.selectOption(mode);
   assert.equal(await script.inputValue(), mode, 'Requested export language was not selected');
-  if (format === 'epub') {
-    const engine = dialog.locator('[name=engine][value=opencc]');
-    const idioms = dialog.locator('[name=idioms]');
+  if (mode !== 'original') {
+    const engine = dialog.locator(`[name=engine][value="${engineName}"]`);
     await engine.check();
-    await idioms.setChecked(true);
-    assert(await engine.isChecked() && await idioms.isChecked(), 'OpenCC or regional idioms were not selected');
+    assert(await engine.isChecked(), 'Requested conversion engine was not selected');
+    if (engineName === 'opencc') {
+      const idioms = dialog.locator('[name=idioms]');
+      await idioms.setChecked(withIdioms);
+      assert.equal(await idioms.isChecked(), withIdioms, 'Requested regional idioms setting was not selected');
+    }
   }
 }
 
@@ -184,16 +187,20 @@ function monitorExport(dialog, format) {
   }, format);
 }
 
-async function exportFile(page, dialog, format, directory, evidence, deadline) {
+export async function exportFile(page, dialog, format, directory, evidence, deadline, options = {}) {
+  const { settings = format === 'txt' ? { script: 'original' } :
+    { script: 'simplified', engine: 'opencc', idioms: true },
+    expectedTitle = guestBook.title, stem = 'export' } = options;
   const start = performance.now();
   const requestStart = evidence.requests.length;
-  const attempt = { format, mode: format === 'txt' ? 'original' : 'simplified / OpenCC / idioms' };
+  const attempt = { format, mode: settings.script === 'original' ? 'original' :
+    [settings.script, settings.engine === 'opencc' ? 'OpenCC' : 'default', settings.idioms ? 'idioms' : null].filter(Boolean).join(' / ') };
   evidence.exports.push(attempt);
   const received = [];
   const onDownload = download => received.push(download);
   page.on('download', onDownload);
   try {
-    await configureExport(dialog, format);
+    await configureExport(dialog, settings);
     await monitorExport(dialog, format);
     await dialog.locator('button[value="' + format + '"]').click();
     try {
@@ -212,11 +219,12 @@ async function exportFile(page, dialog, format, directory, evidence, deadline) {
     assert.equal(received.length, 1, 'Expected a single actual ' + format.toUpperCase() + ' download');
     const download = received[0];
     assert(await download.failure() === null, 'Chromium could not save the download');
-    const path = join(directory, 'export.' + format);
+    const path = join(directory, stem + '.' + format);
     await download.saveAs(path);
-    attempt.filename = download.suggestedFilename() === guestBook.title + '.' + format
+    attempt.filename = download.suggestedFilename() === expectedTitle.replace(/[\x00-\x1f\\/:*?"<>|]/g, '_') + '.' + format
       ? download.suggestedFilename() : 'unexpected filename';
     attempt.bytes = (await stat(path)).size;
+    if (options.settings && ui.chaptersFailed) throw new Error('The candidate reported a chapter download failure');
     return { attempt, path };
   } finally {
     attempt.durationMs = Math.round(performance.now() - start);

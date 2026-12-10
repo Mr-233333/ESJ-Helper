@@ -49,8 +49,8 @@ export function collectErrors(page, errors, mirror, pageKind, attempt) {
 
 export const publicPageBudgetMs = 30_000;
 
-export async function openPublicPage(page, mirror, key, pageBudget = publicPageBudgetMs, onReady) {
-  const url = mirrorUrl(mirror, guestBook[key]);
+export async function openPublicPage(page, mirror, key, pageBudget = publicPageBudgetMs, onReady, sample = guestBook) {
+  const url = mirrorUrl(mirror, sample[key]);
   const start = performance.now();
   const remaining = () => Math.max(1, Math.floor(pageBudget - (performance.now() - start)));
   const result = { url, finalUrl: null, httpStatus: null, expectedContent: false };
@@ -64,27 +64,28 @@ export async function openPublicPage(page, mirror, key, pageBudget = publicPageB
     const challenge = response?.headers()['cf-mitigated'] === 'challenge';
     const headerIssue = accessIssue(result.httpStatus, final, { challenge });
     if (headerIssue) return finish(headerIssue);
-    if (final.protocol !== 'https:' || !mirrorOf(final.hostname) || final.pathname !== guestBook[key]) {
+    if (final.protocol !== 'https:' || !mirrorOf(final.hostname) || final.pathname !== sample[key]) {
       return finish({ code: 'unexpected-url', reason: 'Navigation did not reach the fixed public page' });
     }
-    const observation = await page.waitForFunction(({ kind, title, chapter }) => {
+    const observation = await page.waitForFunction(({ kind, title, chapter, chapterTitle, betaSample }) => {
       if (/just a moment|access denied|attention required|request blocked|captcha/i.test(document.title)) {
         return 'challenge';
       }
       if (!document.querySelector('.offcanvas-wrapper') || !document.querySelector('.navbar') ||
           !document.title.includes(title)) return false;
+      if (betaSample && document.querySelector('#oops, #ageGate, .age-gate, form[action*="/my/login"]')) return 'restricted';
       if (kind === 'detail') {
         return Boolean(document.querySelector('.book-detail h2') && document.querySelector('.site-footer') &&
           document.querySelector('#chapterList a[href*="' + chapter + '"]')) && 'ok';
       }
-      if (!/第五[話话]/.test(document.title)) return false;
+      if (!new RegExp(chapterTitle).test(document.title)) return false;
       const body = document.querySelector('.forum-content');
       if (body?.querySelector('#oops')) return 'chapter-unavailable';
       return (body?.textContent.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 100 && 'ok';
-    }, { kind: key, title: guestBook.title, chapter: guestBook.chapter }, { timeout: remaining(), polling: 100 })
+    }, { kind: key, title: sample.title, chapter: sample.chapter, chapterTitle: sample.chapterTitle.source, betaSample: sample !== guestBook }, { timeout: remaining(), polling: 100 })
       .then(handle => handle.jsonValue());
     if (observation !== 'ok') return finish({ code: observation, reason: observation === 'challenge'
-      ? 'Challenge or access restriction page returned' : 'ESJ Zone returned an unavailable chapter placeholder' });
+      ? 'Challenge or access restriction page returned' : 'ESJ Zone returned an access restriction or unavailable chapter placeholder' });
     // Export interactions depend on the site's own DOM/jQuery initialization.
     if (key === 'detail' || onReady) {
       awaitingNativeReady = true;
@@ -103,12 +104,12 @@ export async function openPublicPage(page, mirror, key, pageBudget = publicPageB
   }
 }
 
-export async function openCandidateBrowser(root, expectedVersion, { acceptDownloads = false, downloadsPath } = {}) {
-  const script = await readFile(join(root, candidateName));
+export async function openCandidateBrowser(root, expectedVersion, { acceptDownloads = false, downloadsPath, file = candidateName } = {}) {
+  const script = await readFile(join(root, file));
   const text = script.toString('utf8');
   const [version] = metadata(text).version ?? [];
   assert.equal(version, expectedVersion);
-  const candidate = { file: candidateName, version, sha256: createHash('sha256').update(script).digest('hex') };
+  const candidate = { file, version, sha256: createHash('sha256').update(script).digest('hex') };
   const { chromium } = createRequire(join(root, 'tests/offline/package.json'))('playwright');
   const browser = await chromium.launch({ proxy: browserProxy(), timeout: 8_000, downloadsPath });
   try {

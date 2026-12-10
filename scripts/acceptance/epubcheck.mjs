@@ -45,7 +45,8 @@ export async function checkEpubCompliance(file, entry) {
       .slice(0, 20).map(message => ({
         code: /^[A-Z]{2,4}-\d{3}(?:_[a-z0-9]+)?$/i.test(message.ID) ? message.ID : undefined,
         severity: message.severity.toLowerCase(),
-        syntax: /\b(?:attribute|element) "[a-z][\w:.-]*" not allowed here/i.exec(message.message)?.[0],
+        syntax: /\b(?:attribute|element) "[a-z][\w:.-]*" (?:not allowed here|incomplete(?:; missing required element "[a-z][\w:.-]*")?)/i
+            .exec(message.message)?.[0],
         locations: (message.locations ?? []).slice(0, 4).map(location => ({
           // Only exporter-owned names and line numbers are safe for the Actions artifact.
           path: /^(?:META-INF\/container\.xml|OEBPS\/(?:package\.opf|toc\.ncx|(?:chapter\d+|contents|navigation|synopsis|cover)\.xhtml|images\/(?:img\d+|cover)\.[a-z0-9]+))$/.test(location.path)
