@@ -9,7 +9,7 @@ npm run build:alpha
 npm run build:beta
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。当前公开测试版为 `2.6.0-beta.1`，使用 `npm run build:beta` 生成 `ESJ-Helper.beta.user.js`，功能与验收过的 `2.6.0-alpha.3` 一致。当前 Alpha 候选为 `2.6.0-alpha.5`，产物为 `ESJ-Helper.alpha.user.js`。各产物的元数据和齿轮面板使用同一版本值。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。当前公开测试版为 `2.6.0-beta.2`，使用 `npm run build:beta` 生成 `ESJ-Helper.beta.user.js`，功能与验收过的 `2.6.0-alpha.5` 一致。当前 Alpha 候选为 `2.6.0-alpha.5`，产物为 `ESJ-Helper.alpha.user.js`。各产物的元数据和齿轮面板使用同一版本值。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
@@ -24,7 +24,7 @@ npm run build:beta
 
 ## 安装与手动对照
 
-在测试环境中安装候选脚本。2.5.0 起使用 GitHub 仓库地址作为命名空间。安装前核对候选脚本的名称和命名空间，管理器可能把旧标识和新标识识别为两份脚本。每次只启用一个版本。Safari Userscripts 4.x 按文件名保存脚本偏好，换版本时覆盖同名文件可以延续偏好。切回基准时重新安装标签中的脚本。[安装当前 Beta](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.6.0-beta.1/ESJ-Helper.beta.user.js) · [安装 Alpha 3 对照版](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.6.0-beta.1/ESJ-Helper.alpha.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
+在测试环境中安装候选脚本。2.5.0 起使用 GitHub 仓库地址作为命名空间。安装前核对候选脚本的名称和命名空间，管理器可能把旧标识和新标识识别为两份脚本。每次只启用一个版本。Safari Userscripts 4.x 按文件名保存脚本偏好，换版本时覆盖同名文件可以延续偏好。切回基准时重新安装标签中的脚本。[安装当前 Beta](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.6.0-beta.2/ESJ-Helper.beta.user.js) · [安装 Alpha.5 对照版](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.6.0-beta.2/ESJ-Helper.alpha.user.js) · [安装基准 2.3.2](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/v2.3.2/ESJ-Helper.user.js)
 
 用慢速网络打开书籍详情页，核对齿轮和下载入口出现后可以正常使用。选择站点简体或繁体后打开另一页，再用浏览器返回，确认语言、齿轮提示和设置页路由保持正常，页面只保有一套助手控件。实际脚本管理器的注入时机、授权接口和文件保存需在 Android Via、iPadOS Safari Userscripts 和桌面 Tampermonkey 分别验收。
 
@@ -97,7 +97,7 @@ npm run badges:version
 
 `dev` 上的 Actions 只在临时目录生成样例并输出 SHA-256。`main` 上会按日、手动触发或在徽章相关文件发生变化时重新读取数据，只提交像素确有变化的徽章 PNG。安装量接口暂时不可用时会重试一次，最终失败会在 Actions 中显示。版本徽章仍可更新。
 
-正式发布时，先更新 `src/userscript-header.txt`，再运行 `npm run build`。此命令同时生成 `ESJ-Helper.user.js` 和 `assets/badges/version.png`，版本徽章生成无需访问 Sleazy Fork。把脚本、版本徽章、两份 README 的版本说明与缓存参数、更新日志一并纳入发布提交。完成上述验收后再打正式标签和发布。Beta 构建使用 `npm run build:beta`。
+正式发布时，先更新 `src/userscript-header.txt`，再运行 `npm run build`。此命令同时生成 `ESJ-Helper.user.js` 和 `assets/badges/version.png`，版本徽章生成无需访问 Sleazy Fork。把脚本、版本徽章、两份 README 的版本说明与缓存参数、更新日志一并纳入发布提交。完成上述验收后再打正式标签和发布。Beta 发布在 `dev` 更新测试版版本号，使用 `npm run build:beta` 重建脚本，并在 `Beta acceptance` 选择 `beta` 验收。确认发布附件与报告中的候选产物 SHA-256 一致后创建 GitHub Pre-release。脚本内的「检查更新」继续查询 Sleazy Fork 正式版，Beta 通过 GitHub 安装链接分发。
 
 ## Alpha 自动验收
 
@@ -299,7 +299,7 @@ Alpha.4 基准的三组游客预检和六次文件下载均完成。BE01–BE04 
 
 `Beta acceptance` 是独立的手动工作流，选择 `dev`，再选择 `github` 或 `circleci` 作为唯一在线平台。候选默认使用仓库中已验证的 Alpha 构建。`beta` 选项从同一提交在临时目录重建 Beta 单文件，适用于验收待发布产物。临时重建不写入仓库或上传脚本。汇总会比对两次干净构建的 SHA-256、实际注入的文件、候选版本、提交和运行平台。CircleCI 路径另外核对 Pipeline、Workflow 和 Job 身份。
 
-工作流包含 Alpha 的全部 68 项、BO01–BO05、三个游客预检及 BE01–BE06。构建、公共依赖连通性和离线验收在 GitHub Actions 运行，所选平台依次运行 Alpha 联网验收与 Beta 三本书的六组单章导出。沿用现有单项超时和一次重试。Beta 联网命令外层预算为 1080 秒，CircleCI 调度最长 23 分钟。无自动切换平台。报告保留 FAIL、BLOCKED 和依赖 SKIP，缺失报告、候选不一致和必测未通过均阻断验收。
+工作流共 82 项核心检查，包括 Alpha 的全部 68 项、BO01–BO05、三个游客预检及 BE01–BE06。构建、公共依赖连通性和离线验收在 GitHub Actions 运行，所选平台依次运行 Alpha 联网验收与 Beta 三本书的六组单章导出。沿用现有单项超时和一次重试。Beta 联网命令外层预算为 1080 秒，CircleCI 调度最长 23 分钟。无自动切换平台。报告保留 FAIL、BLOCKED 和依赖 SKIP，缺失报告、候选不一致和必测未通过均阻断验收。
 
 | 编号 | 合成样本 |
 | --- | --- |
