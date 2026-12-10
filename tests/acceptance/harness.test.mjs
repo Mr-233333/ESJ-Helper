@@ -85,6 +85,7 @@ const versions = { alpha: '2.6.0-alpha.3' };
 const candidateSha = '2'.repeat(64);
 const pipeline = '11111111-1111-1111-1111-111111111111';
 const workflow = '22222222-2222-2222-2222-222222222222';
+const jobId = '33333333-3333-3333-3333-333333333333';
 const slug = 'circleci/org/project';
 const report = () => ({
   schemaVersion: 8, mode: 'site-online', git, versions, environment: { executionPlatform: 'CircleCI' },
@@ -149,8 +150,11 @@ function mockCircle(variant = '') {
       return Response.json({ vcs: { revision: variant === 'revision' ? '0'.repeat(40) : git.sha } });
     }
     if (url.pathname.endsWith('/job')) return Response.json({ items: [
-      { name: 'online-acceptance', type: 'build', job_number: 1, project_slug: slug, status: 'success' },
+      { id: jobId, name: 'online-acceptance', type: 'build', job_number: 1, project_slug: 'gh/example/repo', status: 'success' },
     ] });
+    if (url.pathname.endsWith('/jobs/' + jobId)) return Response.json({ id: jobId, name: 'online-acceptance',
+      project_id: variant === 'other-job' ? 'another-project' : 'project', pipeline_id: pipeline,
+      workflow_id: workflow, job_number: 1, status: 'success' });
     if (url.pathname.endsWith('/artifacts')) return Response.json({ items: variant === 'missing' ? [] : [
       { path: 'alpha-online.json', url: 'https://output.circle-artifacts.com/report' },
     ] });
@@ -178,7 +182,7 @@ test('Relay permits a short registration delay without a second trigger', async 
 
 test('Relay rejects auth, canceled job, different revision, missing and invalid artifacts', async () => {
   for (const [variant, problem] of [['auth', /HTTP 401/], ['canceled', /canceled/], ['revision', /revision/],
-    ['missing', /missing/], ['bad-json', /JSON/], ['artifact-mismatch', /identity/]]) {
+    ['missing', /missing/], ['bad-json', /JSON/], ['artifact-mismatch', /identity/], ['other-job', /job identity/]]) {
     const mock = mockCircle(variant);
     await assert.rejects(mock.run(), problem);
     assert.equal(mock.triggers(), variant === 'auth' ? 0 : 1);

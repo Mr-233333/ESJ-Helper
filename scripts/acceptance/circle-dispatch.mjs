@@ -128,10 +128,17 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
     const jobs = await call('CircleCI workflow jobs', '/workflow/' + workflow.id + '/job');
     const matching = jobs.items.filter(job => job.name === 'online-acceptance' && job.type === 'build');
     requireCondition(matching.length === 1, 'CircleCI workflow did not uniquely identify the online acceptance job');
-    const [job] = matching;
-    requireCondition(job.project_slug === slug && Number.isSafeInteger(job.job_number) && job.job_number > 0,
-      'CircleCI job project or job number mismatch');
+    const [listed] = matching;
+    requireCondition(uuid.test(listed.id ?? ''), 'CircleCI workflow did not return a valid job ID');
+    // The workflow listing can use a different project slug for GitHub App integrations.
+    // The job metadata API identifies the project, pipeline and workflow by immutable IDs.
+    const job = await call('CircleCI job identity', '/jobs/' + listed.id);
+    requireCondition(job.id === listed.id && job.project_id === slug.split('/').at(-1) &&
+      job.pipeline_id === pipeline.id && job.workflow_id === workflow.id &&
+      job.name === 'online-acceptance' && job.job_number === listed.job_number &&
+      Number.isSafeInteger(job.job_number) && job.job_number > 0, 'CircleCI job identity mismatch');
     requireCondition(['success', 'failed'].includes(job.status), 'CircleCI acceptance job ended with status ' + job.status);
+    remote.jobId = job.id;
     remote.jobNumber = job.job_number;
     const number = remote.pipelineNumber ?? workflow.pipeline_number;
     if (Number.isSafeInteger(number)) {

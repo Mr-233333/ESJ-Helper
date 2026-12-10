@@ -260,7 +260,7 @@ node scripts/acceptance/alpha.mjs --download-only
 
 GitHub Alpha 的手动入口接受 `online_platform=github` 或 `online_platform=circleci`。例如使用 `gh workflow run alpha-acceptance.yml --ref dev -f online_platform=circleci`。CircleCI 原生 `ESJ-Action` 也保留 `dev` 的 `online_acceptance=true` 手动入口。两个平台使用相同的 Node.js、Chromium、Java、EPUBCheck 和 `--site-online`。
 
-仅 GitHub 的 CircleCI 手动调度步骤读取仓库 Secret `CIRCLECI_TOKEN` 与项目、Pipeline Definition 两个 Variables。它通过官方 v2 API 发起一次 Pipeline，最多等待 9 分钟，按约 8 秒间隔查询。首次触发后 Workflow 尚未登记的 404 会继续查询同一运行，最多容许五次登记轮询；汇总验证运行归属、实际 checkout SHA、候选版本和 SHA-256，以及完整的必测清单。签名下载重定向不传递认证头。原始报告和调度记录见 `alpha-circleci-report`，统一结果见 `alpha-acceptance-report`。GitHub 路径不需要该凭据。现有 Token 到期日为 2027-01-09，届时应通过仓库 Secrets 续期。
+仅 GitHub 的 CircleCI 手动调度步骤读取仓库 Secret `CIRCLECI_TOKEN` 与项目、Pipeline Definition 两个 Variables。它通过官方 v2 API 发起一次 Pipeline，最多等待 9 分钟，按约 8 秒间隔查询。首次触发后 Workflow 尚未登记的 404 会继续查询同一运行，最多容许五次登记轮询；调度按作业 UUID 核对项目、Pipeline 与 Workflow 归属，汇总验证实际 checkout SHA、候选版本和 SHA-256，以及完整的必测清单。签名下载重定向不传递认证头。原始报告和调度记录见 `alpha-circleci-report`，统一结果见 `alpha-acceptance-report`。GitHub 路径不需要该凭据。现有 Token 到期日为 2027-01-09，届时应通过仓库 Secrets 续期。
 
 ## 发布说明验收
 
