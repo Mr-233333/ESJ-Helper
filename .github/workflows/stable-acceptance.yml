@@ -1,9 +1,6 @@
 name: Stable acceptance
 
 on:
-  push:
-    branches: [dev]
-    paths: [.github/workflows/stable-acceptance.yml]
   workflow_dispatch:
     inputs:
       online_platform:
