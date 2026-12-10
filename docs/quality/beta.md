@@ -35,7 +35,7 @@ ESJ_ACCEPTANCE_CANDIDATE=beta ESJ_ACCEPTANCE_CANDIDATE_DIR="$candidate_dir" \
 
 [压力测试](../../tests/offline/beta.test.mjs)使用离线浏览器上下文和合成站点响应。并发按导出期间的章节与图片请求分别计数，排除之前的语言抽样。验证章节档位 2、4、6 与图片档位 1、3、4。大样本每 120 毫秒采样 Linux 上 Node.js 与浏览器进程树 RSS，并对峰值相对基线增长超过 768 MiB 的情况报错。采样包含共享内存的重复计数，比较时使用相同环境、浏览器和样本。BO 用例输出的 EPUB 都须通过 EPUBCheck。
 
-Playwright 的 Linux Chromium/WebKit 覆盖浏览器引擎。Safari Userscripts、移动端授权和文件保存以真机结果为准，见 [Stable 规划](stable.md#人工真机验收)。
+Playwright 的 Linux Chromium/WebKit 覆盖浏览器引擎。Safari Userscripts、移动端授权和文件保存以真机结果为准，见 [维护者确认与覆盖范围](stable.md#维护者确认与发布后核对)。
 
 ## 多样本在线导出
 

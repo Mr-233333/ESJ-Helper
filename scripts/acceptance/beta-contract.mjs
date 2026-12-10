@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { betaOfflineCases } from './beta-offline-cases.mjs';
 import { betaOnlineIds, betaSamples } from './beta-online-cases.mjs';
 import { assertCases, conclusion, schemaVersion, validateCandidate, validateReport } from './report-contract.mjs';
+import { validateStableChecks } from './stable-contract.mjs';
 
 export function validateBetaBundle(bundle, { mode, git, versions, role, platform, sha }) {
   assert(bundle?.schemaVersion === schemaVersion && bundle.level === 'beta' && bundle.mode === mode &&
@@ -42,7 +43,9 @@ export function validateBetaBundle(bundle, { mode, git, versions, role, platform
     }
   }
   assert.equal(extended.conclusion, conclusion(extended.checks), 'Beta extended conclusion disagrees with checks');
-  const status = conclusion([...alpha.checks, ...extended.checks]);
+  const stable = role === 'stable' ? bundle.stable?.checks : [];
+  if (role === 'stable') validateStableChecks(stable, mode);
+  const status = conclusion([...alpha.checks, ...extended.checks, ...stable]);
   assert.equal(bundle.conclusion, status, 'Beta bundle conclusion disagrees with checks');
   return status;
 }

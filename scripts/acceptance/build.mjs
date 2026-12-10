@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { Script } from 'node:vm';
+import { stableVersion } from './stable-baselines.mjs';
 
 const required = {
   match: ['*://www.esjzone.one/*', '*://esjzone.one/*', '*://www.esjzone.cc/*', '*://esjzone.cc/*'],
@@ -41,7 +42,15 @@ export function declaredVersions(root) {
   const header = readFileSync(join(root, 'src/userscript-header.txt'), 'utf8');
   const builder = readFileSync(join(root, 'scripts/build.mjs'), 'utf8');
   const prerelease = /const prereleaseVersions = \{\s*'--alpha':\s*'([^']+)',\s*'--beta':\s*'([^']+)'\s*\}/.exec(builder);
-  return { stable: metadata(header).version?.[0], alpha: prerelease?.[1], beta: prerelease?.[2] };
+  const stable = process.env.ESJ_ACCEPTANCE_CANDIDATE === 'stable' ? stableVersion : metadata(header).version?.[0];
+  return { stable, alpha: prerelease?.[1], beta: prerelease?.[2] };
+}
+
+export function prepareStableHeader(copy) {
+  const file = join(copy, 'src/userscript-header.txt');
+  const source = readFileSync(file, 'utf8');
+  assert.equal(metadata(source).version?.length, 1, 'Expected one stable version declaration');
+  writeFileSync(file, source.replace(/^(\/\/ @version[ \t]+)\S+$/m, (_, prefix) => prefix + stableVersion));
 }
 
 function checkMetadata(fields) {
@@ -159,6 +168,7 @@ export async function checkBuilds(root, work, report, check) {
     const target = join(work, `build-${round}`);
     const ready = await check(`A1${round}`, `Clean lockfile install (build ${round})`, environment && (() => {
       copyInputs(root, target, inputs);
+      if (process.env.ESJ_ACCEPTANCE_CANDIDATE === 'stable') prepareStableHeader(target);
       const before = snapshot(target);
       run(target, 'npm', ['ci', '--include=dev', '--no-audit', '--no-fund'], 60_000);
       unchanged(before, snapshot(target));

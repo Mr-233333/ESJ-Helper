@@ -9,7 +9,7 @@ const fixedPaths = new Set(downloadChapters.map(chapter => chapter.path));
 const elapsedFormat = /^(?:(\d+)h(\d{2})m(\d{2})|(\d+)m(\d{2})|(\d+))s$/;
 export const exportBudgetMs = 60_000;
 
-export async function probeCompanionChapter(page, budget) {
+export async function probeCompanionChapter(page, budget, chapter = downloadChapters[1]) {
   const result = await page.evaluate(async ({ bookTitle, chapter, budget }) => {
     const url = new URL(chapter.path, location.origin);
     const start = performance.now();
@@ -38,7 +38,7 @@ export async function probeCompanionChapter(page, budget) {
         : { code: 'request-error', reason: 'Public chapter request failed' });
     }
   }, { bookTitle: guestBook.title, budget,
-    chapter: { path: downloadChapters[1].path, title: downloadChapters[1].title.source },
+    chapter: { path: chapter.path, title: chapter.title.source },
   });
   if (result.httpStatus && !result.expectedContent) {
     Object.assign(result, accessIssue(result.httpStatus, new URL(result.finalUrl), result));
@@ -116,7 +116,7 @@ export async function selectRange(dialog, { positions, titles, catalogLength }) 
   const from = dialog.locator('[name=start]');
   const to = dialog.locator('[name=end]');
   const maximum = Number(await to.getAttribute('max'));
-  const desired = '「' + titles.join('」至「') + '」';
+  const desired = titles.length === 1 ? '「' + titles[0] + '」' : '「' + titles[0] + '」至「' + titles.at(-1) + '」';
   if (titles.length === 1) assert(maximum > 1, 'A single-entry catalog cannot be selected without exporting the full book');
   // Catalog-only entries can shift the range by the difference between the lists.
   const earliest = Math.max(1, positions[0] + 1 - Math.max(0, catalogLength - maximum));

@@ -16,11 +16,21 @@
 | --- | --- |
 | Alpha | 在 `dev` 保留确认过的实际候选及构建结果，完成 [Alpha 验收](quality/alpha.md)。需要对照安装时引用候选提交的固定文件。 |
 | Beta | 使用已验收的开发候选更新 Beta 声明与分支文档，并重建 Beta 脚本。若是纯版本晋升，先核对归一化版本字符串后的脚本与 Alpha 逐字节一致，再用 `candidate=beta` 运行完整 [Beta 验收](quality/beta.md)。 |
-| 正式版 | 按授权从已认可的标签或独立发布分支准备正式构建。审查差异，避免带入后续开发改动。正式发布仍需当前自动化结果、独立检查、真机和 EPUB 阅读器的实际证据。完整的自动化门禁见[待实施规划](quality/stable.md)。 |
+| 正式版 | 按授权从已认可的标签或独立发布分支准备正式构建。审查差异，避免带入后续开发改动。正式发布要求 [Stable 自动化验收](quality/stable.md)通过，由维护者对该候选人工确认。 |
 
 [构建命令](../DEVELOPMENT.md#环境与构建)只用于所选的版本。保留候选提交、验证过的产物及其 SHA-256。必测项失败、受阻或缺失时暂停发行。已有分支、标签与发行记录按任务授权处理。
 
-## 创建发行与发布后核对
+### 正式版发布许可
+
+从通过的 Stable 运行下载 `stable-acceptance.json`。确认提交、候选 SHA-256、变更和限制后，由维护者记录确认并执行只读准入检查：
+
+```sh
+node scripts/acceptance/stable-release.mjs preflight stable-acceptance.json --maintainer-confirmed
+```
+
+缺少维护者确认时输出 `SKIP`。此命令不会发布文件或改动标签。维护者的确认应明确对应当次验收的提交与候选哈希。若正式发布准备改变了候选、徽章或待打标签的提交，先重新验收相应提交。
+
+## 创建发行
 
 1. 固定候选提交，确认标签指向该提交，检查版本声明、构建文件、验收中使用的版本与界面显示一致。
 2. 发布草稿中上传通过验收的文件。以验收报告及本地构建核对文件名、大小和 SHA-256，取得一致结果后再公开。若上传受阻，保持草稿并核对实际附件状态。
@@ -29,6 +39,16 @@
 5. 从公开安装 URL 重新下载附件并核对 SHA-256。核对 Release 类型与标签提交、脚本版本、安装链接和脚本内更新检查。记录真实结果与尚未通过的步骤。
 
 Beta 流程的已完成示例见 [Beta.2 发布验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48510429359)与[公开发行页](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.6.0-beta.2)。
+
+## 发布后核对
+
+正式发行公开后运行：
+
+```sh
+node scripts/acceptance/stable-release.mjs post-publish stable-acceptance.json
+```
+
+SR01 核对 GitHub Release、Latest、标签提交、安装地址与发行附件摘要。SR02 从公开地址重新下载，核对 SHA-256、版本和徽章，并检查 Sleazy Fork 的正式版更新元数据。未公开时记 `SKIP`，外部服务受阻记 `BLOCKED`，身份或产物不一致记 `FAIL`。单独记录结果，发布前验收不代替公开核对。
 
 ## 正式版徽章
 

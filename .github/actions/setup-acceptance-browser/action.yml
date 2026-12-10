@@ -8,7 +8,7 @@ inputs:
     description: Install the pinned desktop WebKit used in Beta offline checks
     default: 'false'
   candidate:
-    description: Candidate role, with Beta built in a temporary directory
+    description: Candidate role, with Beta and Stable built in a temporary directory
     default: alpha
 runs:
   using: composite
@@ -32,8 +32,10 @@ runs:
       if: inputs.webkit == 'true'
       shell: bash
       run: npm exec --prefix tests/offline -- playwright install --with-deps webkit
-    - name: Prepare a fresh Beta candidate outside the checkout
-      if: inputs.candidate == 'beta'
+    - name: Prepare a fresh release candidate outside the checkout
+      if: inputs.candidate == 'beta' || inputs.candidate == 'stable'
+      env:
+        ESJ_ACCEPTANCE_CANDIDATE: ${{ inputs.candidate }}
       shell: bash
       run: |
         npm ci --ignore-scripts --no-audit --no-fund

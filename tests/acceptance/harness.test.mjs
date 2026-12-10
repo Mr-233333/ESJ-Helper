@@ -9,8 +9,30 @@ import { installGmRequest, registerImageBridge } from '../../scripts/acceptance/
 import { guestBook, guestHost } from '../../scripts/acceptance/mirrors.mjs';
 import { homepage } from '../../scripts/acceptance/network.mjs';
 import { validateReport } from '../../scripts/acceptance/report-contract.mjs';
+import { stableOnlineCases } from '../../scripts/acceptance/stable-cases.mjs';
+import { deferredReleaseChecks, validateStableChecks } from '../../scripts/acceptance/stable-contract.mjs';
 
 const origin = 'https://' + guestHost;
+
+test('Stable requires the real EPUB results and reports publication checks separately', () => {
+  const result = (id, status = 'PASS') => ({ id, status, required: true, durationMs: 0 });
+  const live = Object.keys(stableOnlineCases).map(id => result(id));
+  const txt = live.find(row => row.id === 'SL02');
+  const epub = live.find(row => row.id === 'SL03');
+  txt.details = { quality: [result('Q02')] };
+  epub.details = { quality: [
+    { ...result('Q03'), details: { coverStatus: 'included' } },
+    result('Q04'),
+    { ...result('Q05'), details: { counts: { fatal: 0, error: 0, warning: 0 } } },
+  ] };
+  validateStableChecks(live, 'online');
+  epub.details.quality.at(-1).details.counts.warning = 1;
+  assert.throws(() => validateStableChecks(live, 'online'));
+  epub.status = 'BLOCKED';
+  validateStableChecks(live, 'online');
+  assert.throws(() => validateStableChecks(live.slice(1), 'online'), /Missing/);
+  assert.deepEqual(deferredReleaseChecks().map(row => [row.id, row.status]), [['SR01', 'SKIP'], ['SR02', 'SKIP']]);
+});
 
 test('Guest homepage accepts a forum category table and rejects unrelated or wrong-host pages', () => {
   const layout = '<div class="offcanvas-wrapper"><header class="navbar"></header>';

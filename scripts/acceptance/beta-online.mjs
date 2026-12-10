@@ -13,6 +13,8 @@ import { inspectOnlineQuality, readQualitySources } from './file-quality.mjs';
 import { guestHost, withGuestSite } from './mirrors.mjs';
 import { exportFile, observeRelevantRequests, readFixedCatalog, selectRange } from './online-download.mjs';
 import { conclusion, schemaVersion, statuses } from './report-contract.mjs';
+import { stableJourney } from './stable-online.mjs';
+import { stableOnlineCases } from './stable-cases.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const betaBudgetMs = 600_000;
@@ -197,6 +199,15 @@ async function checkBook(sample, context, report, directory, deadline) {
         return { status, reason: quality.filter(item => item.status !== 'PASS').map(item => item.id + ' ' + item.reason).join(' · ') || undefined };
       }, report.checks);
     }
+    if (report.candidateRole === 'stable' && sample.access === 'BG01' && setup.status === 'PASS') {
+      report.stable = await stableJourney(root, context,
+        { page, dialog, reference, directory, deadline, measure, converter: expectedConverter });
+      if (observed.errors.some(error => error.source === 'ESJ Helper')) {
+        await measure('SX01', 'Stable reading runtime', () => {
+          assert.fail('The candidate emitted an uncaught runtime error');
+        }, report.stable);
+      }
+    }
   } finally {
     await page?.close();
     observed.durationMs = Math.round(performance.now() - start);
@@ -217,10 +228,11 @@ const report = {
 let context;
 let directory;
 let timedOut = false;
+const budget = mode === 'stable' ? 840_000 : betaBudgetMs;
 const timeout = setTimeout(() => {
   timedOut = true;
   void context?.browser.close().catch(() => {});
-}, betaBudgetMs);
+}, budget);
 try {
   directory = await mkdtemp(join(tmpdir(), 'esj-beta-exports-'));
   const boot = performance.now();
@@ -231,9 +243,9 @@ try {
   report.browserSetupMs = Math.round(performance.now() - boot);
   for (const sample of betaSamples) {
     if (timedOut) break;
-    await checkBook(sample, context, report, directory, start + betaBudgetMs);
+    await checkBook(sample, context, report, directory, start + budget);
   }
-  assert(!timedOut, 'Beta online acceptance exceeded ' + betaBudgetMs + ' ms');
+  assert(!timedOut, 'Online acceptance exceeded ' + budget + ' ms');
 } catch (error) {
   await measure('BX01', 'Beta runner', () => { throw error; }, report.checks);
 } finally {
@@ -248,6 +260,11 @@ try {
     ...Object.fromEntries(statuses.map(status => [status, core.filter(row => row.status === status).length])),
     missing: betaOnlineIds.filter(id => !core.some(row => row.id === id)).length };
   report.conclusion = conclusion(report.checks);
+  if (mode === 'stable' && !report.stable) {
+    report.stable = Object.entries(stableOnlineCases).map(([id, name]) => ({
+      id, name, required: true, status: 'SKIP', durationMs: 0, reason: 'The inherited public book setup did not pass',
+    }));
+  }
   report.durationMs = Math.round(performance.now() - start);
   report.finishedAt = new Date().toISOString();
   await mkdir(dirname(output), { recursive: true });

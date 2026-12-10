@@ -67,6 +67,6 @@ node scripts/acceptance/alpha.mjs --online-only
 
 对照直接使用预检的书页与章节数据，不加抓正文或重新导出。TXT 依据自身换行与占位投影比较。EPUB 忽略序列化造成的边缘或连续布局空格差异，同时核对段落、换行、内联格式和分隔线。封面验证区分站点无封面与下载失败。图床受阻记录 `BLOCKED`，取得可用图片后嵌入或图像比对不符记录 `FAIL`。
 
-EPUBCheck 的 Fatal、Error、Warning 均须为零。工具版本、安装和排查见 [CI 指南](../ci.md)。脚本管理器注入、移动端文件保存及 Apple 图书等阅读器的行为另按[人工验收计划](stable.md)核对。
+EPUBCheck 的 Fatal、Error、Warning 均须为零。工具版本、安装和排查见 [CI 指南](../ci.md)。脚本管理器注入、移动端文件保存及 Apple 图书等阅读器的行为以实际核对的设备和环境为准。
 
 现行样本和用例的既有运行可从 Alpha.5 的 [GitHub Actions](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48503350699) 与 [CircleCI 调度汇总](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48503595453) 追溯。两次报告均记录该候选的 68 项通过。

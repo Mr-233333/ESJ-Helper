@@ -43,7 +43,8 @@ export function validateReport(part, { mode, git, versions, platform }) {
 export function validateCandidate(candidate, version, sha, required, role = 'alpha') {
   if (required) assert(candidate, 'Missing identity of the tested candidate');
   if (candidate) {
-    assert(candidate.file === 'ESJ-Helper.' + role + '.user.js' && candidate.version === version, 'Online candidate version or file mismatch');
+    const file = role === 'stable' ? 'ESJ-Helper.user.js' : 'ESJ-Helper.' + role + '.user.js';
+    assert(candidate.file === file && candidate.version === version, 'Online candidate version or file mismatch');
     assert(/^[a-f0-9]{64}$/.test(sha) && candidate.sha256 === sha, 'Online candidate SHA-256 differs from the expected build');
   }
 }

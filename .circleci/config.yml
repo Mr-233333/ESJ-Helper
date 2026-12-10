@@ -8,11 +8,17 @@ parameters:
     type: enum
     enum: ['off', alpha, beta]
     default: 'off'
+  stable_acceptance:
+    type: boolean
+    default: false
 
 jobs:
   online-acceptance:
     parameters:
       beta:
+        type: boolean
+        default: false
+      stable:
         type: boolean
         default: false
     docker:
@@ -50,7 +56,8 @@ jobs:
           key: esj-v1-quality-{{ arch }}-{{ checksum "scripts/acceptance/quality-tools.mjs" }}
           paths: [/tmp/esj-quality-tools/archives]
       - unless:
-          condition: << parameters.beta >>
+          condition:
+            or: [<< parameters.beta >>, << parameters.stable >>]
           steps:
             - run:
                 name: Run browsing, download and online file quality checks
@@ -82,6 +89,24 @@ jobs:
             - store_artifacts:
                 path: /tmp/beta-online.json
                 destination: beta-online.json
+      - when:
+          condition: << parameters.stable >>
+          steps:
+            - run:
+                name: Run Stable online acceptance
+                no_output_timeout: 11m
+                environment:
+                  ESJ_ACCEPTANCE_REPORT: /tmp/stable-online.json
+                  ESJ_CIRCLE_PIPELINE_ID: << pipeline.id >>
+                  ESJ_ACCEPTANCE_CANDIDATE: stable
+                command: |
+                  npm ci --ignore-scripts --no-audit --no-fund
+                  ESJ_ACCEPTANCE_CANDIDATE_DIR="$(node scripts/acceptance/candidate.mjs)"
+                  export ESJ_ACCEPTANCE_CANDIDATE_DIR
+                  timeout --kill-after=10s 1320s node scripts/acceptance/beta.mjs online
+            - store_artifacts:
+                path: /tmp/stable-online.json
+                destination: stable-online.json
 
 workflows:
   alpha-online:
@@ -100,6 +125,16 @@ workflows:
     jobs:
       - online-acceptance:
           beta: true
+          filters:
+            branches:
+              only: dev
+            tags:
+              ignore: /.*/
+  stable-online:
+    when: << pipeline.parameters.stable_acceptance >>
+    jobs:
+      - online-acceptance:
+          stable: true
           filters:
             branches:
               only: dev

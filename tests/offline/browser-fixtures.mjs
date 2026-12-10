@@ -33,6 +33,7 @@ export function launchBrowser(engine = 'chromium') {
 
 export async function fixturePage(t, browser, {
   candidate = false, duplicate = false, preferences, failures = [], holds = new Map(), empty = false, clock = false, respond,
+  previousScript,
 } = {}) {
   const context = await browser.newContext({ offline: true, serviceWorkers: 'block', acceptDownloads: true });
   const unexpected = [];
@@ -106,7 +107,18 @@ export async function fixturePage(t, browser, {
   }, { prefs: preferences, storageKey: preferencesKey });
   if (candidate) {
     const script = await readFile(candidatePath(fileURLToPath(repo)), 'utf8');
-    await context.addInitScript({ content: duplicate ? script + '\n' + script : script });
+    const content = previousScript ? `
+      if (localStorage.getItem('esj-test-upgraded') === 'yes') {
+        window.GM = {
+          getValue(key, fallback) { return localStorage.getItem('esj-test-gm:' + key) ?? fallback; },
+          setValue(key, value) { localStorage.setItem('esj-test-gm:' + key, value); }
+        };
+        ${script}
+      } else {
+        ${previousScript}
+      }
+    ` : duplicate ? script + '\n' + script : script;
+    await context.addInitScript({ content });
   }
 
   const page = await context.newPage();
