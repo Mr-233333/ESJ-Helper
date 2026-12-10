@@ -18,6 +18,7 @@ const routes = new Map([
   ['/forum/9001/103.html', 'chapter-103.html'],
   ['/forum/9001/109.html', 'chapter-109.html'],
   ['/forum/9001/120.html', 'mapped.html'],
+  ['/forum/9001/125.html', 'chapter-125.html'],
 ]);
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNQMHAAIgYIBQAPTgJB4qnmPgAAAABJRU5ErkJggg==', 'base64');
 
@@ -76,6 +77,9 @@ export async function fixturePage(t, browser, {
           : await readFile(new URL(routes.get(pathname), fixtures), 'utf8');
         if (pathname === bookPath && url.searchParams.has('mapped')) {
           body = body.replace('/forum/9001/103.html', '/forum/9001/120.html');
+        }
+        if (pathname === bookPath && url.searchParams.has('ruby')) {
+          body = body.replace('/forum/9001/101.html', '/forum/9001/125.html');
         }
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body });
       }

@@ -37,7 +37,8 @@ function bookReference({ html, chapterPaths }) {
 export function chapterProjections({ chapters, synopsis }) {
   const parser = new DOMParser();
   const inline = 'a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr';
-  const literal = 'code,pre,rt,rp,svg,math,[lang|="ja" i],[lang|="ko" i]';
+  const literal = 'code,pre,rp,svg,math,[lang|="ja" i],[lang|="ko" i]';
+  const kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
   const layout = 'p,blockquote,ol,ul,li,pre,table,tr,td,th,h1,h2,h3,h4,h5,h6,b,strong,i,em,ruby';
   const meaningful = value => /[^\s\u200b]/u.test(value);
   function runProjection(root) {
@@ -51,7 +52,7 @@ export function chapterProjections({ chapters, synopsis }) {
       if (node.nodeType === Node.TEXT_NODE) {
         buffer += node.data;
       } else if (node.nodeType === Node.ELEMENT_NODE) {
-        if (node.matches(literal)) {
+        if (node.matches(literal) || (node.localName === 'rt' && kana.test(node.textContent))) {
           flush();
           runs.push({ value: node.textContent, literal: true });
         } else if (node.matches(inline)) {

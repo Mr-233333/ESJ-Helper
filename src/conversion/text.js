@@ -57,12 +57,18 @@ export function convertTextRun(text, convert) {
   });
 }
 
+const japaneseKana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
 export function chapterTextRuns(element, extraExcluded) {
   const inline = 'a,b,bdi,bdo,cite,del,em,font,i,ins,mark,q,s,samp,small,span,strike,strong,sub,sup,time,tt,u,var,wbr';
-  const baseExcluded = 'code,pre,rt,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
+  const baseExcluded = 'code,pre,rp,script,style,svg,math,[lang|="ja" i],[lang|="ko" i]';
   const excluded = extraExcluded ? `${baseExcluded},${extraExcluded}` : baseExcluded;
   const runs = [];
   let nodes = [];
+  function skipsConversion(node) {
+    // 含假名的整段读音保留原文，避免误转换其中的日文汉字。
+    return node.matches(excluded) || (node.localName === 'rt' && japaneseKana.test(node.textContent));
+  }
   function flush() {
     if (nodes.length) runs.push(nodes);
     nodes = [];
@@ -72,7 +78,7 @@ export function chapterTextRuns(element, extraExcluded) {
       if (node.nodeType === Node.TEXT_NODE) {
         nodes.push(node);
       } else if (node.nodeType === Node.ELEMENT_NODE) {
-        if (node.matches(excluded)) {
+        if (skipsConversion(node)) {
           flush();
         } else if (node.matches(inline)) {
           visit(node);
@@ -84,7 +90,7 @@ export function chapterTextRuns(element, extraExcluded) {
       }
     }
   }
-  if (!element.matches(excluded)) visit(element);
+  if (!skipsConversion(element)) visit(element);
   flush();
   return runs;
 }

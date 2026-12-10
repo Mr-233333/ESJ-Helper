@@ -417,3 +417,45 @@ test('O24 An EPUB with no synopsis or tags omits the optional metadata and still
   assert.ok(!result.spine.includes('synopsis'));
   assert.match(epub.xml('chapter1.xhtml'), /雲端地圖 &amp; 測試/);
 });
+
+test('O25 Chinese ruby annotations convert both ways while Japanese readings and ruby markup stay intact', async t => {
+  const { page } = await checkout(t, { candidate: true });
+  await page.goto(origin + chapterPath(125));
+  const sample = await page.locator('#ruby-sample').evaluate(node => node.outerHTML);
+  await openExport(page, bookPath + '?ruby=1');
+  await exportField(page, '[name=end]').fill('1');
+
+  const cases = [
+    { script: 'original', base: '雲', first: ['惡', '滑鼠'], last: '恶，鼠标' },
+    { script: 'simplified', engine: 'site', base: '云', first: ['恶', '滑鼠'], last: '恶，鼠标' },
+    { script: 'traditional', engine: 'site', base: '雲', first: ['惡', '滑鼠'], last: '惡，鼠标' },
+    { script: 'simplified', engine: 'opencc', base: '云', first: ['恶', '滑鼠'], last: '恶，鼠标' },
+    { script: 'traditional', engine: 'opencc', base: '雲', first: ['惡', '滑鼠'], last: '惡，鼠標' },
+    { script: 'simplified', engine: 'opencc', idioms: true, base: '云', first: ['恶', '鼠标'], last: '恶，鼠标' },
+    { script: 'traditional', engine: 'opencc', idioms: true, base: '雲', first: ['惡', '滑鼠'], last: '惡，滑鼠' },
+  ];
+  const outputs = [];
+  for (const { script, engine, idioms, base, first, last } of cases) {
+    await setScript(page, script, engine, idioms);
+    const chapter = openEpub(await download(page, 'epub')).xml('chapter1.xhtml');
+    const result = await page.evaluate(({ chapter, sample, base, first, last }) => {
+      const parser = new DOMParser();
+      const original = parser.parseFromString(sample, 'text/html').querySelector('#ruby-sample');
+      original.firstChild.data = base;
+      const annotations = original.querySelectorAll('rt');
+      annotations[0].querySelector('strong').textContent = first[0];
+      annotations[0].lastChild.data = '，' + first[1];
+      annotations[6].textContent = last;
+      const doc = parser.parseFromString(chapter, 'application/xhtml+xml');
+      if (doc.querySelector('parsererror')) throw new Error('Ruby chapter is not well-formed XHTML');
+      const actual = document.importNode(doc.querySelector('#ruby-sample'), true);
+      return { actual: actual.outerHTML, expected: original.outerHTML };
+    }, { chapter, sample, base, first, last });
+    outputs.push({ ...result, name: [script, engine, idioms ? 'idioms' : null].filter(Boolean).join('/') });
+  }
+
+  // Collect every mode before asserting so a regression identifies all affected paths.
+  const differences = outputs.filter(({ actual, expected }) => actual !== expected)
+    .map(({ name, actual, expected }) => ({ name, actual, expected }));
+  assert.deepEqual(differences, [], 'Ruby text or markup differed from the expected EPUB chapter');
+});
