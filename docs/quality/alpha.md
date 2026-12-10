@@ -1,0 +1,72 @@
+# Alpha 验收
+
+Alpha 适用于开发候选。当前有 **68 项核心检查**，即构建 13 项、网络 6 项、离线回归 26 项、在线浏览 10 项、在线下载 8 项和导出质量 5 项。N01 是非阻断项，其余 67 项必测。编号以 [cases.mjs](../../scripts/acceptance/cases.mjs) 为准，状态和退出码见[质量体系](README.md#状态与判定)。
+
+## 运行入口
+
+按 [CI 本地环境](../ci.md#本地环境)安装依赖。在仓库根目录使用下列命令，按需选择检查范围。无参数时运行全部检查，含线上请求。CI 触发参数和预算见 [CI 指南](../ci.md)。
+
+```sh
+node scripts/acceptance/alpha.mjs
+node scripts/acceptance/alpha.mjs --build-only
+node scripts/acceptance/alpha.mjs --network-only
+node scripts/acceptance/alpha.mjs --offline-only
+node scripts/acceptance/alpha.mjs --browsing-only
+node scripts/acceptance/alpha.mjs --download-only
+node scripts/acceptance/alpha.mjs --online-only
+```
+
+`--online-only` 合并浏览、下载与在线质量。CI 在线 Job 使用 `--site-online`，在这些检查前增加站点连通性，外部服务由另一个 Job 使用 `--services-only` 检查。
+
+## 构建与候选
+
+[构建验收](../../scripts/acceptance/build.mjs)在两个独立临时目录中安装锁定依赖，各自生成正式、Alpha 和 Beta 三个产物。检查源码语法、关键授权和元数据、界面版本、单文件依赖、ES2020 与 Safari Userscripts 注入方式。正式构建允许写正式脚本和版本徽章，Alpha 和 Beta 模式各限对应脚本。两轮构建逐字节一致，A41 同时比较仓库当前 Alpha 文件与干净构建的 SHA-256。
+
+离线浏览回归与在线冒烟默认加载仓库中的候选脚本。在线报告记录实际注入的版本和 SHA-256，CI 汇总与构建报告比对。在 [Beta 工作流](beta.md)选择实际 Beta 候选时，复用相同检查并与对应 Beta 构建哈希比对。
+
+## 离线回归
+
+[unit.test.mjs](../../tests/offline/unit.test.mjs)直接测试无需 DOM 的模块。[browser.test.mjs](../../tests/offline/browser.test.mjs)在离线 Chromium 中测试真实界面、生产模块和候选脚本。自编书页和章节在 [fixtures](../../tests/offline/fixtures/)，预期 TXT 文本、EPUB 导航及元数据在 [golden](../../tests/offline/golden/)。路由拦截未知 URL 并使相关用例失败。OpenCC 使用锁定的本地资源，仍经过业务代码的 SRI 校验和页面桥接。
+
+| 编号 | 主要覆盖 |
+| --- | --- |
+| O01–O05 | 正文读取超时、章请求重试、跨域图片请求取消、计时与后台恢复、旧偏好迁移 |
+| O06–O09 | 简繁与混排识别、日文和混淆正文、字表缓存、OpenCC 双向及惯用语、目录顺序和同名篇章 |
+| O10–O14 | TXT BOM、全文和图片占位，EPUB 封面与插图去重、简介、选段起点、多级目录、章首章末清理与跨行内样式转换 |
+| O15–O20 | EPUB 标签、来源、简介和 XML 清理，全站覆盖后的原文导出，混淆正文保护，CDN 容错、缺章占位、选区和计时 |
+| O21–O24 | 设置保存、取消及确认重置、重复注入、设置页挂载失败后的恢复、可选元数据缺失 |
+| O25 | 中文 Ruby 注音双向转换、纯假名和混写日文保护、原文模式及 Ruby／RT／RP 结构 |
+| O26 | 对简介与正文中缺少有效 RT 的 Ruby 降级，保留文字、样式、换行和有效注音，再用 EPUBCheck 确认合规 |
+
+新增回归先用最小样本复现，选用合适的测试文件及唯一编号，登记到 [cases.mjs](../../scripts/acceptance/cases.mjs)。新增 HTML 后在 [测试路由](../../tests/offline/browser-fixtures.mjs)登记。比较文件时固定有业务意义的结构，避免以生成时间等动态字段作为预期。修改已有关联断言或预期样本前先核实实际行为。修复后用 `--offline-only` 检查用例清单和实际执行结果。
+
+对报告、请求和站点前置条件的回归，在 [harness.test.mjs](../../tests/acceptance/harness.test.mjs)用合成响应复现。可在临时样本中注入缺章、缺失 BOM、损坏 XHTML、跳过用例或错误候选哈希，再确认检查确实失败。
+
+## 样本与下载
+
+自动验收的 ESJ Zone 样本来自 `https://www.esjzone.one`，使用无登录的浏览器会话。访客书页为《雨狐小姐的日常》（`1788983302`），固定公开的第五、六话分别为 `580517`、`580652`，以链接身份定位并核对实际选区。另一个镜像保留在离线与脚本元数据覆盖中。联网操作遵守[请求与重试限制](../ci.md#在线请求预算)。
+
+| 编号 | 验收内容 |
+| --- | --- |
+| N01、N03、N06、N07 | 判断首页是真实论坛分类页或书籍首页，检查公开书页与第五话有实质内容且来自同一站点。N01 单独保留。 |
+| N04、N05 | 检查 OpenCC CDN 返回可用脚本，Sleazy Fork 返回符合预期的正式版元数据。 |
+| B01–B10 | 提前注入、书页与目录、下载入口唯一、弹窗和范围预览、齿轮版本、设置保存及退出、章节正文可见、无助手来源的运行异常或意外文件下载。 |
+| D01–D08 | 对固定两章各导出一次原文 TXT 和 OpenCC 简体加惯用语 EPUB。检查候选、选区、进度与计时、实际下载、文件名、章节数量和顺序。 |
+
+联合运行复用 Chromium 会话、书页和导航响应，第六话在导出前额外预检。D、Q 用初始偏好完成，弹窗关闭后再运行 B，避免设置操作影响下载用例。若只有书页和第五话可读，已有浏览检查仍可执行，依赖第六话的下载及文件质量记录受阻。真实文件只在临时目录存在，在清理前由 `inspectFiles` 回调直接检查，回调结束后不再使用该路径。
+
+## 文件质量
+
+| 编号 | 验收内容 |
+| --- | --- |
+| Q01 | 使用 EPUBCheck 校验由离线回归导出的样本。 |
+| Q02 | 对照原文 TXT 的 UTF-8 BOM、书名、作者、完整正文、章序、段落、换行和图片占位。 |
+| Q03 | 核对 EPUB 的 OPF 元数据、书脊、Nav、NCX、包内引用、书内目录及真实封面。 |
+| Q04 | 用锁定的 OpenCC 词典对照正文转换、XHTML 布局、插图及去重，保留代码、标记的日韩语与混淆正文等受保护内容。 |
+| Q05 | 使用 EPUBCheck 校验真正在线导出的 EPUB。 |
+
+对照直接使用预检的书页与章节数据，不加抓正文或重新导出。TXT 依据自身换行与占位投影比较。EPUB 忽略序列化造成的边缘或连续布局空格差异，同时核对段落、换行、内联格式和分隔线。封面验证区分站点无封面与下载失败。图床受阻记录 `BLOCKED`，取得可用图片后嵌入或图像比对不符记录 `FAIL`。
+
+EPUBCheck 的 Fatal、Error、Warning 均须为零。工具版本、安装和排查见 [CI 指南](../ci.md)。脚本管理器注入、移动端文件保存及 Apple 图书等阅读器的行为另按[人工验收计划](stable.md)核对。
+
+现行样本和用例的既有运行可从 Alpha.5 的 [GitHub Actions](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48503350699) 与 [CircleCI 调度汇总](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48503595453) 追溯。两次报告均记录该候选的 68 项通过。
