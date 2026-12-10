@@ -1,9 +1,6 @@
 name: Beta acceptance
 
 on:
-  push:
-    branches: [dev]
-    paths: [.github/workflows/beta-acceptance.yml]
   workflow_dispatch:
     inputs:
       online_platform:
