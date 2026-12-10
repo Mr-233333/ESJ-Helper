@@ -62,6 +62,7 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
   }
   async function call(label, path, options = {}) {
     const response = await send(label, api + path, { ...options, authenticated: true });
+    if (response.status === 404 && options.awaitRegistration) return null;
     requireCondition(response.ok, label + ' returned HTTP ' + response.status);
     return options.cleanup ? undefined : responseJson(response, label);
   }
@@ -95,8 +96,15 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
     if (Number.isSafeInteger(pipeline.number)) remote.pipelineNumber = pipeline.number;
     const triggeredAt = performance.now();
     console.log('CircleCI triggered pipeline ' + remote.pipelineId);
+    let registrationPolls = 0;
     while (!signal.aborted) {
-      const workflows = await call('CircleCI workflow listing', '/pipeline/' + pipeline.id + '/workflow');
+      const awaitRegistration = !workflow && registrationPolls++ < 5;
+      const workflows = await call('CircleCI workflow listing', '/pipeline/' + pipeline.id + '/workflow', { awaitRegistration });
+      if (!workflows) {
+        remote.registration404s = (remote.registration404s ?? 0) + 1;
+        await delay(interval, undefined, { signal });
+        continue;
+      }
       const matching = workflows.items.filter(item => item.name === 'alpha-online');
       requireCondition(matching.length <= 1, 'CircleCI returned duplicate alpha-online workflows');
       workflow = matching[0];
@@ -107,8 +115,8 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
         remote.status = workflow.status;
         if (!waiting.has(workflow.status)) break;
       } else {
-        const current = await call('CircleCI pipeline status', '/pipeline/' + pipeline.id);
-        requireCondition(!current.errors?.length && current.state !== 'errored', 'CircleCI could not compile or start the triggered pipeline');
+        const current = await call('CircleCI pipeline status', '/pipeline/' + pipeline.id, { awaitRegistration });
+        requireCondition(!current?.errors?.length && current?.state !== 'errored', 'CircleCI could not compile or start the triggered pipeline');
       }
       await delay(interval, undefined, { signal });
     }
@@ -131,6 +139,8 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
       remote.jobUrl = remote.pipelineUrl + '/workflows/' + workflow.id + '/jobs/' + job.job_number;
     }
     remote.jobStatus = job.status;
+    if (Number.isFinite(Date.parse(job.started_at))) remote.jobStartedAt = job.started_at;
+    if (Number.isFinite(Date.parse(job.stopped_at))) remote.jobFinishedAt = job.stopped_at;
     const files = await call('CircleCI artifact listing', projectPath + '/' + job.job_number + '/artifacts');
     const reports = files.items.filter(file => file.path === artifactName);
     requireCondition(reports.length === 1, 'CircleCI report artifact is missing or duplicated');

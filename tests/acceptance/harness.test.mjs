@@ -137,10 +137,14 @@ function mockCircle(variant = '') {
       triggers++;
       return Response.json({ id: pipeline, number: 1 });
     }
-    if (url.pathname.endsWith('/workflow')) return Response.json({ items: [
-      { id: workflow, name: 'alpha-online', pipeline_id: pipeline,
-        status: ++polls === 1 ? 'running' : variant === 'canceled' ? 'canceled' : 'success' },
-    ] });
+    if (url.pathname.endsWith('/workflow')) {
+      polls++;
+      if (variant === 'registering' && polls === 1) return new Response(null, { status: 404 });
+      return Response.json({ items: [
+        { id: workflow, name: 'alpha-online', pipeline_id: pipeline,
+          status: polls === 1 ? 'running' : variant === 'canceled' ? 'canceled' : 'success' },
+      ] });
+    }
     if (url.pathname.endsWith('/pipeline/' + pipeline)) {
       return Response.json({ vcs: { revision: variant === 'revision' ? '0'.repeat(40) : git.sha } });
     }
@@ -162,6 +166,14 @@ test('Relay triggers once, polls status and verifies a redirected artifact witho
   assert.equal(result.conclusion, 'PASS');
   assert.equal(mock.triggers(), 1);
   assert.equal(mock.remote.jobNumber, 1);
+});
+
+test('Relay permits a short registration delay without a second trigger', async () => {
+  const mock = mockCircle('registering');
+  const part = await mock.run();
+  assert.equal(part.conclusion, 'PASS');
+  assert.equal(mock.triggers(), 1);
+  assert.equal(mock.remote.registration404s, 1);
 });
 
 test('Relay rejects auth, canceled job, different revision, missing and invalid artifacts', async () => {
