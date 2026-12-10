@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { acceptanceCases, advisoryCaseIds } from '../../scripts/acceptance/cases.mjs';
+import { validateBetaBundle } from '../../scripts/acceptance/beta-contract.mjs';
+import { betaOfflineCases } from '../../scripts/acceptance/beta-offline-cases.mjs';
 import { dispatchCircle } from '../../scripts/acceptance/circle-dispatch.mjs';
 import { installGmRequest, registerImageBridge } from '../../scripts/acceptance/cover.mjs';
 import { guestBook, guestHost } from '../../scripts/acceptance/mirrors.mjs';
@@ -108,6 +110,27 @@ test('Report rejects schema, identity, missing and duplicate required checks', (
     change(part);
     assert.throws(() => validateReport(part, identity));
   }
+});
+
+test('Beta reports require the selected build identity and all conformant stress EPUBs', () => {
+  const identity = { mode: 'offline', git, versions, platform: 'GitHub Actions', role: 'alpha', sha: candidateSha };
+  const alpha = { ...report(), mode: 'offline-only', environment: { executionPlatform: identity.platform },
+    checks: acceptanceCases['offline-only'].map(id => ({ id, required: true, status: 'PASS', durationMs: 0 })) };
+  const checks = Object.keys(betaOfflineCases).map(id => ({ id, required: true, status: 'PASS', durationMs: 0 }));
+  const measurements = checks.flatMap(({ id }) => Array.from({ length: ['BO01', 'BO04'].includes(id) ? 1 : 2 }, () =>
+    ({ id, format: 'epub', epubcheck: { counts: { fatal: 0, error: 0, warning: 0 } } })));
+  const bundle = { ...alpha, mode: identity.mode, level: 'beta', candidateRole: 'alpha',
+    alpha, extended: { checks, measurements, conclusion: 'PASS' } };
+  assert.equal(validateBetaBundle(bundle, identity), 'PASS');
+  assert.throws(() => validateBetaBundle(bundle, { ...identity, sha: 'b'.repeat(64) }), /SHA-256/);
+  measurements[0].epubcheck.counts.warning = 1;
+  assert.throws(() => validateBetaBundle(bundle, identity), /warning/);
+  measurements[0].epubcheck.counts.warning = 0;
+  checks[0].status = 'BLOCKED';
+  bundle.conclusion = bundle.extended.conclusion = 'BLOCKED';
+  assert.equal(validateBetaBundle(bundle, identity), 'BLOCKED');
+  checks.pop();
+  assert.throws(() => validateBetaBundle(bundle, identity), /Missing/);
 });
 
 function mockCircle(variant = '') {

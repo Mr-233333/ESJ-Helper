@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
+import { fileURLToPath } from 'node:url';
+import { candidatePath } from '../../scripts/acceptance/candidate.mjs';
 
 const repo = new URL('../../', import.meta.url);
 const fixtures = new URL('./fixtures/', import.meta.url);
@@ -23,14 +25,14 @@ const routes = new Map([
 ]);
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNQMHAAIgYIBQAPTgJB4qnmPgAAAABJRU5ErkJggg==', 'base64');
 
-export function launchBrowser() {
-  return chromium.launch({
+export function launchBrowser(engine = 'chromium') {
+  return engine === 'webkit' ? webkit.launch() : chromium.launch({
     args: ['--disable-background-networking', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND'],
   });
 }
 
 export async function fixturePage(t, browser, {
-  candidate = false, duplicate = false, preferences, failures = [], holds = new Map(), empty = false, clock = false,
+  candidate = false, duplicate = false, preferences, failures = [], holds = new Map(), empty = false, clock = false, respond,
 } = {}) {
   const context = await browser.newContext({ offline: true, serviceWorkers: 'block', acceptDownloads: true });
   const unexpected = [];
@@ -48,6 +50,7 @@ export async function fixturePage(t, browser, {
     const { pathname } = url;
     const key = url.origin === origin ? pathname : url.href;
     requests.set(key, (requests.get(key) ?? 0) + 1);
+    if (respond && await respond(route, url)) return;
     if (holds.has(key)) await holds.get(key);
     if (failures.includes(key)) {
       if (url.origin !== origin) return route.abort('failed');
@@ -102,7 +105,7 @@ export async function fixturePage(t, browser, {
     };
   }, { prefs: preferences, storageKey: preferencesKey });
   if (candidate) {
-    const script = await readFile(new URL('ESJ-Helper.alpha.user.js', repo), 'utf8');
+    const script = await readFile(candidatePath(fileURLToPath(repo)), 'utf8');
     await context.addInitScript({ content: duplicate ? script + '\n' + script : script });
   }
 
@@ -127,8 +130,8 @@ export function exportField(page, selector) {
   return page.locator('#esj-download-panel').locator(selector);
 }
 
-export async function download(page, format) {
-  const event = page.waitForEvent('download', { timeout: 8500 });
+export async function download(page, format, timeout = 8500) {
+  const event = page.waitForEvent('download', { timeout });
   await exportField(page, `button[value="${format}"]`).click();
   const result = await event;
   assert.equal(await result.failure(), null);

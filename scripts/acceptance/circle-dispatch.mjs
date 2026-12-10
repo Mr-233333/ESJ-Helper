@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { declaredVersions } from './build.mjs';
 import { validateCandidate, validateCircleRun, validateReport } from './report-contract.mjs';
+import { validateBetaBundle } from './beta-contract.mjs';
+import { candidateRole } from './candidate.mjs';
 
 const api = 'https://circleci.com/api/v2';
-const artifactName = 'alpha-online.json';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const remoteLimit = 900_000;
 const waiting = new Set(['created', 'setup', 'queued', 'pending', 'running', 'failing']);
@@ -44,11 +45,14 @@ function trustedArtifact(value) {
 }
 
 export async function dispatchCircle({ token, slug, definition, git, versions, candidateSha, remote,
+  suite = 'alpha', role = 'alpha',
   fetcher = fetch, interval = 8_000, signal = AbortSignal.timeout(remoteLimit) }) {
   requireCondition(token && /^circleci\/[\w-]+\/[\w-]+$/.test(slug ?? '') && uuid.test(definition ?? ''),
     'CircleCI secret or project/pipeline variables are missing or invalid');
   requireCondition(git.branch === 'dev' && /^[a-f0-9]{40}$/.test(git.sha), 'CircleCI requires a trusted dev commit');
   const projectPath = '/project/' + slug;
+  const beta = suite === 'beta';
+  const workflowName = suite + '-online';
   let workflow;
   async function send(label, url, { method = 'GET', body, authenticated = false, cleanup = false } = {}) {
     try {
@@ -89,7 +93,7 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
     remote.authenticated = true;
     const pipeline = await call('CircleCI pipeline trigger', projectPath + '/pipeline/run', {
       method: 'POST', body: { definition_id: definition, config: { branch: 'dev' }, checkout: { branch: 'dev' },
-        parameters: { online_acceptance: true } },
+        parameters: beta ? { beta_acceptance: role } : { online_acceptance: true } },
     });
     requireCondition(uuid.test(pipeline.id ?? ''), 'CircleCI did not return a valid Pipeline run ID');
     remote.pipelineId = pipeline.id;
@@ -105,8 +109,8 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
         await delay(interval, undefined, { signal });
         continue;
       }
-      const matching = workflows.items.filter(item => item.name === 'alpha-online');
-      requireCondition(matching.length <= 1, 'CircleCI returned duplicate alpha-online workflows');
+      const matching = workflows.items.filter(item => item.name === workflowName);
+      requireCondition(matching.length <= 1, 'CircleCI returned duplicate ' + workflowName + ' workflows');
       workflow = matching[0];
       if (workflow) {
         requireCondition(uuid.test(workflow.id ?? '') && workflow.pipeline_id === pipeline.id, 'CircleCI workflow belongs to a different pipeline');
@@ -149,12 +153,14 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
     if (Number.isFinite(Date.parse(job.started_at))) remote.jobStartedAt = job.started_at;
     if (Number.isFinite(Date.parse(job.stopped_at))) remote.jobFinishedAt = job.stopped_at;
     const files = await call('CircleCI artifact listing', projectPath + '/' + job.job_number + '/artifacts');
-    const reports = files.items.filter(file => file.path === artifactName);
+    const reports = files.items.filter(file => file.path === workflowName + '.json');
     requireCondition(reports.length === 1, 'CircleCI report artifact is missing or duplicated');
     const report = await artifact(reports[0].url);
-    const result = validateReport(report, { mode: 'site-online', git, versions, platform: 'CircleCI' });
-    validateCircleRun(report, remote);
-    validateCandidate(report.candidate, versions.alpha, candidateSha, result === 'PASS');
+    const identity = { git, versions, platform: 'CircleCI' };
+    const result = beta ? validateBetaBundle(report, { ...identity, mode: 'online', role, sha: candidateSha })
+      : validateReport(report, { ...identity, mode: 'site-online' });
+    validateCircleRun(beta ? report.alpha : report, remote);
+    if (!beta) validateCandidate(report.candidate, versions.alpha, candidateSha, result === 'PASS');
     requireCondition(job.status === (result === 'PASS' ? 'success' : 'failed'), 'CircleCI job status disagrees with report conclusion');
     console.log('CircleCI acceptance report verified for ' + remote.workflowId + ', job ' + remote.jobNumber);
     return report;
@@ -173,12 +179,18 @@ async function main() {
   for (const event of ['SIGINT', 'SIGTERM']) process.once(event, () => stop.abort());
   const output = process.env.ESJ_CIRCLE_REPORT;
   const root = fileURLToPath(new URL('../../', import.meta.url));
+  const suite = process.env.ESJ_CIRCLE_SUITE ?? 'alpha';
   try {
     assert(output && process.env.GITHUB_EVENT_NAME === 'workflow_dispatch', 'CircleCI relay requires a manually dispatched workflow');
+    assert(['alpha', 'beta'].includes(suite));
+    const role = candidateRole();
+    const candidateSha = suite === 'beta' ? process.env.ESJ_CANDIDATE_SHA :
+      createHash('sha256').update(readFileSync(join(root, 'ESJ-Helper.alpha.user.js'))).digest('hex');
+    assert(/^[0-9a-f]{64}$/.test(candidateSha ?? ''), 'Missing candidate build SHA-256');
     const report = await dispatchCircle({ token: process.env.CIRCLECI_TOKEN, slug: process.env.CIRCLECI_PROJECT_SLUG,
       definition: process.env.CIRCLECI_PIPELINE_ID, git: { branch: process.env.GITHUB_REF_NAME, sha: process.env.GITHUB_SHA },
-      versions: declaredVersions(root), candidateSha: createHash('sha256').update(readFileSync(join(root, 'ESJ-Helper.alpha.user.js'))).digest('hex'),
-      remote, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(remoteLimit)]) });
+      versions: declaredVersions(root), candidateSha, suite, role,
+      remote, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(suite === 'beta' ? 1_380_000 : remoteLimit)]) });
     mkdirSync(dirname(output), { recursive: true });
     writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
     appendFileSync(process.env.GITHUB_OUTPUT, 'report=' + JSON.stringify(report) + '\n');
@@ -190,7 +202,7 @@ async function main() {
     process.exitCode = 1;
   } finally {
     remote.durationMs = Math.round(performance.now() - start);
-    if (output) writeFileSync(join(dirname(output), 'alpha-circle-dispatch.json'), JSON.stringify(remote, null, 2) + '\n');
+    if (output) writeFileSync(join(dirname(output), suite + '-circle-dispatch.json'), JSON.stringify(remote, null, 2) + '\n');
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'remote=' + JSON.stringify(remote) + '\n');
   }
 }

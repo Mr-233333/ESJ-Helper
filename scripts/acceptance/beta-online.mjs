@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { betaOnlineIds, betaSamples } from './beta-online-cases.mjs';
 import { assertCandidateMount, collectErrors, dialogSelector, openCandidateBrowser, openPublicPage } from './browser-session.mjs';
 import { declaredVersions, git } from './build.mjs';
+import { candidateRole } from './candidate.mjs';
 import { missingCases } from './cases.mjs';
 import { inspectOnlineQuality, readQualitySources } from './file-quality.mjs';
 import { guestHost, withGuestSite } from './mirrors.mjs';
@@ -120,6 +121,8 @@ async function checkBook(sample, context, report, directory, deadline) {
   const page = selected?.book;
   try {
     if (access.status !== 'PASS') {
+      await measure(sample.access + 'UI', sample.title + ' · candidate, catalog and export dialog',
+        () => ({ status: 'SKIP', reason: 'Public sample preflight did not pass' }), report.checks);
       for (const job of sample.exports) await measure(job.id, job.format.toUpperCase() + ' · ' + sample.title,
         () => ({ status: access.status === 'BLOCKED' ? 'BLOCKED' : 'SKIP', reason: 'Public sample preflight did not pass' }), report.checks);
       return;
@@ -201,12 +204,14 @@ async function checkBook(sample, context, report, directory, deadline) {
 }
 
 const start = performance.now();
-const mode = args[0]?.slice('--candidate='.length) ?? 'alpha';
+const mode = candidateRole(args[0]?.slice('--candidate='.length));
 const output = resolve(process.env.ESJ_ACCEPTANCE_REPORT ?? join(tmpdir(), 'beta-online-' + process.pid + '.json'));
 const report = {
   schemaVersion, level: 'beta', mode: 'online', candidateRole: mode, host: guestHost, startedAt: new Date().toISOString(),
-  git: { branch: git(root, 'rev-parse', '--abbrev-ref', 'HEAD'), sha: git(root, 'rev-parse', 'HEAD') },
-  versions: declaredVersions(root), environment: { executionPlatform: 'local', node: process.versions.node },
+  git: { branch: process.env.GITHUB_REF_NAME || process.env.CIRCLE_BRANCH || git(root, 'rev-parse', '--abbrev-ref', 'HEAD'),
+    sha: git(root, 'rev-parse', 'HEAD') },
+  versions: declaredVersions(root), environment: { executionPlatform: process.env.CIRCLECI === 'true' ? 'CircleCI' :
+    process.env.GITHUB_ACTIONS === 'true' ? 'GitHub Actions' : 'local', node: process.versions.node },
   checks: [], samples: [],
 };
 let context;
@@ -220,7 +225,7 @@ try {
   directory = await mkdtemp(join(tmpdir(), 'esj-beta-exports-'));
   const boot = performance.now();
   context = await openCandidateBrowser(root, report.versions[mode],
-    { file: 'ESJ-Helper.' + mode + '.user.js', acceptDownloads: true, downloadsPath: directory });
+    { role: mode, acceptDownloads: true, downloadsPath: directory });
   report.candidate = context.candidate;
   report.environment.chromium = context.browser.version();
   report.browserSetupMs = Math.round(performance.now() - boot);

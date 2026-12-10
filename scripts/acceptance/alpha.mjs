@@ -10,6 +10,7 @@ import { checkOnline } from './online.mjs';
 import { assertCases, conclusion, schemaVersion, statuses, validateCandidate, validateCircleRun, validateReport } from './report-contract.mjs';
 import { inspectOnlineQuality } from './file-quality.mjs';
 import { acceptanceCases, allCaseIds, qualityCases } from './cases.mjs';
+import { candidateRole } from './candidate.mjs';
 
 const args = process.argv.slice(2);
 const modes = [...Object.keys(acceptanceCases), 'summary'].map(mode => '--' + mode);
@@ -91,7 +92,8 @@ async function combineReports() {
       const { startedAt, finishedAt, durationMs, runAttempt } = part;
       if (name === 'online') {
         if (circle) validateCircleRun(part, report.circleDispatch);
-        validateCandidate(part.candidate, report.versions.alpha, report.artifacts.alpha?.sha256, status === 'PASS');
+        const role = candidateRole();
+        validateCandidate(part.candidate, report.versions[role], report.artifacts[role]?.sha256, status === 'PASS', role);
         report.candidate = part.candidate;
         report.onlineEvidence = part.onlineEvidence;
         report.downloadEvidence = part.downloadEvidence;

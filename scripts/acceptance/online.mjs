@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { collectErrors, dialogSelector, openCandidateBrowser, openPublicPage, publicPageBudgetMs } from './browser-session.mjs';
 import { browseCases } from './browsing.mjs';
 import { browserCases, downloadCases, missingCases } from './cases.mjs';
+import { candidateRole } from './candidate.mjs';
 import { mirrorOf, withGuestSite } from './mirrors.mjs';
 import { exerciseDownloads, exportBudgetMs, observeRelevantRequests, probeCompanionChapter, readFixedCatalog } from './online-download.mjs';
 
@@ -95,12 +96,13 @@ export async function checkOnline(root, report, check, { browsing, download, ins
     let trackCover;
     const ready = await check('I97', 'Pinned browser and actual candidate artifact are ready', async () => {
       if (download) directory = await mkdtemp(join(tmpdir(), 'esj-alpha-download-'));
-      const prepared = await openCandidateBrowser(root, report.versions.alpha,
+      const role = candidateRole();
+      const prepared = await openCandidateBrowser(root, report.versions[role],
         { acceptDownloads: download, downloadsPath: directory });
       ({ browser, session, trackCover } = prepared);
       report.candidate = prepared.candidate;
       evidence.chromium = browser.version();
-      if (report.artifacts.alpha) assert.equal(report.candidate.sha256, report.artifacts.alpha.sha256);
+      if (report.artifacts[role]) assert.equal(report.candidate.sha256, report.artifacts[role].sha256);
     });
     if (!ready) {
       interrupted = true;

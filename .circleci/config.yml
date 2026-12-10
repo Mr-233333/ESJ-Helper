@@ -4,9 +4,17 @@ parameters:
   online_acceptance:
     type: boolean
     default: false
+  beta_acceptance:
+    type: enum
+    enum: ['off', alpha, beta]
+    default: 'off'
 
 jobs:
   online-acceptance:
+    parameters:
+      beta:
+        type: boolean
+        default: false
     docker:
       - image: cimg/node:24.11.1
     resource_class: medium
@@ -41,22 +49,57 @@ jobs:
       - save_cache:
           key: esj-v1-quality-{{ arch }}-{{ checksum "scripts/acceptance/quality-tools.mjs" }}
           paths: [/tmp/esj-quality-tools/archives]
-      - run:
-          name: Run browsing, download and online file quality checks
-          no_output_timeout: 8m
-          environment:
-            ESJ_ACCEPTANCE_REPORT: /tmp/alpha-online.json
-            ESJ_CIRCLE_PIPELINE_ID: << pipeline.id >>
-          command: timeout --kill-after=10s 450s node scripts/acceptance/alpha.mjs --site-online
-      - store_artifacts:
-          path: /tmp/alpha-online.json
-          destination: alpha-online.json
+      - unless:
+          condition: << parameters.beta >>
+          steps:
+            - run:
+                name: Run browsing, download and online file quality checks
+                no_output_timeout: 8m
+                environment:
+                  ESJ_ACCEPTANCE_REPORT: /tmp/alpha-online.json
+                  ESJ_CIRCLE_PIPELINE_ID: << pipeline.id >>
+                command: timeout --kill-after=10s 450s node scripts/acceptance/alpha.mjs --site-online
+            - store_artifacts:
+                path: /tmp/alpha-online.json
+                destination: alpha-online.json
+      - when:
+          condition: << parameters.beta >>
+          steps:
+            - run:
+                name: Run the Beta online acceptance checks
+                no_output_timeout: 11m
+                environment:
+                  ESJ_ACCEPTANCE_REPORT: /tmp/beta-online.json
+                  ESJ_CIRCLE_PIPELINE_ID: << pipeline.id >>
+                  ESJ_ACCEPTANCE_CANDIDATE: << pipeline.parameters.beta_acceptance >>
+                command: |
+                  if [ "$ESJ_ACCEPTANCE_CANDIDATE" = beta ]; then
+                    npm ci --ignore-scripts --no-audit --no-fund
+                    ESJ_ACCEPTANCE_CANDIDATE_DIR="$(node scripts/acceptance/candidate.mjs)"
+                    export ESJ_ACCEPTANCE_CANDIDATE_DIR
+                  fi
+                  timeout --kill-after=10s 1080s node scripts/acceptance/beta.mjs online
+            - store_artifacts:
+                path: /tmp/beta-online.json
+                destination: beta-online.json
 
 workflows:
   alpha-online:
     when: << pipeline.parameters.online_acceptance >>
     jobs:
       - online-acceptance:
+          filters:
+            branches:
+              only: dev
+            tags:
+              ignore: /.*/
+  beta-online:
+    when:
+      not:
+        equal: ['off', << pipeline.parameters.beta_acceptance >>]
+    jobs:
+      - online-acceptance:
+          beta: true
           filters:
             branches:
               only: dev

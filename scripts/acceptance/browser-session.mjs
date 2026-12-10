@@ -4,10 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { metadata } from './build.mjs';
+import { candidateFile, candidatePath, candidateRole } from './candidate.mjs';
 import { installGmRequest, registerImageBridge } from './cover.mjs';
 import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress } from './mirrors.mjs';
 
-const candidateName = 'ESJ-Helper.alpha.user.js';
 const candidateSource = 'esj-helper-candidate.user.js';
 export const dialogSelector = '#esj-download-panel #esj-download-dialog';
 
@@ -104,8 +104,9 @@ export async function openPublicPage(page, mirror, key, pageBudget = publicPageB
   }
 }
 
-export async function openCandidateBrowser(root, expectedVersion, { acceptDownloads = false, downloadsPath, file = candidateName } = {}) {
-  const script = await readFile(join(root, file));
+export async function openCandidateBrowser(root, expectedVersion, { acceptDownloads = false, downloadsPath, role = candidateRole() } = {}) {
+  const file = candidateFile(role);
+  const script = await readFile(candidatePath(root, role));
   const text = script.toString('utf8');
   const [version] = metadata(text).version ?? [];
   assert.equal(version, expectedVersion);

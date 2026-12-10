@@ -1,0 +1,224 @@
+name: Beta acceptance
+
+on:
+  push:
+    branches: [dev]
+    paths: [.github/workflows/beta-acceptance.yml]
+  workflow_dispatch:
+    inputs:
+      online_platform:
+        description: Platform for live ESJ Zone checks
+        type: choice
+        options: [github, circleci]
+        default: github
+      candidate:
+        description: Alpha baseline or a fresh Beta build from this commit
+        type: choice
+        options: [alpha, beta]
+        default: alpha
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta-acceptance-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ESJ_ACCEPTANCE_CANDIDATE: ${{ inputs.candidate }}
+
+jobs:
+  build:
+    name: Build checks
+    if: github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      report: ${{ steps.checks.outputs.report }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Run build checks
+        id: checks
+        env:
+          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/beta-build.json
+        run: node scripts/acceptance/alpha.mjs --build-only
+      - name: Upload build report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: beta-build-report
+          path: ${{ runner.temp }}/beta-build.json
+          overwrite: true
+          retention-days: 14
+
+  network:
+    name: External service connectivity
+    if: github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      report: ${{ steps.checks.outputs.report }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Run connectivity checks
+        id: checks
+        env:
+          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/beta-network.json
+        run: node scripts/acceptance/alpha.mjs --services-only
+      - name: Upload connectivity report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: beta-network-report
+          path: ${{ runner.temp }}/beta-network.json
+          overwrite: true
+          retention-days: 14
+
+  offline:
+    name: Alpha regression and Beta offline stress
+    if: github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      report: ${{ steps.checks.outputs.report }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-acceptance-browser
+        with:
+          quality: 'true'
+          webkit: 'true'
+          candidate: ${{ inputs.candidate }}
+      - name: Run offline regressions
+        id: checks
+        env:
+          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/beta-offline.json
+        run: node scripts/acceptance/beta.mjs offline
+      - name: Upload offline regression report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: beta-offline-report
+          path: ${{ runner.temp }}/beta-offline.json
+          overwrite: true
+          retention-days: 14
+
+  online:
+    name: Online acceptance
+    if: github.ref == 'refs/heads/dev' && (github.event_name == 'workflow_dispatch' && inputs.online_platform == 'github')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    outputs:
+      report: ${{ steps.checks.outputs.report }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-acceptance-browser
+        with:
+          quality: 'true'
+          candidate: ${{ inputs.candidate }}
+      - name: Run browsing, download and online file quality checks
+        id: checks
+        env:
+          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/beta-online.json
+        run: timeout --kill-after=10s 1080s node scripts/acceptance/beta.mjs online
+      - name: Upload metadata-only online report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: beta-online-report
+          path: ${{ runner.temp }}/beta-online.json
+          overwrite: true
+          retention-days: 14
+
+  circleci:
+    name: CircleCI online acceptance
+    needs: build
+    if: github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' && inputs.online_platform == 'circleci'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      report: ${{ steps.relay.outputs.report }}
+      remote: ${{ steps.relay.outputs.remote }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Trigger and retrieve the selected CircleCI run
+        id: relay
+        env:
+          ESJ_CIRCLE_SUITE: beta
+          ESJ_CANDIDATE_SHA: ${{ fromJSON(needs.build.outputs.report).artifacts[inputs.candidate].sha256 }}
+          CIRCLECI_TOKEN: ${{ secrets.CIRCLECI_TOKEN }}
+          CIRCLECI_PROJECT_SLUG: ${{ vars.CIRCLECI_PROJECT_SLUG }}
+          CIRCLECI_PIPELINE_ID: ${{ vars.CIRCLECI_PIPELINE_ID }}
+          ESJ_CIRCLE_REPORT: ${{ runner.temp }}/beta-online.json
+        run: node scripts/acceptance/circle-dispatch.mjs
+      - name: Upload original report and relay metadata
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: beta-circleci-report
+          path: |
+            ${{ runner.temp }}/beta-online.json
+            ${{ runner.temp }}/beta-circle-dispatch.json
+          overwrite: true
+          retention-days: 14
+
+  summary:
+    name: Unified acceptance result
+    needs: [build, network, offline, online, circleci]
+    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Combine reports and enforce acceptance result
+        env:
+          ESJ_BUILD_REPORT: ${{ needs.build.outputs.report }}
+          ESJ_BUILD_RESULT: ${{ needs.build.result }}
+          ESJ_NETWORK_REPORT: ${{ needs.network.outputs.report }}
+          ESJ_NETWORK_RESULT: ${{ needs.network.result }}
+          ESJ_OFFLINE_REPORT: ${{ needs.offline.outputs.report }}
+          ESJ_OFFLINE_RESULT: ${{ needs.offline.result }}
+          ESJ_ONLINE_PLATFORM: ${{ inputs.online_platform || 'github' }}
+          ESJ_CIRCLE_REPORT: ${{ needs.circleci.outputs.report }}
+          ESJ_CIRCLE_RESULT: ${{ needs.circleci.result }}
+          ESJ_CIRCLE_RUN: ${{ needs.circleci.outputs.remote }}
+          ESJ_ONLINE_REPORT: ${{ needs.online.outputs.report }}
+          ESJ_ONLINE_RESULT: ${{ needs.online.result }}
+          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/beta-acceptance.json
+        run: node scripts/acceptance/beta.mjs summary
+      - name: Upload unified report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: beta-acceptance-report
+          path: ${{ runner.temp }}/beta-acceptance.json
+          overwrite: true
+          retention-days: 14

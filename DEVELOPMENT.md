@@ -294,3 +294,19 @@ Alpha.4 基准的三组游客预检和六次文件下载均完成。BE01–BE04 
 - 正式版以上一正式版为对照。Beta 以上一同系列的公开 Beta 为对照，同系列首个 Beta 以上一正式版为对照。按对应标签之间的实际变更核对每条说明。
 - 正式版和 GitHub Pre-release 的正文只列用户可感知的功能变化、修复和兼容性改进。每条用相关的 emoji 开头，例如 📥 导出、🔤 简繁转换、🛠️ 修复。
 - 构建基准、Alpha 或 Beta 晋升过程、验收状态和构建校验结果记入开发与验收记录。发布前预览正文，确认只包含带 emoji 的实际变更条目。
+
+### Beta 第二、三阶段
+
+`Beta acceptance` 是独立的手动工作流，选择 `dev`，再选择 `github` 或 `circleci` 作为唯一在线平台。候选默认使用仓库中已验证的 Alpha 构建。`beta` 选项从同一提交在临时目录重建 Beta 单文件，适用于验收待发布产物。临时重建不写入仓库或上传脚本。汇总会比对两次干净构建的 SHA-256、实际注入的文件、候选版本、提交和运行平台。CircleCI 路径另外核对 Pipeline、Workflow 和 Job 身份。
+
+工作流包含 Alpha 的全部 68 项、BO01–BO05、三个游客预检及 BE01–BE06。构建、公共依赖连通性和离线验收在 GitHub Actions 运行，所选平台依次运行 Alpha 联网验收与 Beta 三本书的六组单章导出。沿用现有单项超时和一次重试。Beta 联网命令外层预算为 1080 秒，CircleCI 调度最长 23 分钟。无自动切换平台。报告保留 FAIL、BLOCKED 和依赖 SKIP，缺失报告、候选不一致和必测未通过均阻断验收。
+
+| 编号 | 合成样本 |
+| --- | --- |
+| BO01 / BO04 | Chromium / 桌面 WebKit 导出 192 章及 64 张独立 SVG，逐章核对顺序和内容，逐张核对资源内容、引用和请求去重 |
+| BO02 / BO05 | 两个引擎分别通过真实设置界面切换并发档位，连续导出两个 EPUB 和一个 TXT，核对章节范围、任务隔离、简繁混排、密集换行、长段落、Ruby 和混淆字体 |
+| BO03 | Chromium 合成路由模拟章请求超时后重试、缺少正文及图片 HTTP 503，再次导出验证全部恢复 |
+
+在安装锁定的依赖、Chromium、WebKit 和 EPUBCheck 后，用 `node scripts/acceptance/beta.mjs offline` 跑离线组合。单跑压力测试用 `node --test tests/offline/beta.test.mjs`。所有站点与 CDN 响应都由 Playwright 路由提供，浏览器上下文处于离线模式。压力测试统计导出耗时、字节数、章节与图片的请求数及峰值并发。大样本每 120 毫秒采样一次 Linux Node 与浏览器进程树 RSS，记录导出前基线和峰值，并检测超过 768 MiB 的增长。RSS 包含共享内存的重复计数，适合在同环境比较，不能当作单一进程的独占内存。WebKit 使用 Playwright 桌面 Linux 版本。
+
+联网组合入口为 `node scripts/acceptance/beta.mjs online`。本地如需验收临时 Beta，先安装根目录锁定依赖，通过 `node scripts/acceptance/candidate.mjs` 生成候选目录，在运行上述命令时设置 `ESJ_ACCEPTANCE_CANDIDATE=beta` 和 `ESJ_ACCEPTANCE_CANDIDATE_DIR`。应清理临时候选目录。Beta 工作流只保存本次结构化报告，不上传文本、电子书或截图。

@@ -4,6 +4,12 @@ inputs:
   quality:
     description: Install the pinned Java runtime and official EPUBCheck
     default: 'false'
+  webkit:
+    description: Install the pinned desktop WebKit used in Beta offline checks
+    default: 'false'
+  candidate:
+    description: Candidate role, with Beta built in a temporary directory
+    default: alpha
 runs:
   using: composite
   steps:
@@ -18,10 +24,21 @@ runs:
     - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
       with:
         path: ~/.cache/ms-playwright
-        key: esj-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/offline/package-lock.json') }}
+        key: esj-${{ inputs.webkit == 'true' && 'chromium-webkit' || 'chromium-shell' }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/offline/package-lock.json') }}
     - name: Install the pinned Chromium headless shell and OS dependencies
       shell: bash
       run: npm exec --prefix tests/offline -- playwright install --only-shell --with-deps chromium
+    - name: Install the pinned desktop WebKit and OS dependencies
+      if: inputs.webkit == 'true'
+      shell: bash
+      run: npm exec --prefix tests/offline -- playwright install --with-deps webkit
+    - name: Prepare a fresh Beta candidate outside the checkout
+      if: inputs.candidate == 'beta'
+      shell: bash
+      run: |
+        npm ci --ignore-scripts --no-audit --no-fund
+        candidate_dir="$(node scripts/acceptance/candidate.mjs)"
+        printf 'ESJ_ACCEPTANCE_CANDIDATE_DIR=%s\n' "$candidate_dir" >> "$GITHUB_ENV"
     - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
       if: inputs.quality == 'true'
       with:
