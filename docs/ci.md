@@ -20,11 +20,11 @@ gh workflow run beta-acceptance.yml --ref dev -f online_platform=github -f candi
 
 手动触发时把 `online_platform` 设为 `circleci`。GitHub 的调度步骤使用 Secret `CIRCLECI_TOKEN` 和 Variables `CIRCLECI_PROJECT_SLUG`、`CIRCLECI_PIPELINE_ID` 发起一次调用，默认每 8 秒查询一次。`404` 在 Workflow 尚未登记时最多容许五次，继续等待同一 Pipeline。报告绑定 Pipeline、Workflow 和 Job 的身份，并确认远端 checkout 的提交。下载报告经 HTTPS 可信重定向，认证头限于初始受信地址。
 
-在 [CircleCI 配置](../.circleci/config.yml)中，`online_acceptance=true` 对应 Alpha；`beta_acceptance=alpha` 或 `beta` 对应不同候选的 Beta。保持单选，直接调度的 CircleCI Job 只产出在线部分。完整结论以 GitHub 汇总为准。超时或取消时调度器会尝试停止已登记且仍在运行的远端 Workflow。遇到鉴权问题，请在仓库界面核对 Secret 和 Variables 的配置与权限。
+在 [CircleCI 配置](../.circleci/config.yml)中，`online_acceptance=true` 对应 Alpha，`beta_acceptance=alpha` 或 `beta` 对应不同候选的 Beta。保持单选，直接调度的 CircleCI Job 只产出在线部分。完整结论以 GitHub 汇总为准。超时或取消时调度器会尝试停止已登记且仍在运行的远端 Workflow。遇到鉴权问题，请在仓库界面核对 Secret 和 Variables 的配置与权限。
 
 ## 本地环境
 
-构建与验收使用 [锁定的 Node.js](../.node-version) 和随附的 npm，构建依赖来自根目录锁文件，浏览器与 OpenCC 测试依赖来自[离线测试锁文件](../tests/offline/package-lock.json)。GitHub Actions 使用 Ubuntu 24.04；CircleCI 使用 Node Docker 镜像及 medium Linux 执行环境。完整本地验收宜在 Linux x64 或 WSL 中运行，需 Git、`unzip`、`tar`、`ps` 和对应浏览器运行库。
+构建与验收使用 [锁定的 Node.js](../.node-version) 和随附的 npm，构建依赖来自根目录锁文件，浏览器与 OpenCC 测试依赖来自[离线测试锁文件](../tests/offline/package-lock.json)。GitHub Actions 使用 Ubuntu 24.04。CircleCI 使用 Node Docker 镜像及 medium Linux 执行环境。完整本地验收宜在 Linux x64 或 WSL 中运行，需 Git、`unzip`、`tar`、`ps` 和对应浏览器运行库。
 
 ```sh
 npm ci
@@ -39,7 +39,7 @@ node scripts/acceptance/install-quality-tools.mjs
 npm exec --prefix tests/offline -- playwright install webkit
 ```
 
-若缺少浏览器运行库，可在对应安装命令中加 `--with-deps` 按发行版安装。下载依赖需要网络；离线用例运行时仅使用合成路由和本地数据。联网验收使用不带账号的会话，沿用配置好的系统代理及 TLS 证书验证。
+若缺少浏览器运行库，可在对应安装命令中加 `--with-deps` 按发行版安装。下载依赖需要网络。离线用例运行时仅使用合成路由和本地数据。联网验收使用不带账号的会话，沿用配置好的系统代理及 TLS 证书验证。
 
 EPUBCheck 与 Java 版本由 [quality-tools.mjs](../scripts/acceptance/quality-tools.mjs)固定，当前为 W3C EPUBCheck 5.4.0 与 Temurin 21.0.13.1+2。安装脚本校验两个下载归档的 SHA-256 再解包。可用 `ESJ_QUALITY_TOOLS` 指定目录，默认 Linux CI 路径为 `/tmp/esj-quality-tools`。单独人工核对时，可用对应版本的 `java -jar /path/to/epubcheck.jar /path/to/export.epub`。
 
