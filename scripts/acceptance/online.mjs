@@ -6,9 +6,9 @@ import { collectErrors, dialogSelector, openCandidateBrowser, openPublicPage, pu
 import { browseCases } from './browsing.mjs';
 import { browserCases, downloadCases, missingCases } from './cases.mjs';
 import { mirrorOf, withGuestSite } from './mirrors.mjs';
-import { exerciseDownloads, observeRelevantRequests, probeCompanionChapter, readFixedCatalog } from './online-download.mjs';
+import { exerciseDownloads, exportBudgetMs, observeRelevantRequests, probeCompanionChapter, readFixedCatalog } from './online-download.mjs';
 
-const onlineBudgetMs = 195_000;
+const onlineBudgetMs = 300_000;
 
 async function preflight(session, mirror, number, evidence, needsDownload, unexpectedDownloads) {
   const start = performance.now();
@@ -84,6 +84,7 @@ export async function checkOnline(root, report, check, { browsing, download, ins
   let directory;
   let timedOut = false;
   const unexpectedDownloads = new Set();
+  const deadline = performance.now() + onlineBudgetMs;
   const timer = setTimeout(() => {
     timedOut = true;
     void browser?.close().catch(() => {});
@@ -152,7 +153,7 @@ export async function checkOnline(root, report, check, { browsing, download, ins
       let qualityTime = 0;
       try {
         await exerciseDownloads(run, book, selection.catalog, selection.reference, report.candidate,
-          downloadEvidence, directory, downloadStarted + 57_000, inspectFiles && (async files => {
+          downloadEvidence, directory, Math.min(deadline, downloadStarted + 2 * exportBudgetMs + 10_000), inspectFiles && (async files => {
             const qualityStarted = performance.now();
             try {
               await inspectFiles({ ...files, cover });

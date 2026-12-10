@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { copyFile, readFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { readBomTxt } from '../../scripts/acceptance/download-files.mjs';
+import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { after, before, test } from 'node:test';
 import { bookPath, download, exportField, fixturePage, golden, launchBrowser, openEpub, openExport,
   origin, preferencesKey, settingsHash, showExport } from './browser-fixtures.mjs';
@@ -458,4 +461,42 @@ test('O25 Chinese ruby annotations convert both ways while Japanese readings and
   const differences = outputs.filter(({ actual, expected }) => actual !== expected)
     .map(({ name, actual, expected }) => ({ name, actual, expected }));
   assert.deepEqual(differences, [], 'Ruby text or markup differed from the expected EPUB chapter');
+});
+
+test('O26 Incomplete ruby in the EPUB chapter and synopsis stays readable and passes EPUBCheck', async t => {
+  const { page } = await checkout(t, { candidate: true });
+  await openExport(page, bookPath + '?ruby-epub=1');
+  await exportField(page, '[name=end]').fill('1');
+  await setScript(page, 'simplified', 'opencc');
+  const directory = await mkdtemp(join(tmpdir(), 'esj-offline-ruby-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'sample.epub');
+  await copyFile(await download(page, 'epub'), file);
+  const validation = {};
+  const issue = await checkEpubCompliance(file, validation);
+  assert.equal(issue, undefined, JSON.stringify({ ...issue, findings: validation.details.findings }));
+  assert.deepEqual(validation.details.counts, { fatal: 0, error: 0, warning: 0 });
+
+  const epub = openEpub(file);
+  const result = await page.evaluate(({ chapter, synopsis }) => {
+    const parser = new DOMParser();
+    return [chapter, synopsis].map(xml => {
+      const doc = parser.parseFromString(xml, 'application/xhtml+xml');
+      const paragraph = doc.querySelector('.chapter p');
+      return {
+        text: paragraph.textContent.replace(/[\s\u200b]+/gu, ''),
+        breaks: paragraph.querySelectorAll('br').length,
+        styled: paragraph.querySelector('span[style]').style.color,
+        emphasis: paragraph.querySelector('em')?.textContent,
+        readings: [...paragraph.querySelectorAll('ruby')].map(ruby => [ruby.getAttribute('lang'),
+          [...ruby.children].map(child => [child.localName, child.textContent])]),
+      };
+    });
+  }, { chapter: epub.xml('chapter1.xhtml'), synopsis: epub.xml('synopsis.xhtml') });
+  assert.deepEqual(result, [
+    { text: '甲彩色乙换行丙空（）丁缺恶（恶）戊海（うみ）', breaks: 1, styled: 'red', emphasis: '彩色',
+      readings: [[null, [['rt', ' '], ['rp', '（'], ['rt', '恶'], ['rp', '）']]], ['ja', [['rp', '（'], ['rt', 'うみ'], ['rp', '）']]]] },
+    { text: '简空（）行介云（云）', breaks: 1, styled: 'blue', emphasis: undefined,
+      readings: [[null, [['rp', '（'], ['rt', '云'], ['rp', '）']]]] },
+  ]);
 });

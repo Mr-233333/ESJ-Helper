@@ -7,6 +7,7 @@ import { accessIssue, downloadChapters, guestBook, mirrorOf, publicAddress } fro
 
 const fixedPaths = new Set(downloadChapters.map(chapter => chapter.path));
 const elapsedFormat = /^(?:(\d+)h(\d{2})m(\d{2})|(\d+)m(\d{2})|(\d+))s$/;
+export const exportBudgetMs = 60_000;
 
 export async function probeCompanionChapter(page, budget) {
   const result = await page.evaluate(async ({ bookTitle, chapter, budget }) => {
@@ -192,6 +193,7 @@ export async function exportFile(page, dialog, format, directory, evidence, dead
     { script: 'simplified', engine: 'opencc', idioms: true },
     expectedTitle = guestBook.title, stem = 'export' } = options;
   const start = performance.now();
+  const remaining = () => Math.max(1, Math.floor(Math.min(deadline, start + exportBudgetMs) - performance.now()));
   const requestStart = evidence.requests.length;
   const attempt = { format, mode: settings.script === 'original' ? 'original' :
     [settings.script, settings.engine === 'opencc' ? 'OpenCC' : 'default', settings.idioms ? 'idioms' : null].filter(Boolean).join(' / ') };
@@ -205,7 +207,7 @@ export async function exportFile(page, dialog, format, directory, evidence, dead
     await dialog.locator('button[value="' + format + '"]').click();
     try {
       await page.waitForFunction(() => window.__esjExportState?.terminal, null,
-        { timeout: Math.max(500, Math.min(22_000, deadline - performance.now())) });
+        { timeout: remaining() });
     } catch (error) {
       if (error.name !== 'TimeoutError') throw error;
     }
@@ -215,7 +217,7 @@ export async function exportFile(page, dialog, format, directory, evidence, dead
     if (attempt.blocked) return { attempt };
     assert(ui.terminal && ui.completed && !ui.error, format.toUpperCase() + ' did not reach successful completion');
     // The completion message may appear immediately before Chromium emits the event.
-    if (!received.length) await page.waitForEvent('download', { timeout: 2200 }).catch(() => {});
+    if (!received.length) await page.waitForEvent('download', { timeout: Math.min(2200, remaining()) }).catch(() => {});
     assert.equal(received.length, 1, 'Expected a single actual ' + format.toUpperCase() + ' download');
     const download = received[0];
     assert(await download.failure() === null, 'Chromium could not save the download');

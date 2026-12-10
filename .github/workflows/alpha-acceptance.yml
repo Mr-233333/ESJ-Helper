@@ -110,7 +110,7 @@ jobs:
     name: Online acceptance
     if: github.ref == 'refs/heads/dev' && (github.event_name != 'workflow_dispatch' || inputs.online_platform == 'github')
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 12
     outputs:
       report: ${{ steps.checks.outputs.report }}
     steps:
@@ -124,7 +124,7 @@ jobs:
         id: checks
         env:
           ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-online.json
-        run: timeout --kill-after=10s 225s node scripts/acceptance/alpha.mjs --site-online
+        run: timeout --kill-after=10s 450s node scripts/acceptance/alpha.mjs --site-online
       - name: Upload metadata-only online report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -138,7 +138,7 @@ jobs:
     name: CircleCI online acceptance
     if: github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' && inputs.online_platform == 'circleci'
     runs-on: ubuntu-24.04
-    timeout-minutes: 11
+    timeout-minutes: 17
     outputs:
       report: ${{ steps.relay.outputs.report }}
       remote: ${{ steps.relay.outputs.remote }}

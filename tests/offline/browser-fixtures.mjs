@@ -19,6 +19,7 @@ const routes = new Map([
   ['/forum/9001/109.html', 'chapter-109.html'],
   ['/forum/9001/120.html', 'mapped.html'],
   ['/forum/9001/125.html', 'chapter-125.html'],
+  ['/forum/9001/126.html', 'chapter-126.html'],
 ]);
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNQMHAAIgYIBQAPTgJB4qnmPgAAAABJRU5ErkJggg==', 'base64');
 
@@ -80,6 +81,11 @@ export async function fixturePage(t, browser, {
         }
         if (pathname === bookPath && url.searchParams.has('ruby')) {
           body = body.replace('/forum/9001/101.html', '/forum/9001/125.html');
+        }
+        if (pathname === bookPath && url.searchParams.has('ruby-epub')) {
+          const synopsis = await readFile(new URL('ruby-synopsis.html', fixtures), 'utf8');
+          body = body.replace('/forum/9001/101.html', '/forum/9001/126.html')
+            .replace('<div class="description">', '<div class="description">' + synopsis);
         }
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body });
       }

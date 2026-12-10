@@ -42,7 +42,7 @@ export function chapterProjections({ chapters, synopsis, beta }) {
   const kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
   const layout = 'p,blockquote,ol,ul,li,pre,table,tr,td,th,h1,h2,h3,h4,h5,h6,b,strong,i,em,ruby';
   const meaningful = value => /[^\s\u200b]/u.test(value);
-  function runProjection(root) {
+  function runProjection(root, discarded = new Set()) {
     const runs = [];
     let buffer = '';
     function flush() {
@@ -50,6 +50,7 @@ export function chapterProjections({ chapters, synopsis, beta }) {
       buffer = '';
     }
     function traverse(node) {
+      if (discarded.has(node)) return;
       if (node.nodeType === Node.TEXT_NODE) {
         buffer += node.data;
       } else if (node.nodeType === Node.ELEMENT_NODE) {
@@ -88,6 +89,13 @@ export function chapterProjections({ chapters, synopsis, beta }) {
     }
     const hasInjectedMarkup = !source && Boolean(body.querySelector('script,style'));
     body.querySelectorAll('script,style').forEach(node => node.remove());
+    // Compare the original prose with its original conversion boundaries. Only
+    // annotation markup without a reading is absent from the legal EPUB layout.
+    const rubies = [...body.querySelectorAll('ruby')];
+    const degraded = new Set(source ? rubies.filter(ruby => ![...ruby.children].some(child =>
+      child.localName === 'rt' && meaningful(child.textContent.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/gu, '')))) : []);
+    const discarded = new Set([...degraded].flatMap(ruby => [...ruby.querySelectorAll(':scope > rt')]));
+    const ordinary = node => degraded.has(node) || (node.localName === 'rp' && degraded.has(node.parentElement));
     const images = [...body.querySelectorAll('img')].flatMap(node => {
       const value = node.getAttribute('src') || (source && (node.getAttribute('data-src') || node.getAttribute('data-original')));
       if (!value) return [];
@@ -95,7 +103,8 @@ export function chapterProjections({ chapters, synopsis, beta }) {
         return [source ? new URL(value, url).href : value];
       } catch { return []; }
     });
-    const blocks = [...body.querySelectorAll(layout)].filter(node => meaningful(node.textContent) || node.querySelector('img'))
+    const blocks = [...body.querySelectorAll(layout)].filter(node => !degraded.has(node) &&
+        (meaningful(node.textContent) || node.querySelector('img')))
       .map(node => {
         const clone = node.cloneNode(true);
         clone.querySelectorAll('br').forEach(tag => tag.replaceWith('\u0001'));
@@ -104,9 +113,13 @@ export function chapterProjections({ chapters, synopsis, beta }) {
       });
     let structure;
     if (beta) {
-      const shape = node => [node.localName, ...[...node.children].map(shape)];
-      const rubies = [...body.querySelectorAll('ruby')];
-      const annotations = [...body.querySelectorAll('ruby rt')].map(node => {
+      function shapes(node) {
+        if (discarded.has(node)) return [];
+        const children = [...node.children].flatMap(shapes);
+        if (ordinary(node)) return node.hasAttributes() ? [['span', ...children]] : children;
+        return [[node.localName, ...children]];
+      }
+      const annotations = [...body.querySelectorAll('ruby rt')].filter(node => !discarded.has(node)).map(node => {
         const preserve = kana.test(node.textContent) || Boolean(node.closest('[lang|="ja" i],[lang|="ko" i]'));
         return { preserve, runs: preserve ? [{ value: node.textContent, literal: true }] : runProjection(node) };
       });
@@ -122,10 +135,10 @@ export function chapterProjections({ chapters, synopsis, beta }) {
           hasContent = true;
         }
       }
-      structure = { ruby: rubies.map(shape), annotations, breaks,
-        parentheses: [...body.querySelectorAll('ruby rp')].map(node => node.textContent) };
+      structure = { ruby: rubies.filter(node => !degraded.has(node)).flatMap(shapes), annotations, breaks,
+        parentheses: [...body.querySelectorAll('ruby rp')].filter(node => !ordinary(node)).map(node => node.textContent) };
     }
-    return { txt, mapped: Boolean(mapped), hasInjectedMarkup, images, blocks, runs: runProjection(body), structure,
+    return { txt, mapped: Boolean(mapped), hasInjectedMarkup, images, blocks, runs: runProjection(body, discarded), structure,
       title: beta && !source ? doc.querySelector('h1')?.textContent : undefined,
       separators: body.querySelectorAll('hr, [role=separator]').length };
   });

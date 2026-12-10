@@ -43,11 +43,11 @@ jobs:
           paths: [/tmp/esj-quality-tools/archives]
       - run:
           name: Run browsing, download and online file quality checks
-          no_output_timeout: 5m
+          no_output_timeout: 8m
           environment:
             ESJ_ACCEPTANCE_REPORT: /tmp/alpha-online.json
             ESJ_CIRCLE_PIPELINE_ID: << pipeline.id >>
-          command: timeout --kill-after=10s 225s node scripts/acceptance/alpha.mjs --site-online
+          command: timeout --kill-after=10s 450s node scripts/acceptance/alpha.mjs --site-online
       - store_artifacts:
           path: /tmp/alpha-online.json
           destination: alpha-online.json

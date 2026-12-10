@@ -47,7 +47,7 @@ export function collectErrors(page, errors, mirror, pageKind, attempt) {
   });
 }
 
-export const publicPageBudgetMs = 30_000;
+export const publicPageBudgetMs = 60_000;
 
 export async function openPublicPage(page, mirror, key, pageBudget = publicPageBudgetMs, onReady, sample = guestBook) {
   const url = mirrorUrl(mirror, sample[key]);

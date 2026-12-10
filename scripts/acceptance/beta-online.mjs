@@ -14,6 +14,7 @@ import { exportFile, observeRelevantRequests, readFixedCatalog, selectRange } fr
 import { conclusion, schemaVersion, statuses } from './report-contract.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+const betaBudgetMs = 600_000;
 const args = process.argv.slice(2);
 if (args.length > 1 || args.some(input => !['--candidate=alpha', '--candidate=beta'].includes(input))) {
   console.error('Usage: node scripts/acceptance/beta-online.mjs [--candidate=alpha|--candidate=beta]');
@@ -104,7 +105,7 @@ async function originalContentsTraditional(dialog) {
   return await dialog.getAttribute('lang') === 'zh-Hant';
 }
 
-async function checkBook(sample, context, report, directory) {
+async function checkBook(sample, context, report, directory, deadline) {
   const start = performance.now();
   const { session, trackCover } = context;
   const observed = { id: sample.id, chapterId: sample.chapterId, errors: [], requests: [], exports: [] };
@@ -169,7 +170,7 @@ async function checkBook(sample, context, report, directory) {
         const details = row.details = { quality };
         const convert = await expectedConverter(page, job);
         const startedWithErrors = observed.errors.length;
-        const result = await exportFile(page, dialog, job.format, directory, observed, performance.now() + 22_000,
+        const result = await exportFile(page, dialog, job.format, directory, observed, deadline,
           { settings: { idioms: false, ...job }, expectedTitle: convert(prepared.book.title), stem: job.id });
         details.export = result.attempt;
         if (result.attempt.blocked) return { status: 'BLOCKED', reason: result.attempt.blocked };
@@ -210,7 +211,11 @@ const report = {
 };
 let context;
 let directory;
-let timeout;
+let timedOut = false;
+const timeout = setTimeout(() => {
+  timedOut = true;
+  void context?.browser.close().catch(() => {});
+}, betaBudgetMs);
 try {
   directory = await mkdtemp(join(tmpdir(), 'esj-beta-exports-'));
   const boot = performance.now();
@@ -219,8 +224,11 @@ try {
   report.candidate = context.candidate;
   report.environment.chromium = context.browser.version();
   report.browserSetupMs = Math.round(performance.now() - boot);
-  timeout = setTimeout(() => context.browser.close().catch(() => {}), 240_000);
-  for (const sample of betaSamples) await checkBook(sample, context, report, directory);
+  for (const sample of betaSamples) {
+    if (timedOut) break;
+    await checkBook(sample, context, report, directory, start + betaBudgetMs);
+  }
+  assert(!timedOut, 'Beta online acceptance exceeded ' + betaBudgetMs + ' ms');
 } catch (error) {
   await measure('BX01', 'Beta runner', () => { throw error; }, report.checks);
 } finally {

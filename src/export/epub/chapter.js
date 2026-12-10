@@ -27,6 +27,7 @@ export function chapterHtml(element, trimStart = false) {
     comment.remove();
     comment = next;
   }
+  normalizeRuby(element);
   // A separator inside inline markup must also be a phrasing element in XHTML.
   for (const rule of element.querySelectorAll('hr')) {
     if (rule.parentElement.matches('em,strong,b,i,s,span,a,p')) {
@@ -42,6 +43,28 @@ export function chapterHtml(element, trimStart = false) {
   chapter.className = 'chapter';
   while (element.firstChild) chapter.appendChild(element.firstChild);
   return stripInvalidXmlCharacters(new XMLSerializer().serializeToString(chapter));
+}
+
+function normalizeRuby(element) {
+  function asInline(node) {
+    if (!node.hasAttributes()) {
+      node.replaceWith(...node.childNodes);
+      return;
+    }
+    const span = node.ownerDocument.createElement('span');
+    for (const attr of Array.from(node.attributes)) span.setAttributeNode(node.removeAttributeNode(attr));
+    span.append(...node.childNodes);
+    node.replaceWith(span);
+  }
+
+  // Work from the inside out to keep any complete nested annotations intact.
+  for (const ruby of Array.from(element.querySelectorAll('ruby')).reverse()) {
+    const readings = [...ruby.querySelectorAll(':scope > rt')];
+    if (readings.some(rt => /[^\s\u200b]/u.test(stripInvalidXmlCharacters(rt.textContent)))) continue;
+    readings.forEach(rt => rt.remove());
+    ruby.querySelectorAll(':scope > rp').forEach(asInline);
+    asInline(ruby);
+  }
 }
 
 function trimChapterStart(container) {

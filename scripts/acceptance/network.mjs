@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Script } from 'node:vm';
 import { setTimeout as delay } from 'node:timers/promises';
 import { metadata } from './build.mjs';
-import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress, retryDelayMs, guestHost, withGuestSite } from './mirrors.mjs';
+import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress, retryDelayMs, siteRequestBudgetMs, guestHost, withGuestSite } from './mirrors.mjs';
 
 function sourceUrl(root, path, constant) {
   const text = readFileSync(join(root, path), 'utf8');
@@ -42,11 +42,12 @@ async function limitedText(response) {
 async function probeAttempt(url, validate) {
   const details = { httpStatus: null, finalUrl: null, expectedContent: false };
   const blocked = (code, reason) => ({ ...details, code, reason });
+  const isSite = new URL(url).hostname === guestHost;
   try {
     const response = await fetch(url, {
       credentials: 'omit',
-      redirect: new URL(url).hostname === guestHost ? 'manual' : 'follow',
-      signal: AbortSignal.timeout(15_000),
+      redirect: isSite ? 'manual' : 'follow',
+      signal: AbortSignal.timeout(isSite ? siteRequestBudgetMs : 15_000),
     });
     details.httpStatus = response.status;
     const final = new URL(response.url);

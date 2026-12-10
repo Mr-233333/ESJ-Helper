@@ -10,7 +10,7 @@ import { validateCandidate, validateCircleRun, validateReport } from './report-c
 const api = 'https://circleci.com/api/v2';
 const artifactName = 'alpha-online.json';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const remoteLimit = 540_000;
+const remoteLimit = 900_000;
 const waiting = new Set(['created', 'setup', 'queued', 'pending', 'running', 'failing']);
 const finished = new Set(['success', 'failed', 'canceled', 'cancelled', 'errored', 'error', 'unauthorized', 'not_run', 'infrastructure_fail']);
 

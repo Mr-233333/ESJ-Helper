@@ -9,7 +9,7 @@ npm run build:alpha
 npm run build:beta
 ```
 
-`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。当前公开测试版为 `2.6.0-beta.1`，使用 `npm run build:beta` 生成 `ESJ-Helper.beta.user.js`，功能与验收过的 `2.6.0-alpha.3` 一致。当前 Alpha 候选为 `2.6.0-alpha.4`，产物为 `ESJ-Helper.alpha.user.js`。各产物的元数据和齿轮面板使用同一版本值。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
+`src/` 是 JavaScript 源码。普通构建生成根目录的 `ESJ-Helper.user.js`，版本来自 `src/userscript-header.txt`。当前公开测试版为 `2.6.0-beta.1`，使用 `npm run build:beta` 生成 `ESJ-Helper.beta.user.js`，功能与验收过的 `2.6.0-alpha.3` 一致。当前 Alpha 候选为 `2.6.0-alpha.5`，产物为 `ESJ-Helper.alpha.user.js`。各产物的元数据和齿轮面板使用同一版本值。构建压缩单文件脚本并保留元数据及 ES2020 目标，同时校验 Safari Userscripts 4.x 的解构参数注入方式。严格模式指令须放在脚本自己的函数体内。
 
 ## 代码入口
 
@@ -121,7 +121,7 @@ node scripts/acceptance/alpha.mjs --download-only
 
 - **构建和静态检查**在两个独立临时目录中执行锁文件安装，调用项目已有的正式、Alpha、Beta 构建。检查语法、元数据及关键授权、脚本内版本、单文件模块依赖、ES2020 目标和 Safari Userscripts 4.x 的注入函数包裹。每种模式从缺少该产物的状态构建，并校验文件写入范围。正式构建允许生成正式脚本和版本徽章，Alpha 与 Beta 各自只允许生成自己的脚本。两轮产物必须逐字节一致，当前允许变化的构建字段为空。A41 另将仓库跟踪的当前 Alpha 候选脚本与新构建的 Alpha 比较 SHA-256；正式版和 Beta 历史产物只参与既有的构建模式检查。
 - **连通性**N01 是非阻断的游客首页探测。游客打开 `https://www.esjzone.one/` 时，HTTP 200 可返回「論壇 - ESJ Zone」。有论坛分类结构及入口才通过，带作品链接的正常小说首页也通过。N03 检查《雨狐小姐的日常》详情，N06 检查第五话实质正文，N07 要求两个页面同时在 `www.esjzone.one` 可用。N04 OpenCC CDN 和 N05 Sleazy Fork 元数据始终由 GitHub 外部服务 Job 验收。无凭据 GET 以 15 秒为限，只有超时和 HTTP 408、504 等待 5 秒重试一次。
-- **通过标准**当前固定清单共 67 项，构建 13、网络 6、离线回归 25、浏览 10、下载 8、质量 5。新增 O25 后共 66 项必测，N01 仍为非阻断。离线样本和构建元数据检查继续覆盖 `.cc`，在线默认路径不探测该镜像。全部必测通过时退出 0。构建、报告、平台调度或功能断言错误记为 `FAIL`，退出 1。外部服务不可用记为 `BLOCKED`，退出 2。依赖用例未执行记为 `SKIP`，必测项跳过仍会阻断验收。
+- **通过标准**当前固定清单共 68 项，构建 13、网络 6、离线回归 26、浏览 10、下载 8、质量 5。67 项必测，N01 为非阻断。离线样本和构建元数据检查继续覆盖 `.cc`，在线默认路径不探测该镜像。全部必测通过时退出 0。构建、报告、平台调度或功能断言错误记为 `FAIL`，退出 1。外部服务不可用记为 `BLOCKED`，退出 2。依赖用例未执行记为 `SKIP`，必测项跳过仍会阻断验收。
 - **报告与故障排查**先看 Unified acceptance result，按 A/N/O/B/D/Q 分组核对结果、数量、耗时和失败原因。汇总检查四份报告的版本、分支、提交、用例唯一性、必测标志及 Runner 结论。A41 校验仓库里当前候选脚本与干净构建的 SHA-256，汇总再校对在线使用的脚本。缺少报告或用例、重复用例及哈希不符均会阻断。检查 `alpha-online-report` 中每次预检的 HTTP 状态、最终地址、镜像、原因及 Chromium 版本。执行过的用例耗时会分组汇总，在线报告另列预检、浏览、下载、质量各阶段的实际耗时，Job 和统一报告记录总用时，独立重跑保留各报告的尝试编号。CI 仅保存脱敏 JSON，不保存截图、正文、Cookie、原始 EPUBCheck 文件或电子书。
 
 ### 故障注入记录
@@ -156,12 +156,15 @@ node scripts/acceptance/alpha.mjs --offline-only
 | O15–O20 | 标签去重、XML 非法字符过滤、镜像来源和简介、全站覆盖下的原文导出、混淆正文保护、CDN 失败与恢复、缺章占位、选区校验和导出计时 |
 | O21–O24 | 设置保存、取消及确认重置、同页重复注入、设置页安装超时后的恢复、可选元数据缺失时的 EPUB 导出 |
 | O25 | 中文 Ruby 注音双向转换、保留纯假名与混写日文读音、原文模式及 Ruby/RT/RP 排版 |
+| O26 | 简介与正文中缺少有效 RT 的 Ruby 降级，保留文字、样式、换行与有效注音，并通过 EPUBCheck |
 
 新增回归先在适合的测试文件添加一个唯一编号和明确预期，再登记到 `scripts/acceptance/cases.mjs`。HTML 放入 `fixtures/` 并在对应路由登记。比较输出时给 `golden/` 增加小型预期样本，修改已有预期前应核实业务变化。用统一命令复验，所有用例均须通过，跳过或缺少用例结果会阻断验收。
 
 本次在临时检出中去掉 TXT BOM、禁用章首章末清理、解除 EPUB 混淆文本保护和移除重复挂载保护，分别由 O10、O13、O17 和 O22 检出。故障运行退出码为 1。正常候选的 24 项用例在禁止测试进程及子进程创建 IPv4、IPv6 套接字的 Linux 环境中全部通过。故障改动均留在临时检出。
 
 Alpha.4 的 O25 用实际候选脚本导出 EPUB，逐一核对站内默认、OpenCC、OpenCC 加惯用语的简繁双向输出，以及原文输出。样本在同一段落混排中文注音、纯假名注音、含汉字或半角片假名的日文注音，以及显式日文语言标记。用同一用例先验收 Alpha.3，六种转换组合均复现中文注音漏转，原文模式符合预期。修复收窄了注音排除范围，保留 Ruby、RT、RP 和注音里的格式。
+
+O26 使用同一套固定样本导出简介与章节。Alpha.4 在两个 XHTML 文件中复现 `RSC-005`。Alpha.5 将没有有效直接 RT 的整个 Ruby 降级为普通行内内容，保留 RP 中的文字、样式和内部换行。转换仍先使用原始注音及语言结构，含有效 RT 的 Ruby 保持原样。O26 使用固定版本 EPUBCheck 独立校验，并核对降级前后文字、样式及有效注音。
 
 ### 真实网站浏览冒烟测试
 
@@ -177,7 +180,7 @@ Alpha.4 的 O25 用实际候选脚本导出 EPUB，逐一核对站内默认、Op
 
 两个 CI 平台的 Online acceptance 使用 `--site-online`，包含目标站的 N01、N03、N06、N07 和既有 22 项在线验收。正常一次通过时只启动一个 Chromium 实例和一个站点会话，以同一份详情页及第五话导航响应完成浏览、下载预检和原文对照。第六话只做一次预检。两次导出本身仍通过真实界面执行。先以原始偏好做 D、Q，关闭下载弹窗后运行 B，最后由 B08 修改并恢复测试偏好。复用站点 HTTP 缓存及已打开的页面，运行中检查偏好和弹窗是否隔离。
 
-默认站点统一为 `https://www.esjzone.one`，每次预检从导航到所需 DOM 就绪共 30 秒。详情页等待 `DOMContentLoaded`，不会等待无关图片加载。HTTP 408、504、连接超时或重置、HTTP 200 但必要 DOM 超时等明确临时故障，允许一次、间隔 5 秒的同站重试。访问限制直接记录 `BLOCKED`。如果仅详情页和第五话可用，浏览可独立验收，下载及在线质量受阻。在线浏览器总预算 195 秒，CI 命令有 225 秒外层上限。
+默认站点统一为 `https://www.esjzone.one`。ESJ Zone HTTP 探测单次上限 60 秒，浏览器从导航到所需 DOM 就绪也共用 60 秒。详情页等待 `DOMContentLoaded`。HTTP 408、504、连接超时或重置、HTTP 200 但必要 DOM 超时等明确临时故障，允许一次、间隔 5 秒的同站重试。访问限制直接记录 `BLOCKED`。如果仅详情页和第五话可用，浏览可独立验收，下载及在线质量受阻。Alpha 在线浏览器总预算 300 秒，单次导出可等待 60 秒，两次导出共用 130 秒预算并受浏览器总预算约束。GitHub Actions 与 CircleCI 在线命令各有 450 秒上限，涵盖浏览器启动前的 HTTP 探测。
 
 本地 `--browsing-only` 只执行浏览断言，`--download-only` 只执行下载及实际文件质量检查。可用 `ESJ_BROWSER_DIAGNOSTICS` 开启本地截图与排查 JSON。两边 CI 只上传 JSON。
 
@@ -263,7 +266,7 @@ node scripts/acceptance/alpha.mjs --download-only
 
 GitHub Alpha 的手动入口接受 `online_platform=github` 或 `online_platform=circleci`。例如使用 `gh workflow run alpha-acceptance.yml --ref dev -f online_platform=circleci`。CircleCI 原生 `ESJ-Action` 也保留 `dev` 的 `online_acceptance=true` 手动入口。两个平台使用相同的 Node.js、Chromium、Java、EPUBCheck 和 `--site-online`。
 
-仅 GitHub 的 CircleCI 手动调度步骤读取仓库 Secret `CIRCLECI_TOKEN` 与项目、Pipeline Definition 两个 Variables。它通过官方 v2 API 发起一次 Pipeline，最多等待 9 分钟，按约 8 秒间隔查询。首次触发后 Workflow 尚未登记的 404 会继续查询同一运行，最多容许五次登记轮询；调度按作业 UUID 核对项目、Pipeline 与 Workflow 归属，汇总验证实际 checkout SHA、候选版本和 SHA-256，以及完整的必测清单。签名下载重定向不传递认证头。原始报告和调度记录见 `alpha-circleci-report`，统一结果见 `alpha-acceptance-report`。GitHub 路径不需要该凭据。现有 Token 到期日为 2027-01-09，届时应通过仓库 Secrets 续期。
+仅 GitHub 的 CircleCI 手动调度步骤读取仓库 Secret `CIRCLECI_TOKEN` 与项目、Pipeline Definition 两个 Variables。它通过官方 v2 API 发起一次 Pipeline，最多等待 15 分钟，按约 8 秒间隔查询。首次触发后 Workflow 尚未登记的 404 会继续查询同一运行，最多容许五次登记轮询；调度按作业 UUID 核对项目、Pipeline 与 Workflow 归属，汇总验证实际 checkout SHA、候选版本和 SHA-256，以及完整的必测清单。签名下载重定向不传递认证头。原始报告和调度记录见 `alpha-circleci-report`，统一结果见 `alpha-acceptance-report`。GitHub 路径不需要该凭据。现有 Token 到期日为 2027-01-09，届时应通过仓库 Secrets 续期。
 
 ## Beta 在线导出验收
 
@@ -282,7 +285,7 @@ node scripts/acceptance/beta-online.mjs --candidate=beta
 
 每个样本先用游客访问书页和指定正文，再通过该书自身的下载弹窗选中对应章节。两次导出共用浏览器会话、书页与预检取得的原文。Beta 检查覆盖 TXT 的 UTF-8 BOM、完整文本、作者和书名、段落、换行和图片占位。EPUB 检查 OPF、章序、导航、引用、封面、真实插图、正文、行内换行以及 Ruby/RT/RP 结构与读音。根据实际源页面比较作品标签。图床验证仅使用固定书页和正文声明的图片地址，并比较从浏览器或匿名 GM 请求实际获得的图片。当前 Infinite Connect 的正文样本含 Ruby/RT/RP 和中文注音，实测中未发现含假名的 RT。日文假名和混合读音仍通过 Alpha O25 验证。
 
-预检和导出均保留 `PASS`、`FAIL`、`BLOCKED` 或 `SKIP`。对应格式会记录现有 Q02 或 Q03–Q05 子结果。报告路径可由 `ESJ_ACCEPTANCE_REPORT` 指定，电子书保存在临时目录并于测试结束后清理。报告只记录用例、耗时、状态、公共 URL、计数和哈希。现有 Alpha 入口及 67 项清单沿用原有流程。
+预检和导出均保留 `PASS`、`FAIL`、`BLOCKED` 或 `SKIP`。Beta 在线运行总预算 600 秒，单次导出的等待上限同为 60 秒。对应格式会记录现有 Q02 或 Q03–Q05 子结果。Q04 比对原文时仍检查全部正文、换行及有效注音，仅从预期排版结构中剔除需要降级的 Ruby 标记。报告路径可由 `ESJ_ACCEPTANCE_REPORT` 指定，电子书保存在临时目录并于测试结束后清理。报告只记录用例、耗时、状态、公共 URL、计数和哈希。
 
 Alpha.4 基准的三组游客预检和六次文件下载均完成。BE01–BE04 通过，BE05 和 BE06 均保留 `FAIL`，原因是 EPUBCheck 5.4.0 在 Infinite Connect 的简介及正文报告 `RSC-005`。其中正文报告存在不完整的 `ruby`，原网页中确有不带 RT 的 Ruby。两份文件的正文、注音结构和封面比较通过。该 EPUB 格式问题须在业务修复后再验收。
 

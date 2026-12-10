@@ -34,6 +34,7 @@ export function publicAddress(value) {
 }
 
 export const retryDelayMs = 5_000;
+export const siteRequestBudgetMs = 60_000;
 
 const temporaryFailures = new Set([
   'timeout', 'site-content-timeout', 'site-startup-timeout',
