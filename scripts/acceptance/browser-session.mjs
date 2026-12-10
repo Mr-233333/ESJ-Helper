@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { metadata } from './build.mjs';
+import { installGmRequest, registerImageBridge } from './cover.mjs';
 import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress } from './mirrors.mjs';
 
 const candidateName = 'ESJ-Helper.alpha.user.js';
@@ -113,9 +114,11 @@ export async function openCandidateBrowser(root, expectedVersion, { acceptDownlo
   try {
     const session = await browser.newContext({ acceptDownloads });
     session.setDefaultTimeout(2400);
-    await session.addInitScript({ content: '(\n' + preparePage.toString() + '\n)();\n' + text +
+    const trackCover = acceptDownloads ? await registerImageBridge(session) : undefined;
+    await session.addInitScript({ content: '(\n' + preparePage.toString() + '\n)();\n' +
+      (trackCover ? '(' + installGmRequest.toString() + ')();\n' : '') + text +
       '\nwindow.__esjSmoke.returned = true;\n//# sourceURL=' + candidateSource });
-    return { browser, candidate, session };
+    return { browser, candidate, session, trackCover };
   } catch (error) {
     await browser.close();
     throw error;

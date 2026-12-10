@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { verifyCover } from './cover.mjs';
 import { qualityCases } from './cases.mjs';
 import { openEpub, readBomTxt } from './download-files.mjs';
 import { checkEpubCompliance } from './epubcheck.mjs';
@@ -165,7 +166,8 @@ function epubPackage({ sources, packagePath }) {
   }
   return {
     title: values('title'), author: values('creator'), tags: values('subject'), source: values('source'),
-    description: values('description'), language: values('language'), manifest, spine, toc: ncx?.id,
+    description: values('description'), language: values('language'), coverMeta: opf.querySelector('metadata > meta[name=cover]')?.getAttribute('content'),
+    manifest, spine, toc: ncx?.id,
     navTree, ncxTree: ncxTree(docs.get('OEBPS/' + ncx?.href)?.querySelector('navMap')),
     contentsTree, links, targets,
   };
@@ -323,6 +325,7 @@ export async function inspectOnlineQuality(root, check, files) {
         'EPUB reading order does not contain the expected contents or synopsis');
       compareNavigation(pkg, book, reference.titles.map(convert), convert);
       entry.details = checkReferences(archive, pkg, coverStatus);
+      return verifyCover(page, files.cover, archive, pkg, coverStatus, entry.details);
     });
 
     await check('Q04', qualityCases.Q04, async () => {

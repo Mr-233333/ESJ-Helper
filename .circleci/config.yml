@@ -46,7 +46,8 @@ jobs:
           no_output_timeout: 5m
           environment:
             ESJ_ACCEPTANCE_REPORT: /tmp/alpha-online.json
-          command: timeout --kill-after=10s 225s node scripts/acceptance/alpha.mjs --online-only
+            ESJ_CIRCLE_PIPELINE_ID: << pipeline.id >>
+          command: timeout --kill-after=10s 225s node scripts/acceptance/alpha.mjs --site-online
       - store_artifacts:
           path: /tmp/alpha-online.json
           destination: alpha-online.json

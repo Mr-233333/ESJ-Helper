@@ -13,9 +13,9 @@ export const downloadChapters = [
   { path: '/forum/1788983302/580652.html', title: /第六[話话]/, simplified: '第六话：情债3' },
 ];
 
-const mirrors = ['esjzone.one', 'esjzone.cc'];
-export const mirrorOf = hostname => mirrors.find(host => hostname === host || hostname === 'www.' + host);
-export const mirrorUrl = (mirror, path) => 'https://' + (mirror === 'esjzone.cc' ? 'www.' : '') + mirror + path;
+export const guestHost = 'www.esjzone.one';
+export const mirrorOf = hostname => hostname === guestHost ? guestHost : undefined;
+export const mirrorUrl = (mirror, path) => 'https://' + mirror + path;
 
 export function accessIssue(status, final, { challenge, title = '' } = {}) {
   if (challenge || /just a moment|access denied|attention required|request blocked|captcha/i.test(title)) {
@@ -40,11 +40,11 @@ const temporaryFailures = new Set([
   'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_TIMED_OUT', 'net::ERR_CONNECTION_RESET',
 ]);
 
-export async function withGuestMirror(visit, pagesToVerify = ['detail', 'chapter'], { retry = false } = {}) {
+export async function withGuestSite(visit, pagesToVerify = ['detail', 'chapter'], { retry = false } = {}) {
   const attempts = [];
   let retried = false;
-  for (let index = 0; index < mirrors.length;) {
-    const mirror = mirrors[index];
+  const mirror = guestHost;
+  for (;;) {
     const start = performance.now();
     const number = attempts.length + 1;
     const { session, discard, ...observations } = await visit(mirror, number);
@@ -54,7 +54,7 @@ export async function withGuestMirror(visit, pagesToVerify = ['detail', 'chapter
       page.expectedContent && finalMirrors[index] === finalMirrors[0]);
     const failures = pages.filter(page => !page.expectedContent);
     const reason = complete ? undefined : failures.map(page => page.reason).join(' / ') ||
-      'The public pages did not resolve to the same mirror';
+      'The public pages did not resolve to the configured host';
     attempts.push({ number, mirror, ...observations, reason, durationMs: Math.round(performance.now() - start) });
     if (complete) return { selectedMirror: finalMirrors[0], attempts, ...session };
     await discard?.();
@@ -64,10 +64,7 @@ export async function withGuestMirror(visit, pagesToVerify = ['detail', 'chapter
       retried = true;
       attempts.at(-1).next = 'retry after 5 seconds';
       await delay(retryDelayMs);
-    } else {
-      if (index + 1 < mirrors.length) attempts.at(-1).next = 'fallback mirror';
-      index++;
-    }
+    } else break;
   }
   return { selectedMirror: null, attempts };
 }

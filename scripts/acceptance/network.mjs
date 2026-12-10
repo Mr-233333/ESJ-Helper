@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Script } from 'node:vm';
 import { setTimeout as delay } from 'node:timers/promises';
 import { metadata } from './build.mjs';
-import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress, retryDelayMs, withGuestMirror } from './mirrors.mjs';
+import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress, retryDelayMs, guestHost, withGuestSite } from './mirrors.mjs';
 
 function sourceUrl(root, path, constant) {
   const text = readFileSync(join(root, path), 'utf8');
@@ -45,6 +45,7 @@ async function probeAttempt(url, validate) {
   try {
     const response = await fetch(url, {
       credentials: 'omit',
+      redirect: new URL(url).hostname === guestHost ? 'manual' : 'follow',
       signal: AbortSignal.timeout(15_000),
     });
     details.httpStatus = response.status;
@@ -60,10 +61,10 @@ async function probeAttempt(url, validate) {
     const documentIssue = accessIssue(response.status, final, { title });
     if (documentIssue) return blocked(documentIssue.code, documentIssue.reason);
     const result = validate(body, final, response.headers);
-    if (result !== true) {
+    if (result !== true && !result?.pageType) {
       return blocked(result?.code ?? 'unexpected-content', result?.reason ?? 'Response did not match the expected public content');
     }
-    return { ...details, expectedContent: true };
+    return { ...details, expectedContent: true, pageType: result.pageType };
   } catch (error) {
     const code = error.cause?.code ?? error.code;
     const timedOut = error.name === 'TimeoutError' ||
@@ -82,21 +83,23 @@ async function probe(url, validate) {
     if (result.code !== 'timeout') break;
     if (number === 1) await delay(retryDelayMs);
   }
-  const { httpStatus, finalUrl, expectedContent, code, reason } = attempts.at(-1);
+  const { httpStatus, finalUrl, expectedContent, code, reason, pageType } = attempts.at(-1);
   return {
     status: expectedContent ? 'PASS' : 'BLOCKED',
     reason,
-    details: { url, httpStatus, finalUrl, expectedContent, code, reason, attempts },
+    details: { url, httpStatus, finalUrl, expectedContent, code, reason, pageType, attempts },
   };
 }
 
-function homepage(body, url) {
+export function homepage(body, url) {
   if (!sitePage(body, url, '/')) return false;
   if (/<title>\s*(?:論壇|论坛)\s*-\s*ESJ\s*Zone\s*<\/title>/i.test(body)) {
-    return { code: 'forum-instead-of-home', reason: 'The root URL served the ESJ Zone forum index instead of the homepage' };
+    const categories = /<table\b[^>]*class=["'][^"']*\bforum-board\b/.test(body) &&
+      /class=["'][^"']*\bforum-desc\b/.test(body) && /href=["'][^"']*\/forum\//.test(body);
+    return categories ? { pageType: 'guest-forum' } : { reason: 'The forum home lacks its category table or links' };
   }
-  return /href=["'][^"']*\/detail\/\d+\.html/.test(body) ||
-    { reason: 'ESJ Zone page lacks the homepage book-detail links' };
+  return /href=["'][^"']*\/detail\/\d+\.html/.test(body)
+    ? { pageType: 'book-home' } : { reason: 'ESJ Zone page lacks the homepage book-detail links' };
 }
 
 function chapterBody(body) {
@@ -124,7 +127,7 @@ function chapter(body, url) {
   return (prose?.length ?? 0) >= 100 || { reason: 'The expected chapter body is missing or lacks substantive text' };
 }
 
-export async function checkNetwork(root, check) {
+export async function checkNetwork(root, check, { site = true, services = true } = {}) {
   const detail = (body, url) => sitePage(body, url, guestBook.detail) &&
     /id=["']chapterList["']/.test(body) && body.includes(guestBook.title) && body.includes(guestBook.chapter);
   const cdn = (body, url, headers) => {
@@ -142,12 +145,11 @@ export async function checkNetwork(root, check) {
   };
 
   const endpoints = [
-    ['N01', 'ESJ Zone .one homepage', () => 'https://esjzone.one/', homepage, false],
-    ['N02', 'ESJ Zone .cc homepage', () => 'https://esjzone.cc/', homepage, false],
-    ['N04', 'OpenCC CDN', () => sourceUrl(root, 'src/conversion/opencc.js', 'OPENCC_URL'), cdn],
-    ['N05', 'Sleazy Fork update metadata', () => sourceUrl(root, 'src/updates.js', 'RELEASE_META_URL'), release],
+    ...(site ? [['N01', 'ESJ Zone guest or book homepage', () => mirrorUrl(guestHost, '/'), homepage, false]] : []),
+    ...(services ? [['N04', 'OpenCC CDN', () => sourceUrl(root, 'src/conversion/opencc.js', 'OPENCC_URL'), cdn],
+    ['N05', 'Sleazy Fork update metadata', () => sourceUrl(root, 'src/updates.js', 'RELEASE_META_URL'), release]] : []),
   ];
-  const samples = withGuestMirror(async mirror => {
+  const samples = site && withGuestSite(async mirror => {
     const [book, episode] = await Promise.all([
       probe(mirrorUrl(mirror, guestBook.detail), detail),
       probe(mirrorUrl(mirror, guestBook.chapter), chapter),
@@ -157,7 +159,7 @@ export async function checkNetwork(root, check) {
 
   await Promise.all([
     ...endpoints.map(([id, name, url, validate, required]) => check(id, name, () => probe(url(), validate), required)),
-    ...[['N03', 'Public guest book detail', 'detail'], ['N06', 'Public guest chapter text', 'chapter']]
+    ...(site ? [...[['N03', 'Public guest book detail', 'detail'], ['N06', 'Public guest chapter text', 'chapter']]
       .map(([id, name, key]) => check(id, name, async () => {
         const { selectedMirror, attempts } = await samples;
         const last = attempts.at(-1)[key];
@@ -176,9 +178,9 @@ export async function checkNetwork(root, check) {
       const { selectedMirror, attempts } = await samples;
       return {
         status: selectedMirror ? 'PASS' : 'BLOCKED',
-        reason: selectedMirror ? undefined : 'Neither mirror served both fixed public pages',
+        reason: selectedMirror ? undefined : 'The configured host did not serve both fixed public pages',
         details: { selectedMirror, mirrorAttempts: attempts.map(({ mirror, reason, durationMs }) => ({ mirror, reason, durationMs })) },
       };
-    }),
+    })] : []),
   ]);
 }

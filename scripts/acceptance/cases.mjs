@@ -44,13 +44,17 @@ export function missingCases(expected, entries) {
 export const buildCaseIds = [
   'A01', 'A02', 'A03', 'A11', 'A12', 'A21', 'A22', 'A23', 'A31', 'A32', 'A33', 'A40', 'A41',
 ];
-export const networkCaseIds = ['N01', 'N02', 'N03', 'N04', 'N05', 'N06', 'N07'];
-export const advisoryCaseIds = ['N01', 'N02'];
+export const networkCaseIds = ['N01', 'N03', 'N04', 'N05', 'N06', 'N07'];
+export const advisoryCaseIds = ['N01'];
 
+export const serviceCaseIds = ['N04', 'N05'];
+const siteCaseIds = networkCaseIds.filter(id => !serviceCaseIds.includes(id));
 const onlineQualityIds = Object.keys(qualityCases).filter(id => id !== 'Q01');
 export const acceptanceCases = {
   'build-only': buildCaseIds,
   'network-only': networkCaseIds,
+  'services-only': serviceCaseIds,
+  'site-online': [...siteCaseIds, ...Object.keys(browserCases), ...Object.keys(downloadCases), ...onlineQualityIds],
   'offline-only': [...offlineCaseIds, 'Q01'],
   'browsing-only': Object.keys(browserCases),
   'download-only': [...Object.keys(downloadCases), ...onlineQualityIds],

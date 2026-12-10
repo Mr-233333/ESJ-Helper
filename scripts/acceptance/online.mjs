@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { collectErrors, dialogSelector, openCandidateBrowser, openPublicPage, publicPageBudgetMs } from './browser-session.mjs';
 import { browseCases } from './browsing.mjs';
 import { browserCases, downloadCases, missingCases } from './cases.mjs';
-import { mirrorOf, withGuestMirror } from './mirrors.mjs';
+import { mirrorOf, withGuestSite } from './mirrors.mjs';
 import { exerciseDownloads, observeRelevantRequests, probeCompanionChapter, readFixedCatalog } from './online-download.mjs';
 
 const onlineBudgetMs = 195_000;
@@ -91,11 +91,12 @@ export async function checkOnline(root, report, check, { browsing, download, ins
   let interrupted = false;
   try {
     let session;
+    let trackCover;
     const ready = await check('I97', 'Pinned browser and actual candidate artifact are ready', async () => {
       if (download) directory = await mkdtemp(join(tmpdir(), 'esj-alpha-download-'));
       const prepared = await openCandidateBrowser(root, report.versions.alpha,
         { acceptDownloads: download, downloadsPath: directory });
-      ({ browser, session } = prepared);
+      ({ browser, session, trackCover } = prepared);
       report.candidate = prepared.candidate;
       evidence.chromium = browser.version();
       if (report.artifacts.alpha) assert.equal(report.candidate.sha256, report.artifacts.alpha.sha256);
@@ -107,7 +108,7 @@ export async function checkOnline(root, report, check, { browsing, download, ins
     const pages = download ? ['detail', 'chapter', 'companion'] : ['detail', 'chapter'];
     let browseOnly;
     const preflightStarted = performance.now();
-    const selection = await withGuestMirror(async (mirror, attempt) => {
+    const selection = await withGuestSite(async (mirror, attempt) => {
       const result = await preflight(session, mirror, attempt, evidence, download, unexpectedDownloads);
       if (!browsing || !download || !result.detail.expectedContent || !result.chapter.expectedContent) return result;
       const bookMirror = mirrorOf(new URL(result.detail.finalUrl).hostname);
@@ -116,7 +117,7 @@ export async function checkOnline(root, report, check, { browsing, download, ins
       const discard = result.discard;
       result.discard = () => {
         if (browseOnly) return discard();
-        // If neither mirror can support both downloads, B can still validate the public book/chapter pair.
+        // If the public companion chapter cannot be used, B can still validate the public book/chapter pair.
         browseOnly = { ...result.session, selectedMirror: bookMirror, acceptedAttempt: attempt, discard };
       };
       return result;
@@ -131,7 +132,7 @@ export async function checkOnline(root, report, check, { browsing, download, ins
       downloadPreflightPassed: download ? Boolean(selection.selectedMirror) : undefined });
     const blockedCases = { ...(!selected ? browserCases : {}), ...(!selection.selectedMirror ? downloadCases : {}) };
     for (const id of Object.keys(cases).filter(id => id in blockedCases)) {
-      await run(id, () => ({ status: 'BLOCKED', reason: 'Neither mirror served the fixed public samples for this stage' }));
+      await run(id, () => ({ status: 'BLOCKED', reason: 'The configured guest host did not serve the fixed public samples for this stage' }));
     }
     if (!selected) return;
 
@@ -143,6 +144,8 @@ export async function checkOnline(root, report, check, { browsing, download, ins
     if (download && selection.selectedMirror) {
       Object.assign(downloadEvidence, { acceptedAttempt, errors: evidence.errors });
       const initialPreferences = await prefs();
+      const cover = await trackCover(book, selection.reference.detail);
+      downloadEvidence.cover = cover.evidence;
       observeRelevantRequests(book, downloadEvidence.requests);
       selection.allowExports(true);
       const downloadStarted = performance.now();
@@ -152,7 +155,7 @@ export async function checkOnline(root, report, check, { browsing, download, ins
           downloadEvidence, directory, downloadStarted + 57_000, inspectFiles && (async files => {
             const qualityStarted = performance.now();
             try {
-              await inspectFiles(files);
+              await inspectFiles({ ...files, cover });
             } finally {
               qualityTime = performance.now() - qualityStarted;
               evidence.timingsMs.quality = Math.round(qualityTime);

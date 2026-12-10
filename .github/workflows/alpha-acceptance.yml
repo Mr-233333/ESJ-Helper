@@ -4,6 +4,12 @@ on:
   push:
     branches: [dev]
   workflow_dispatch:
+    inputs:
+      online_platform:
+        description: Platform for live ESJ Zone checks
+        type: choice
+        options: [github, circleci]
+        default: github
 
 permissions:
   contents: read
@@ -44,7 +50,7 @@ jobs:
           retention-days: 14
 
   network:
-    name: Network connectivity
+    name: External service connectivity
     if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -62,7 +68,7 @@ jobs:
         id: checks
         env:
           ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-network.json
-        run: node scripts/acceptance/alpha.mjs --network-only
+        run: node scripts/acceptance/alpha.mjs --services-only
       - name: Upload connectivity report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -102,7 +108,7 @@ jobs:
 
   online:
     name: Online acceptance
-    if: github.ref == 'refs/heads/dev'
+    if: github.ref == 'refs/heads/dev' && (github.event_name != 'workflow_dispatch' || inputs.online_platform == 'github')
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     outputs:
@@ -118,7 +124,7 @@ jobs:
         id: checks
         env:
           ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-online.json
-        run: timeout --kill-after=10s 225s node scripts/acceptance/alpha.mjs --online-only
+        run: timeout --kill-after=10s 225s node scripts/acceptance/alpha.mjs --site-online
       - name: Upload metadata-only online report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -128,9 +134,44 @@ jobs:
           overwrite: true
           retention-days: 14
 
+  circleci:
+    name: CircleCI online acceptance
+    if: github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' && inputs.online_platform == 'circleci'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 11
+    outputs:
+      report: ${{ steps.relay.outputs.report }}
+      remote: ${{ steps.relay.outputs.remote }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Trigger and retrieve the selected CircleCI run
+        id: relay
+        env:
+          CIRCLECI_TOKEN: ${{ secrets.CIRCLECI_TOKEN }}
+          CIRCLECI_PROJECT_SLUG: ${{ vars.CIRCLECI_PROJECT_SLUG }}
+          CIRCLECI_PIPELINE_ID: ${{ vars.CIRCLECI_PIPELINE_ID }}
+          ESJ_CIRCLE_REPORT: ${{ runner.temp }}/alpha-online.json
+        run: node scripts/acceptance/circle-dispatch.mjs
+      - name: Upload original report and relay metadata
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: alpha-circleci-report
+          path: |
+            ${{ runner.temp }}/alpha-online.json
+            ${{ runner.temp }}/alpha-circle-dispatch.json
+          overwrite: true
+          retention-days: 14
+
   summary:
     name: Unified acceptance result
-    needs: [build, network, offline, online]
+    needs: [build, network, offline, online, circleci]
     if: ${{ always() && !cancelled() && github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -150,6 +191,10 @@ jobs:
           ESJ_NETWORK_RESULT: ${{ needs.network.result }}
           ESJ_OFFLINE_REPORT: ${{ needs.offline.outputs.report }}
           ESJ_OFFLINE_RESULT: ${{ needs.offline.result }}
+          ESJ_ONLINE_PLATFORM: ${{ inputs.online_platform || 'github' }}
+          ESJ_CIRCLE_REPORT: ${{ needs.circleci.outputs.report }}
+          ESJ_CIRCLE_RESULT: ${{ needs.circleci.result }}
+          ESJ_CIRCLE_RUN: ${{ needs.circleci.outputs.remote }}
           ESJ_ONLINE_REPORT: ${{ needs.online.outputs.report }}
           ESJ_ONLINE_RESULT: ${{ needs.online.result }}
           ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/alpha-acceptance.json

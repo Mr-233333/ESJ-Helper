@@ -7,8 +7,9 @@ import { checkBuilds, declaredVersions, git } from './build.mjs';
 import { checkNetwork } from './network.mjs';
 import { checkOffline } from './offline.mjs';
 import { checkOnline } from './online.mjs';
+import { assertCases, conclusion, schemaVersion, statuses, validateCandidate, validateCircleRun, validateReport } from './report-contract.mjs';
 import { inspectOnlineQuality } from './file-quality.mjs';
-import { acceptanceCases, advisoryCaseIds, allCaseIds, missingCases, qualityCases } from './cases.mjs';
+import { acceptanceCases, allCaseIds, qualityCases } from './cases.mjs';
 
 const args = process.argv.slice(2);
 const modes = [...Object.keys(acceptanceCases), 'summary'].map(mode => '--' + mode);
@@ -22,10 +23,12 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const output = resolve(process.env.ESJ_ACCEPTANCE_REPORT ?? join(tmpdir(), `alpha-acceptance-${process.pid}.json`));
 const diagnosticsDir = process.env.ESJ_BROWSER_DIAGNOSTICS && resolve(process.env.ESJ_BROWSER_DIAGNOSTICS);
 const report = {
-  schemaVersion: 7,
+  schemaVersion,
   level: 'alpha',
   mode: args[0]?.slice(2) ?? 'all',
   startedAt: new Date().toISOString(),
+  circleRun: process.env.CIRCLECI === 'true' ? { pipelineId: process.env.ESJ_CIRCLE_PIPELINE_ID,
+    workflowId: process.env.CIRCLE_WORKFLOW_ID, jobNumber: Number(process.env.CIRCLE_BUILD_NUM) } : undefined,
   runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT) || null,
   git: { branch: null, sha: null },
   versions: {},
@@ -60,14 +63,6 @@ async function check(id, name, action, required = true) {
   return entry.status === 'PASS';
 }
 
-function conclusion(entries) {
-  const required = entries.filter(entry => entry.required);
-  if (required.some(entry => entry.status === 'FAIL')) return 'FAIL';
-  if (required.some(entry => entry.status === 'BLOCKED')) return 'BLOCKED';
-  if (required.length && required.every(entry => entry.status === 'PASS')) return 'PASS';
-  return 'SKIP';
-}
-
 function identify() {
   report.git.branch = process.env.GITHUB_REF_NAME || process.env.CIRCLE_BRANCH || git(root, 'rev-parse', '--abbrev-ref', 'HEAD');
   report.git.sha = git(root, 'rev-parse', 'HEAD');
@@ -76,60 +71,39 @@ function identify() {
   report.versions = declaredVersions(root);
 }
 
-const statuses = ['PASS', 'FAIL', 'BLOCKED', 'SKIP'];
-
-function assertCases(expected, entries) {
-  const inconsistent = missingCases(expected, entries);
-  assert.equal(inconsistent.length, 0, 'Missing or duplicate cases: ' + inconsistent.join(', '));
-  assert.equal(new Set(entries.map(entry => entry.id)).size, entries.length, 'Duplicate check identifiers');
-  for (const entry of entries) {
-    assert(statuses.includes(entry.status) && Number.isFinite(entry.durationMs) && entry.durationMs >= 0 &&
-      typeof entry.required === 'boolean', 'Invalid check result: ' + entry.id);
-    if (expected.includes(entry.id)) {
-      assert.equal(entry.required, !advisoryCaseIds.includes(entry.id), 'Case required flag changed: ' + entry.id);
-    } else {
-      assert(!allCaseIds.includes(entry.id), 'Unexpected core case in this report: ' + entry.id);
-    }
-  }
-}
-
 async function combineReports() {
   report.jobs = {};
-  for (const [name, id] of [['build', 'A98'], ['network', 'N98'], ['offline', 'O98'], ['online', 'I98']]) {
-    const key = 'ESJ_' + name.toUpperCase();
+  const circle = process.env.ESJ_ONLINE_PLATFORM === 'circleci';
+  const onlinePlatform = circle ? 'CircleCI' : 'GitHub Actions';
+  if (circle && process.env.ESJ_CIRCLE_RUN) report.circleDispatch = JSON.parse(process.env.ESJ_CIRCLE_RUN);
+  for (const [name, id, mode] of [['build', 'A98', 'build-only'], ['network', 'N98', 'services-only'],
+    ['offline', 'O98', 'offline-only'], ['online', 'I98', 'site-online']]) {
+    const key = 'ESJ_' + (name === 'online' && circle ? 'CIRCLE' : name.toUpperCase());
     const jobResult = process.env[key + '_RESULT'];
     const job = report.jobs[name] = { jobResult };
     await check(id, name + ' job report', () => {
-      assert(process.env[key + '_REPORT'], 'No report emitted by the ' + name + ' job (' + jobResult + ')');
+      assert(process.env[key + '_REPORT'], name === 'online' && circle
+        ? 'CircleCI relay did not return a report: ' + (report.circleDispatch?.error ?? jobResult)
+        : 'No report emitted by the ' + name + ' job (' + jobResult + ')');
       const part = JSON.parse(process.env[key + '_REPORT']);
-      assert(part.schemaVersion === report.schemaVersion && part.mode === name + '-only' &&
-        part.git.sha === report.git.sha && part.git.branch === report.git.branch, 'Report does not match this job and commit');
-      assert.deepEqual(part.versions, report.versions, 'Job used different version declarations');
+      const status = validateReport(part, { mode, git: report.git, versions: report.versions,
+        platform: name === 'online' ? onlinePlatform : 'GitHub Actions' });
       const { startedAt, finishedAt, durationMs, runAttempt } = part;
-      assert(Array.isArray(part.checks) && Number.isFinite(durationMs) && durationMs >= 0 &&
-        Date.parse(finishedAt) >= Date.parse(startedAt), 'Job report lacks checks or elapsed time');
-      assertCases(acceptanceCases[part.mode], part.checks);
+      if (name === 'online') {
+        if (circle) validateCircleRun(part, report.circleDispatch);
+        validateCandidate(part.candidate, report.versions.alpha, report.artifacts.alpha?.sha256, status === 'PASS');
+        report.candidate = part.candidate;
+        report.onlineEvidence = part.onlineEvidence;
+        report.downloadEvidence = part.downloadEvidence;
+        report.browsingEvidence = part.browsingEvidence;
+      }
+      assert(jobResult === (status === 'PASS' ? 'success' : 'failure'), 'Runner job status differs from its checks');
       Object.assign(job, { startedAt, finishedAt, durationMs, runAttempt, platform: part.environment.executionPlatform });
       report.checks.push(...part.checks);
       if (name === 'build') {
         report.environment = part.environment;
         report.artifacts = part.artifacts;
       }
-      const status = conclusion(part.checks);
-      if (name === 'online') {
-        const tested = report.candidate = part.candidate;
-        report.onlineEvidence = part.onlineEvidence;
-        report.downloadEvidence = part.downloadEvidence;
-        report.browsingEvidence = part.browsingEvidence;
-        if (status === 'PASS') assert(tested, 'Missing identity of the tested candidate');
-        if (tested) {
-          assert(tested.version === report.versions.alpha, 'Online candidate version differs from this commit');
-          assert(/^[a-f0-9]{64}$/.test(report.artifacts.alpha?.sha256), 'Missing independently rebuilt Alpha SHA-256');
-          assert.equal(tested.sha256, report.artifacts.alpha.sha256, 'Online did not test the same Alpha build');
-        }
-      }
-      assert.equal(part.conclusion, status, 'Job conclusion does not match its checks');
-      assert(jobResult === (status === 'PASS' ? 'success' : 'failure'), 'Runner job status differs from its checks');
     });
   }
 }
@@ -192,6 +166,11 @@ function summary() {
     `- Runner: ${cell(env.runner)} · ${cell(env.image ?? env.platform)}/${cell(env.arch)} · Image: ${cell(env.imageVersion)} · Node.js: ${env.node} · npm: ${cell(env.npm)}`,
     ...jobs,
     '- CI platform: ' + cell(env.executionPlatform),
+    ...(report.circleDispatch ? [
+      '- CircleCI workflow: ' + cell(report.circleDispatch.workflowUrl),
+      '- CircleCI job: ' + cell(report.circleDispatch.jobUrl),
+      '- CircleCI relay: ' + cell(report.circleDispatch.durationMs) + ' ms · ' + cell(report.circleDispatch.error ?? report.circleDispatch.status),
+    ] : []),
     '', '| Stage | Expected | PASS | FAIL | BLOCKED | SKIP | Missing | Case time (ms) |',
     '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ...Object.entries(report.stageCounts).filter(([, stage]) => stage.expected).map(([name, stage]) =>
@@ -223,7 +202,7 @@ function summary() {
 }
 
 try {
-  const identity = { 'network-only': 'N00', 'offline-only': 'O00', 'browsing-only': 'B00', 'download-only': 'D00', 'online-only': 'I00', summary: 'S00' }[report.mode] ?? 'A00';
+  const identity = { 'network-only': 'N00', 'offline-only': 'O00', 'browsing-only': 'B00', 'download-only': 'D00', 'online-only': 'I00', 'site-online': 'I00', 'services-only': 'N00', summary: 'S00' }[report.mode] ?? 'A00';
   await check(identity, 'Repository and candidate identity', identify);
   if (report.mode === 'summary') await combineReports();
   if (report.mode === 'all' || report.mode === 'build-only') {
@@ -236,10 +215,12 @@ try {
       rmSync(work, { recursive: true, force: true });
     }
   }
-  if (report.mode === 'all' || report.mode === 'network-only') await checkNetwork(root, check);
+  if (['all', 'network-only', 'services-only', 'site-online'].includes(report.mode)) {
+    await checkNetwork(root, check, { site: report.mode !== 'services-only', services: report.mode !== 'site-online' });
+  }
   if (report.mode === 'all' || report.mode === 'offline-only') await checkOffline(root, check);
-  const browsing = ['all', 'online-only', 'browsing-only'].includes(report.mode);
-  const download = ['all', 'online-only', 'download-only'].includes(report.mode);
+  const browsing = ['all', 'online-only', 'site-online', 'browsing-only'].includes(report.mode);
+  const download = ['all', 'online-only', 'site-online', 'download-only'].includes(report.mode);
   if (browsing || download) {
     await checkOnline(root, report, check, { browsing, download, diagnosticsDir,
       inspectFiles: files => inspectOnlineQuality(root, check, files) });
@@ -257,7 +238,7 @@ try {
   const expected = acceptanceCases[report.mode] ?? allCaseIds;
   const auditId = {
     'build-only': 'A97', 'network-only': 'N97', 'offline-only': 'O97',
-    'browsing-only': 'B94', 'download-only': 'D94', 'online-only': 'I94',
+    'browsing-only': 'B94', 'download-only': 'D94', 'online-only': 'I94', 'site-online': 'I94', 'services-only': 'N97',
   }[report.mode] ?? 'S99';
   await check(auditId, 'All expected core checks have a single valid result', entry =>
     assertCases(expected, report.checks.filter(result => result !== entry)));
@@ -288,7 +269,7 @@ try {
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary());
-  if (process.env.GITHUB_OUTPUT && report.mode.endsWith('-only')) {
+  if (process.env.GITHUB_OUTPUT && (report.mode.endsWith('-only') || report.mode === 'site-online')) {
     appendFileSync(process.env.GITHUB_OUTPUT, 'report=' + JSON.stringify(report) + '\n');
   }
   console.log(`Alpha acceptance: ${report.conclusion} (build ${report.build}, connectivity ${report.connectivity}, offline ${report.offline}, browsing ${report.browsing}, download ${report.download}, quality ${report.quality}, ${report.durationMs} ms)`);

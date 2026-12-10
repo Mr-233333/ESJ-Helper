@@ -11,6 +11,12 @@ export async function checkOffline(root, check) {
   const previous = process.env.ESJ_OFFLINE_QUALITY_EPUB;
   try {
     process.env.ESJ_OFFLINE_QUALITY_EPUB = file;
+    await check('O96', 'Acceptance harness contracts', async () => {
+      for await (const { type, data } of run({ files: [join(root, 'tests/acceptance/harness.test.mjs')], timeout: 10_000 })) {
+        if (type === 'test:fail') throw new Error('Acceptance harness test failed: ' + data.name);
+        if (type === 'test:pass' && (data.skip || data.todo)) throw new Error('Acceptance harness test did not run: ' + data.name);
+      }
+    });
     await runOfflineCases(root, check);
     await check('Q01', qualityCases.Q01, entry => checkEpubCompliance(file, entry));
   } finally {
