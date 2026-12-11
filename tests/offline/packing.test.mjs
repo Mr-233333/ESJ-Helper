@@ -199,8 +199,9 @@ test('O28 EPUB switch persists and resets, candidate progress and timer stay liv
   await openExport(page);
   await page.evaluate(() => {
     window.packingStates = [];
-    const status = document.querySelector('#esj-download-panel .esj-status');
-    const timer = document.querySelector('#esj-download-panel [role=timer]');
+    const root = document.querySelector('#esj-download-panel').shadowRoot;
+    const status = root.querySelector('.esj-status');
+    const timer = root.querySelector('[role=timer]');
     const observer = new MutationObserver(() => {
       if (/打包 EPUB/.test(status.textContent)) window.packingStates.push([status.textContent, timer.textContent]);
     });
@@ -217,6 +218,7 @@ test('O28 EPUB switch persists and resets, candidate progress and timer stay liv
   assert(new Set(evidence.states.map(([status]) => status)).size >= 3);
 
   const setting = page.locator('#esj-helper-settings-page [name=compressEpub]');
+  await exportField(page, '.esj-close').click();
   await page.goto(origin + bookPath + settingsHash);
   await page.locator('[name=compressEpub]:enabled').waitFor();
   assert(await setting.isChecked());
@@ -240,6 +242,7 @@ test('O28 EPUB switch persists and resets, candidate progress and timer stay liv
   const validation = {};
   assert.equal(await checkEpubCompliance(sample, validation), undefined, JSON.stringify(validation.details));
 
+  await exportField(page, '.esj-close').click();
   await page.goto(origin + bookPath + settingsHash);
   await page.locator('[name=compressEpub]:enabled').waitFor();
   await page.locator('[data-reset-preferences]').click();
