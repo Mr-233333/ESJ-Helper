@@ -87,6 +87,14 @@ npm ci
 | [导出](src/export/) | 接收选区、书籍信息、转换函数和进度回调。EPUB 的资源编号和 ZIP 实例属于单次导出。篇章对象由同组章节共享，NCX 依赖对象身份区分同名篇章。 |
 | [平台适配](src/platform/)、[版本检查](src/updates.js) | 带超时的请求、有序并发、脚本管理器跨域图片请求、文件交付与版本查询。 |
 
+### EPUB 打包
+
+[ZipWriter](src/export/epub/zip.js)接收路径、`Uint8Array` 与可选的 MIME、压缩策略。资源由导出模块生成。写入器使用 ZIP32，有意拒绝需要 ZIP64 的归档。首项 `mimetype` 使用 STORE，且无额外字段。
+
+构建锁定并内嵌 fflate 0.8.3。正文、目录、样式、SVG 及可用的 TTF／OTF 资源使用 Raw DEFLATE Level 3，压缩收益为零或个别资源压缩出错则用 STORE。JPEG、PNG、WebP、GIF、WOFF／WOFF2、音视频及未知二进制资源默认使用 STORE。当前 EPUB 导出沿用原有图片处理，字体规则供后续资源接入。
+
+`generate({ compress, signal, onProgress })` 异步返回归档 Blob。每次导出最多运行一个压缩 Worker，送入 Worker 的资源限制为 4 MiB。Worker 不可用时使用分块 DEFLATE，CRC32 和归档组装也分批让出主线程。AbortSignal 终止压缩并释放待打包资源，导出界面暂未接入取消操作。关闭「EPUB 无损压缩」会使用异步 STORE。
+
 ## 开发与专项文档
 
 - 修复缺陷时先复现，选择最接近业务行为的[离线回归入口](docs/quality/alpha.md#离线回归)。真实网站的问题可按对应层级的联网样本复现。

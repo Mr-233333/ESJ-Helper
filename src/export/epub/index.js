@@ -1,6 +1,6 @@
 import { fetchRaw } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
-import { sleep } from '../../platform/request.js';
+import { checkAbort, packingCheckpoint } from './compression.js';
 import { createTaskPool, runPool } from '../../platform/task-pool.js';
 import { chapterHtml, parseHtml } from './chapter.js';
 import { prepareDescription, prepareSynopsis } from './synopsis.js';
@@ -23,7 +23,7 @@ function resolveImages({ html, images }, imageAssets) {
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency
+  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, compress = true, signal
 }) {
   const runImageTask = createTaskPool(() => imageConcurrency);
   const coverPromise = runImageTask(loadBookCover);
@@ -70,7 +70,8 @@ export async function exportEpub(chapters, book, convert, setProgress, {
   setProgress(0, 0, 'cover');
   const cover = await coverPromise;
   setProgress(0, 0, 'packing');
-  await sleep(0);
+  const checkpoint = packingCheckpoint(signal);
+  await checkpoint(true);
 
   // 3) 组装 zip
   const zip = new ZipWriter();
@@ -79,20 +80,24 @@ export async function exportEpub(chapters, book, convert, setProgress, {
   const uid = 'esj-' + Date.now();
 
   if (cover.data) {
-    zip.add('OEBPS/' + COVER_IMAGE.href, cover.data);
+    zip.add('OEBPS/' + COVER_IMAGE.href, cover.data, { type: COVER_IMAGE.type });
     zip.add('OEBPS/' + COVER_PAGE.href, utf8.encode(coverXhtml(book.title)));
   }
 
   // 图片
-  imgItems.forEach(im => zip.add('OEBPS/' + im.href, im.data));
+  imgItems.forEach(im => zip.add('OEBPS/' + im.href, im.data, { type: im.type }));
+  imgItems.forEach(im => { delete im.data; });
 
   // 章节
   const chapterItems = [];
-  episodes.forEach((ep, i) => {
+  for (const [i, ep] of episodes.entries()) {
     const fname = 'chapter' + (i + 1) + '.xhtml';
     zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.title, resolveImages(ep, imageAssets))));
     chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
-  });
+    episodes[i] = null;
+    const pause = checkpoint();
+    if (pause) await pause;
+  }
 
   const documents = cover.data ? [COVER_PAGE] : [];
   const traditional = (await contentsLanguage) === 'zh-Hant';
@@ -120,7 +125,8 @@ export async function exportEpub(chapters, book, convert, setProgress, {
   const description = prepareDescription(descriptionSource, convert);
   zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, { ...book, subjects: [...subjects], description }, documents, resources, Boolean(cover.data))));
 
-  const blob = zip.generate();
+  const blob = await zip.generate({ compress, signal, onProgress: (done, total) => setProgress(done, total, 'packingProgress') });
+  checkAbort(signal);
   downloadFile(book.title + '.epub', blob);
   return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };
 }

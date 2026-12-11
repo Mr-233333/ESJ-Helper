@@ -300,6 +300,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         : await exportEpub(selection, { ...exportBook, source: bookInfo.source }, convert, setProgress, {
           contentsLanguage,
           embedContents: preferences.embedContents,
+          compress: preferences.compressEpub,
           synopsis: preferences.embedSynopsis ? bookInfo.synopsis : null,
           descriptionSource: bookInfo.descriptionSource,
           tags: preferences.embedTags ? bookInfo.tags : [],

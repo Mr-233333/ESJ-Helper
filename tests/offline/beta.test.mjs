@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { copyFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +8,7 @@ import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { betaOfflineCases } from '../../scripts/acceptance/beta-offline-cases.mjs';
 import { readBomTxt } from '../../scripts/acceptance/download-files.mjs';
 import { bookPath, download, exportField, fixturePage, launchBrowser, openEpub, openExport,
-  settingsHash, showExport } from './browser-fixtures.mjs';
+  settingsHash, showExport, treeRss } from './browser-fixtures.mjs';
 
 const chapterCount = 192;
 const assetCount = 64;
@@ -95,17 +94,6 @@ async function stressPage(t, engine, preferences, fault = {}) {
     Object.assign(tracking, { chapters: counters(), images: counters() });
     measuring = true;
   }, end() { measuring = false; } };
-}
-
-function treeRss() {
-  const processes = execFileSync('ps', ['-e', '-o', 'pid=,ppid=,rss='], { encoding: 'utf8' }).trim().split('\n')
-    .map(row => row.trim().split(/\s+/).map(Number));
-  const owned = new Set([process.pid]);
-  for (let size = 0; size !== owned.size;) {
-    size = owned.size;
-    for (const [pid, parent] of processes) if (owned.has(parent)) owned.add(pid);
-  }
-  return processes.reduce((total, [pid, , rss]) => total + (owned.has(pid) ? rss * 1024 : 0), 0);
 }
 
 async function exportSample(t, id, fixture, from, to, { format = 'epub', convert = false, memory = false } = {}) {

@@ -41,6 +41,7 @@ export const translations = {
   images: ['正在下載插圖（已處理 {0} / {1}）', '正在下载插图（已处理 {0} / {1}）'],
   cover: ['正在處理封面…', '正在处理封面…'],
   packing: ['正在打包 EPUB…', '正在打包 EPUB…'],
+  packingProgress: ['正在打包 EPUB（{0} / {1}）', '正在打包 EPUB（{0} / {1}）'],
   doneTxt: ['TXT 已匯出。', 'TXT 已导出。'],
   doneEpub: ['EPUB 已匯出，含 {0} 張正文圖片。', 'EPUB 已导出，含 {0} 张正文图片。'],
   failedChapters: ['有 {0} 章下載失敗，已在檔案內標註。', '有 {0} 章下载失败，已在文件内标注。'],

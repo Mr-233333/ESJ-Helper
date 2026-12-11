@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
-const prereleaseVersions = { '--alpha': '2.6.0-alpha.5', '--beta': '2.6.0-beta.2' };
+const prereleaseVersions = { '--alpha': '2.6.1-alpha.1', '--beta': '2.6.0-beta.2' };
 const prereleaseVersion = args.length === 1 && Object.hasOwn(prereleaseVersions, args[0]) ? prereleaseVersions[args[0]] : null;
 if (args.length && !prereleaseVersion) throw new Error('Usage: node scripts/build.mjs [--alpha|--beta]');
 
@@ -18,6 +18,8 @@ const version = prereleaseVersion ?? stableVersion;
 if (prereleaseVersion) header = header.replace(versionLine, (_, prefix) => prefix + version);
 const outfile = prereleaseVersion ? `ESJ-Helper.${args[0].slice(2)}.user.js` : 'ESJ-Helper.user.js';
 
+const fflateLicense = (await readFile(new URL('../node_modules/fflate/LICENSE', import.meta.url), 'utf8')).trim();
+
 const result = await build({
   absWorkingDir: root,
   entryPoints: ['src/main.js'],
@@ -29,7 +31,7 @@ const result = await build({
   charset: 'utf8',
   minify: true,
   // Keep strict mode inside our own scope when a userscript manager wraps the file.
-  banner: { js: header + "\n\n(function () {\n'use strict';" },
+  banner: { js: header + "\n\n/*! fflate 0.8.3\n" + fflateLicense + "\n*/\n\n(function () {\n'use strict';" },
   footer: { js: '})();' },
   define: { __ESJ_VERSION__: JSON.stringify(version) },
   metafile: true,

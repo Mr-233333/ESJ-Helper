@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { fileURLToPath } from 'node:url';
@@ -155,4 +156,15 @@ export { openEpub } from '../../scripts/acceptance/download-files.mjs';
 
 export async function golden(name) {
   return readFile(new URL('./golden/' + name, import.meta.url), 'utf8');
+}
+
+export function treeRss() {
+  const processes = execFileSync('ps', ['-e', '-o', 'pid=,ppid=,rss='], { encoding: 'utf8' }).trim().split('\n')
+    .map(row => row.trim().split(/\s+/).map(Number));
+  const owned = new Set([process.pid]);
+  for (let size = 0; size !== owned.size;) {
+    size = owned.size;
+    for (const [pid, parent] of processes) if (owned.has(parent)) owned.add(pid);
+  }
+  return processes.reduce((total, [pid, , rss]) => total + (owned.has(pid) ? rss * 1024 : 0), 0);
 }
