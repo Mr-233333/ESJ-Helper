@@ -4,6 +4,9 @@
   <p class="hero-screenshot">
     <img src="assets/screenshots/download-dialog.webp" width="780" alt="ESJ Helper 下载窗口，显示章节范围、OpenCC 转换引擎、惯用语开关与 TXT、EPUB 导出按钮">
   </p>
+  <p class="hero-website">
+    <a href="https://esj-helper.dogetech.lol/"><img src="assets/badges/website.png" width="44%" alt="查看 ESJ Helper 官网"></a>
+  </p>
   <p class="hero-actions">
     <a href="https://sleazyfork.org/zh-CN/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/sleazy-fork.png" width="44%" alt="在 Sleazy Fork 安装"></a>
     <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 查看源码"></a>
@@ -61,11 +64,11 @@
 - **在线简繁转换**可沿用网站的转换，或用 OpenCC 转换章节正文。选择全站覆盖时，网页文字和浏览器标签页标题也会转换。
 
 <p align="center">
-  <img src="assets/screenshots/comments-before.webp" width="780" alt="屏蔽前，小说页面显示评论区"><br>
+  <img src="assets/screenshots/comments-before-framed.webp" width="780" alt="屏蔽前，小说页面显示评论区"><br>
   评论区屏蔽前
 </p>
 <p align="center">
-  <img src="assets/screenshots/comments-after.webp" width="780" alt="屏蔽后，同一小说页面隐藏评论区"><br>
+  <img src="assets/screenshots/comments-after-framed.webp" width="780" alt="屏蔽后，同一小说页面隐藏评论区"><br>
   评论区屏蔽后
 </p>
 
@@ -110,8 +113,8 @@
 <sub>🟢 人工实测 · 🟡 AI 实测</sub>
 
 <p align="center">
-  <img src="assets/screenshots/mobile-sidebar.webp" width="24%" alt="窄屏侧栏中的 ESJ Helper 设置入口">
-  <img src="assets/screenshots/wide-sidebar.webp" width="64%" alt="宽屏页面布局及侧栏中的 ESJ Helper 设置入口">
+  <img src="assets/screenshots/mobile-sidebar-framed.webp" width="24%" alt="窄屏侧栏中的 ESJ Helper 设置入口">
+  <img src="assets/screenshots/wide-sidebar-framed.webp" width="64%" alt="宽屏页面布局及侧栏中的 ESJ Helper 设置入口">
   <br>窄屏侧栏 · 宽屏页面与侧栏
 </p>
 
@@ -133,11 +136,9 @@ ESJ Helper 采用 Alpha、Beta 与 Stable 分阶段验收，通过多环境自�
 
 ## 🌐 隐私与网络
 
-脚本使用浏览器当前的登录状态读取目录里的章节，必要时读取站内简繁字表。选择 EPUB 时，脚本还会访问页面提供的封面和插图地址。跨域请求权限用于下载这些图片。
+脚本沿用浏览器的登录状态读取章节。导出 EPUB 时按需向图片来源请求封面和插图，也可能跨域下载图片。OpenCC 通过 jsDelivr 按需加载固定版本。简繁转换与文件生成均在浏览器本地完成，书名和正文不会发送给 CDN 或在线转换服务。脚本无遥测，也不会上传导出文件。
 
-脚本通过 jsDelivr 加载固定版本的 OpenCC 库，用于导出和在线阅读转换。加载失败时仍可导出原文或使用默认转换引擎。OpenCC 转换在浏览器本地完成，书名和正文不会发送给 CDN 或在线转换服务。
-
-文件在浏览器本地生成。脚本没有遥测或上传导出文件的功能。请只导出你有权保存的内容，并遵守网站规则和作品版权。
+请仅导出有权保存的内容，并遵守网站规则及作品版权。
 
 ## 📜 来源与许可
 

@@ -4,6 +4,9 @@
   <p class="hero-screenshot">
     <img src="assets/screenshots/download-dialog.webp" width="780" alt="ESJ Helper 下載視窗，顯示章節範圍、OpenCC 轉換引擎、慣用語開關與 TXT、EPUB 匯出按鈕">
   </p>
+  <p class="hero-website">
+    <a href="https://esj-helper.dogetech.lol/"><img src="assets/badges/website.png" width="44%" alt="開啟 ESJ Helper 官方網站"></a>
+  </p>
   <p class="hero-actions">
     <a href="https://sleazyfork.org/zh-TW/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/sleazy-fork.png" width="44%" alt="在 Sleazy Fork 安裝"></a>
     <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 檢視原始碼"></a>
@@ -61,11 +64,11 @@
 - **線上繁簡轉換**可沿用網站的轉換，或使用 OpenCC 轉換章節正文。選擇全站覆寫時，網頁文字與瀏覽器分頁標題也會轉換。
 
 <p align="center">
-  <img src="assets/screenshots/comments-before.webp" width="780" alt="隱藏前，小說頁面顯示留言區"><br>
+  <img src="assets/screenshots/comments-before-framed.webp" width="780" alt="隱藏前，小說頁面顯示留言區"><br>
   留言區隱藏前
 </p>
 <p align="center">
-  <img src="assets/screenshots/comments-after.webp" width="780" alt="隱藏後，同一小說頁面不顯示留言區"><br>
+  <img src="assets/screenshots/comments-after-framed.webp" width="780" alt="隱藏後，同一小說頁面不顯示留言區"><br>
   留言區隱藏後
 </p>
 
@@ -110,8 +113,8 @@
 <sub>🟢 人工實測 · 🟡 AI 實測</sub>
 
 <p align="center">
-  <img src="assets/screenshots/mobile-sidebar.webp" width="24%" alt="窄螢幕側欄中的 ESJ Helper 設定入口">
-  <img src="assets/screenshots/wide-sidebar.webp" width="64%" alt="寬螢幕頁面配置與側欄中的 ESJ Helper 設定入口">
+  <img src="assets/screenshots/mobile-sidebar-framed.webp" width="24%" alt="窄螢幕側欄中的 ESJ Helper 設定入口">
+  <img src="assets/screenshots/wide-sidebar-framed.webp" width="64%" alt="寬螢幕頁面配置與側欄中的 ESJ Helper 設定入口">
   <br>窄螢幕側欄 · 寬螢幕頁面與側欄
 </p>
 
@@ -133,11 +136,9 @@ ESJ Helper 採用 Alpha、Beta 和 Stable 分階段驗收，透過多環境自�
 
 ## 🌐 隱私與網路
 
-腳本使用瀏覽器目前的登入狀態讀取章節，必要時讀取站內的繁簡字表。匯出 EPUB 時會存取頁面提供的封面與插圖網址，並在需要時使用跨網域請求下載這些圖片。
+腳本沿用瀏覽器的登入狀態讀取章節。匯出 EPUB 時依需求向圖片來源請求封面與插圖，也可能跨網域下載圖片。OpenCC 透過 jsDelivr 依需求載入固定版本。繁簡轉換與檔案產生均在瀏覽器本機完成，書名與正文不會傳送給 CDN 或線上轉換服務。腳本沒有遙測功能，也不會上傳匯出檔案。
 
-腳本透過 jsDelivr 載入固定版本的 OpenCC 函式庫，用於匯出及線上閱讀轉換。載入失敗時仍可匯出原文或使用預設轉換引擎。OpenCC 轉換在瀏覽器本機完成，書名與正文不會傳送給 CDN 或線上轉換服務。
-
-檔案由瀏覽器在本機產生。腳本沒有遙測或上傳匯出檔案的功能。請只匯出你有權儲存的內容，並遵守網站規則及作品著作權。
+請只匯出你有權儲存的內容，並遵守網站規則及作品著作權。
 
 ## 📜 來源與授權
 
