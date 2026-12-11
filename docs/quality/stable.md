@@ -4,7 +4,7 @@ Stable 是正式发布前的自动化验收。它继承 [Alpha](alpha.md) 与 [B
 
 ## 正式候选
 
-Stable 各 Job 使用 `ESJ_ACCEPTANCE_CANDIDATE=stable`。验收从同一 `dev` 提交复制源码到临时目录，写入[已验收 Beta](../../scripts/acceptance/stable-baselines.mjs)对应的正式版本，再执行现有 `npm run build` 生成 `ESJ-Helper.user.js` 与版本徽章。当前为 2.6.0 的候选演练。仓库内的正式脚本、正式版本声明和徽章保留原样。验收汇总核对实际注入文件、正式候选版本、提交、SHA-256 和执行平台。
+Stable 各 Job 使用 `ESJ_ACCEPTANCE_CANDIDATE=stable`。验收从同一 `dev` 提交复制源码到临时目录，写入[已验收 Beta](../../scripts/acceptance/stable-baselines.mjs)对应的正式版本，再执行现有 `npm run build` 生成 `ESJ-Helper.user.js` 与版本徽章。验收构建在临时目录进行，发布以通过验收的正式脚本与徽章的 SHA-256 为准。验收汇总核对实际注入文件、正式候选版本、提交、SHA-256 和执行平台。
 
 ## 发布前检查
 
