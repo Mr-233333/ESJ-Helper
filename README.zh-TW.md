@@ -1,8 +1,8 @@
 <div class="readme-hero" align="center">
   <h1>📚 ESJ Helper</h1>
-  <p class="hero-tagline">一鍵匯出小說全文 · TXT / EPUB</p>
+  <p class="hero-tagline">一鍵匯出小說·全站體驗增強</p>
   <p class="hero-screenshot">
-    <img src="assets/esj-helper-download.webp" width="780" alt="ESJ Helper 下載視窗，顯示章節範圍、OpenCC 轉換引擎、慣用語開關與 TXT、EPUB 匯出按鈕">
+    <img src="assets/screenshots/download-dialog.webp" width="780" alt="ESJ Helper 下載視窗，顯示章節範圍、OpenCC 轉換引擎、慣用語開關與 TXT、EPUB 匯出按鈕">
   </p>
   <p class="hero-actions">
     <a href="https://sleazyfork.org/zh-TW/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/sleazy-fork.png" width="44%" alt="在 Sleazy Fork 安裝"></a>
@@ -11,46 +11,79 @@
   <p class="hero-meta">
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#254"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.5.4" width="105" alt="版本 2.5.4"></a>
     <a href="https://sleazyfork.org/zh-TW/scripts/606727/stats"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/installs.png" width="85" alt="Sleazy Fork 累計安裝量快照，點選查看即時統計"></a>
-    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/license.png" width="172" alt="查看專案與第三方授權"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="assets/badges/license.png" width="172" alt="查看專案與第三方授權"></a>
   </p>
-  <p class="hero-credit"><a href="https://chatgpt.com/"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/built-with-chatgpt.png" width="132" alt="Built with ChatGPT"></a></p>
-  <p class="hero-links"><a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/README.md">简体中文</a> · 繁體中文 · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md">Changelog</a></p>
+  <p class="hero-credit"><a href="https://chatgpt.com/"><img src="assets/badges/built-with-chatgpt.png" width="132" alt="Built with ChatGPT"></a></p>
+  <p class="hero-links"><a href="README.md">简体中文</a> · 繁體中文 · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md">Changelog</a></p>
 </div>
+
+## ✨ 功能概覽
+
+- 依需求選擇章節，將小說匯出為 TXT 或 EPUB。
+- 調整全站頁面顯示，依閱讀習慣簡化介面。
+- 保留原文，或使用站內引擎和 OpenCC 轉換繁簡。
+- 集中管理匯出、線上閱讀和下載偏好。
 
 ## 🧭 安裝與使用
 
 1. 從 [Sleazy Fork](https://sleazyfork.org/zh-TW/scripts/606727) 安裝腳本，並在瀏覽器登入 ESJ Zone。
-2. 開啟 `esjzone.one` 或 `esjzone.cc`（含 www 子網域） 的小說詳細頁面，點選書籍操作列中的 **下載**。
-3. 確認書名、作者、章節範圍及繁簡設定，再選擇 **匯出 TXT** 或 **匯出 EPUB**。
+2. 開啟 `esjzone.one` 或 `esjzone.cc`（支援含或不含 `www`）上的小說詳細頁面，點選書籍操作列中的 **下載**。
+3. 確認書名、作者、章節範圍與繁簡設定，再選擇 **匯出 TXT** 或 **匯出 EPUB**。
+
+<p align="center">
+  <img src="assets/screenshots/download-entry.webp" width="780" alt="小說詳細頁面的書籍操作列與下載入口">
+</p>
+
+## 📦 小說匯出
+
+| 功能 | 說明 |
+| --- | --- |
+| 章節範圍 | 依目錄順序填寫起訖章節，填入相同的數字即可匯出單章。 |
+| 書名與作者 | 自動填入詳細頁面的資料，匯出前可自行編輯。書名也會用作檔名。 |
+| 繁簡轉換 | 可轉換書名、目錄標題與正文。介面語言跟隨網站設定。 |
+| TXT | 匯出 UTF-8 純文字，插圖以文字標記。 |
+| EPUB | 保留正文排版，支援封面、插圖、多層目錄、書內目錄及選用的簡介頁。 |
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="assets/screenshots/epub-cover.webp" width="100%" alt="閱讀器中顯示的 EPUB 封面"><br>封面</td>
+    <td width="50%" align="center"><img src="assets/screenshots/epub-toc.webp" width="100%" alt="閱讀器中顯示的 EPUB 多層目錄"><br>多層目錄</td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="assets/screenshots/epub-reading.webp" width="100%" alt="閱讀器中的 EPUB 正文排版"><br>正文排版</td>
+    <td width="50%" align="center"><img src="assets/screenshots/epub-illustration.webp" width="100%" alt="閱讀器中顯示的 EPUB 內嵌插圖"><br>內嵌插圖</td>
+  </tr>
+</table>
+
+## 📖 全站體驗增強
+
+- 可**隱藏留言區與社群圖示**，包含小說詳細頁面及章節頁面的留言區，或頂端的 Discord、QQ 入口。
+- **線上繁簡轉換**可沿用網站的轉換，或使用 OpenCC 轉換章節正文。選擇全站覆寫時，網頁文字與瀏覽器分頁標題也會轉換。
+
+<p align="center">
+  <img src="assets/screenshots/comments-before.webp" width="780" alt="隱藏前，小說頁面顯示留言區"><br>
+  留言區隱藏前
+</p>
+<p align="center">
+  <img src="assets/screenshots/comments-after.webp" width="780" alt="隱藏後，同一小說頁面不顯示留言區"><br>
+  留言區隱藏後
+</p>
 
 ## ⚙️ 個人化設定
 
-透過網站側欄中的 **ESJ Helper 設定**，或齒輪面板和下載視窗中的 **更多設定**，可自訂腳本的使用偏好。
+透過網站側欄的 **ESJ Helper 設定**、齒輪或下載視窗的 **更多設定**，也可以點選頁尾版本號進入設定頁面。
 
 <p align="center">
-  <img src="assets/esj-helper-settings.webp" width="780" alt="ESJ Helper 設定頁面">
+  <img src="assets/screenshots/settings-page.webp" width="780" alt="ESJ Helper 完整設定頁面">
 </p>
 
 | 功能 | 說明 |
 | --- | --- |
-| 嵌入簡介頁 | 在 EPUB 中加入保留原排版的書籍簡介。 |
-| 嵌入目錄頁 | 在 EPUB 中加入可跳轉的目錄頁。 |
-| 匯出偏好 | 支援預設、自動偵測和覆寫三種模式。 |
-| 線上閱讀 | 可隱藏留言區及社群圖示，使用 OpenCC 轉換章節正文或全站文字。 |
-| 網路效能 | 可分別設定章節和圖片的同時下載數，預設分別為 4 和 3。 |
-| 偏好儲存 | 自動儲存設定，支援在相容環境下跨鏡像共用。 |
-| 檢查更新 | 自動偵測新版本，也可手動檢查。 |
-| 恢復預設設定 | 清除自訂偏好，恢復初始設定。 |
-
-## 📦 匯出功能
-
-| 功能 | 說明 |
-| --- | --- |
-| 章節範圍 | 依目錄順序填寫起始及結束章節，填入相同的數字即可匯出單章。 |
-| 書名與作者 | 自動填入頁面上的資料，匯出前可自行編輯。書名也會用作檔名。 |
-| 繁簡轉換 | 可轉換書名、目錄標題與正文，支援網站預設引擎與 OpenCC。介面語言跟隨網站設定。 |
-| EPUB | 支援多層目錄、封面、插圖、簡介頁及書內目錄。 |
-| TXT | 匯出 UTF-8 純文字，插圖以文字標記。 |
+| 匯出偏好 | 支援預設、自動偵測和覆寫，可指定匯出語言及轉換引擎。簡介頁與書內目錄可個別開關。 |
+| 線上閱讀 | 可個別設定留言區、社群圖示及閱讀轉換範圍。 |
+| 網路效能 | 分別設定同時下載的章節與圖片數量，預設分別為 4 和 3。 |
+| 偏好儲存 | 設定會自動儲存，可在相容的腳本管理器中跨鏡像共用，也可恢復預設設定。 |
+| 檢查更新 | 支援自動偵測及手動檢查。 |
 
 ## 🔤 繁簡轉換
 
@@ -68,7 +101,7 @@
 
 ## 🖥️ 相容性
 
-| 作業系統 | 瀏覽器 | 腳本管理器 | 測試狀態 |
+| 系統 | 瀏覽器 | 腳本管理器 | 實測 |
 | --- | --- | --- | --- |
 | Android | Via | 內建腳本管理器 | 🟢 |
 | iPadOS | Safari | Userscripts | 🟢 |
@@ -76,7 +109,29 @@
 
 <sub>🟢 人工實測 · 🟡 AI 實測</sub>
 
-## 🌐 網路與使用範圍
+<p align="center">
+  <img src="assets/screenshots/mobile-sidebar.webp" width="24%" alt="窄螢幕側欄中的 ESJ Helper 設定入口">
+  <img src="assets/screenshots/wide-sidebar.webp" width="64%" alt="寬螢幕頁面配置與側欄中的 ESJ Helper 設定入口">
+  <br>窄螢幕側欄 · 寬螢幕頁面與側欄
+</p>
+
+## 🛡️ 品質驗收
+
+<p align="center">
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions"><img src="assets/badges/github-actions.png" width="44%" alt="Tested on GitHub Actions"></a>
+  <a href="https://app.circleci.com/workflow/0a1de420-f258-4148-b1f0-51da5b86eabf"><img src="assets/badges/circleci.png" width="44%" alt="Verified on CircleCI"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48503350699"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48510429359"><img src="assets/badges/beta.png" width="82" alt="Beta · PASS"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48559195456"><img src="assets/badges/stable.png" width="97" alt="Stable · PASS"></a>
+</p>
+
+ESJ Helper 採用 Alpha、Beta 和 Stable 分階段驗收，透過多環境自動化測試核對閱讀功能及匯出結果，並使用 EPUBCheck 驗證 EPUB 是否合乎規範。上方 PASS 徽章連結到各階段已通過的版本驗收紀錄。
+
+[驗收規範](docs/quality/README.md)
+
+## 🌐 隱私與網路
 
 腳本使用瀏覽器目前的登入狀態讀取章節，必要時讀取站內的繁簡字表。匯出 EPUB 時會存取頁面提供的封面與插圖網址，並在需要時使用跨網域請求下載這些圖片。
 

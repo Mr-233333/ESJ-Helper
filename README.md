@@ -1,8 +1,8 @@
 <div class="readme-hero" align="center">
   <h1>📚 ESJ Helper</h1>
-  <p class="hero-tagline">一键导出小说全文 · TXT / EPUB</p>
+  <p class="hero-tagline">一键导出小说·全站体验增强</p>
   <p class="hero-screenshot">
-    <img src="assets/esj-helper-download.webp" width="780" alt="ESJ Helper 下载窗口，显示章节范围、OpenCC 转换引擎、惯用语开关与 TXT、EPUB 导出按钮">
+    <img src="assets/screenshots/download-dialog.webp" width="780" alt="ESJ Helper 下载窗口，显示章节范围、OpenCC 转换引擎、惯用语开关与 TXT、EPUB 导出按钮">
   </p>
   <p class="hero-actions">
     <a href="https://sleazyfork.org/zh-CN/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/sleazy-fork.png" width="44%" alt="在 Sleazy Fork 安装"></a>
@@ -11,46 +11,79 @@
   <p class="hero-meta">
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#254"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.5.4" width="105" alt="版本 2.5.4"></a>
     <a href="https://sleazyfork.org/zh-CN/scripts/606727/stats"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/installs.png" width="85" alt="Sleazy Fork 累计安装量快照，点击查看实时统计"></a>
-    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/license.png" width="172" alt="查看项目与第三方许可"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="assets/badges/license.png" width="172" alt="查看项目与第三方许可"></a>
   </p>
-  <p class="hero-credit"><a href="https://chatgpt.com/"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/built-with-chatgpt.png" width="132" alt="Built with ChatGPT"></a></p>
-  <p class="hero-links">简体中文 · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/README.zh-TW.md">繁體中文</a> · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md">Changelog</a></p>
+  <p class="hero-credit"><a href="https://chatgpt.com/"><img src="assets/badges/built-with-chatgpt.png" width="132" alt="Built with ChatGPT"></a></p>
+  <p class="hero-links">简体中文 · <a href="README.zh-TW.md">繁體中文</a> · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md">Changelog</a></p>
 </div>
+
+## ✨ 功能概览
+
+- 按需选择章节，将小说导出为 TXT 或 EPUB。
+- 调整全站页面显示，按阅读习惯精简界面。
+- 保留原文，或使用站内引擎和 OpenCC 转换简繁。
+- 集中管理导出、在线阅读和下载偏好。
 
 ## 🧭 安装与使用
 
 1. 从 [Sleazy Fork](https://sleazyfork.org/zh-CN/scripts/606727) 安装脚本，并在浏览器中登录 ESJ Zone。
-2. 打开 `esjzone.one` 或 `esjzone.cc`（含 www 子域名） 上的小说详情页，点击书籍操作栏里的 **下载／下載**。
+2. 打开 `esjzone.one` 或 `esjzone.cc`（支持带或不带 `www`）上的小说详情页，点击书籍操作栏里的 **下载／下載**。
 3. 确认书名、作者、章节范围和简繁设置，再选择 **导出 TXT** 或 **导出 EPUB**。
 
-## ⚙️ 个性化设置
-
-通过网站侧栏中的 **ESJ Helper 设置**，或齿轮面板和下载窗口中的 **更多设置**，可自定义脚本的使用偏好。
-
 <p align="center">
-  <img src="assets/esj-helper-settings.webp" width="780" alt="ESJ Helper 设置页面">
+  <img src="assets/screenshots/download-entry.webp" width="780" alt="小说详情页的书籍操作栏与下载入口">
 </p>
 
-| 功能 | 说明 |
-| --- | --- |
-| 嵌入简介页 | 在 EPUB 中加入保留原排版的书籍简介。 |
-| 嵌入目录页 | 在 EPUB 中加入可跳转的目录页。 |
-| 导出偏好 | 支持默认、自动检测和覆盖三种模式。 |
-| 在线阅读 | 可屏蔽评论区和社群图标，使用 OpenCC 转换章节正文或全站文字。 |
-| 网络性能 | 可分别设置章节和图片下载并发，默认分别为 4 和 3。 |
-| 偏好保存 | 自动保存设置，支持兼容环境下跨镜像共享。 |
-| 检查更新 | 自动检测新版本，也可手动检查。 |
-| 恢复默认设置 | 清除自定义偏好，恢复初始设置。 |
-
-## 📦 导出功能
+## 📦 小说导出
 
 | 功能 | 说明 |
 | --- | --- |
 | 章节范围 | 按目录顺序填写起止位置，两个数字相同即可导出单章。 |
 | 书名与作者 | 自动填入详情页的信息，导出前可编辑。书名也用于命名文件。 |
-| 简繁转换 | 可转换书名、目录标题和正文，支持站内默认引擎和 OpenCC。界面语言跟随站点设置。 |
-| EPUB | 支持多级目录、封面、插图、简介页及书内目录。 |
+| 简繁转换 | 可转换书名、目录标题和正文。界面语言跟随站点设置。 |
 | TXT | 导出 UTF-8 纯文本，插图显示为文字占位。 |
+| EPUB | 保留正文排版，支持封面、插图、多级目录、书内目录及可选的简介页。 |
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="assets/screenshots/epub-cover.webp" width="100%" alt="阅读器中显示的 EPUB 封面"><br>封面</td>
+    <td width="50%" align="center"><img src="assets/screenshots/epub-toc.webp" width="100%" alt="阅读器中显示的 EPUB 多级目录"><br>多级目录</td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="assets/screenshots/epub-reading.webp" width="100%" alt="阅读器中的 EPUB 正文排版"><br>正文排版</td>
+    <td width="50%" align="center"><img src="assets/screenshots/epub-illustration.webp" width="100%" alt="阅读器中显示的 EPUB 内嵌插图"><br>内嵌插图</td>
+  </tr>
+</table>
+
+## 📖 全站体验增强
+
+- 可**屏蔽评论区和社群图标**，隐藏小说详情及章节页的评论区，或隐藏顶栏的 Discord、QQ 入口。
+- **在线简繁转换**可沿用网站的转换，或用 OpenCC 转换章节正文。选择全站覆盖时，网页文字和浏览器标签页标题也会转换。
+
+<p align="center">
+  <img src="assets/screenshots/comments-before.webp" width="780" alt="屏蔽前，小说页面显示评论区"><br>
+  评论区屏蔽前
+</p>
+<p align="center">
+  <img src="assets/screenshots/comments-after.webp" width="780" alt="屏蔽后，同一小说页面隐藏评论区"><br>
+  评论区屏蔽后
+</p>
+
+## ⚙️ 个性化设置
+
+通过网站侧栏的 **ESJ Helper 设置**、齿轮或下载窗口的 **更多设置**，也可以点击页脚版本号进入设置页面。
+
+<p align="center">
+  <img src="assets/screenshots/settings-page.webp" width="780" alt="ESJ Helper 完整设置页面">
+</p>
+
+| 功能 | 说明 |
+| --- | --- |
+| 导出偏好 | 支持默认、自动检测和覆盖，可指定导出语言和转换引擎。简介页与书内目录可分别开关。 |
+| 在线阅读 | 可独立设置评论区、社群图标和阅读转换范围。 |
+| 网络性能 | 分别设置同时下载的章节和图片数量，默认分别为 4 和 3。 |
+| 偏好保存 | 设置自动保存，可在兼容的脚本管理器中跨镜像共享，也可恢复默认设置。 |
+| 检查更新 | 支持自动检测和手动检查。 |
 
 ## 🔤 简繁转换
 
@@ -68,7 +101,7 @@
 
 ## 🖥️ 兼容性
 
-| 操作系统 | 浏览器 | 脚本管理器 | 测试状态 |
+| 系统 | 浏览器 | 脚本管理器 | 实测 |
 | --- | --- | --- | --- |
 | Android | Via | 内置脚本管理器 | 🟢 |
 | iPadOS | Safari | Userscripts | 🟢 |
@@ -76,7 +109,29 @@
 
 <sub>🟢 人工实测 · 🟡 AI 实测</sub>
 
-## 🌐 网络与使用范围
+<p align="center">
+  <img src="assets/screenshots/mobile-sidebar.webp" width="24%" alt="窄屏侧栏中的 ESJ Helper 设置入口">
+  <img src="assets/screenshots/wide-sidebar.webp" width="64%" alt="宽屏页面布局及侧栏中的 ESJ Helper 设置入口">
+  <br>窄屏侧栏 · 宽屏页面与侧栏
+</p>
+
+## 🛡️ 质量验收
+
+<p align="center">
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions"><img src="assets/badges/github-actions.png" width="44%" alt="Tested on GitHub Actions"></a>
+  <a href="https://app.circleci.com/workflow/0a1de420-f258-4148-b1f0-51da5b86eabf"><img src="assets/badges/circleci.png" width="44%" alt="Verified on CircleCI"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48503350699"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48510429359"><img src="assets/badges/beta.png" width="82" alt="Beta · PASS"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48559195456"><img src="assets/badges/stable.png" width="97" alt="Stable · PASS"></a>
+</p>
+
+ESJ Helper 采用 Alpha、Beta 与 Stable 分阶段验收，通过多环境自动化测试核对阅读功能和导出结果，并使用 EPUBCheck 校验 EPUB 合规性。上方 PASS 徽章链接到各阶段已通过的版本验收记录。
+
+[验收规范](docs/quality/README.md)
+
+## 🌐 隐私与网络
 
 脚本使用浏览器当前的登录状态读取目录里的章节，必要时读取站内简繁字表。选择 EPUB 时，脚本还会访问页面提供的封面和插图地址。跨域请求权限用于下载这些图片。
 
