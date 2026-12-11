@@ -40,6 +40,23 @@ node scripts/acceptance/stable-release.mjs preflight stable-acceptance.json --ma
 
 Beta 流程的已完成示例见 [Beta.2 发布验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48510429359)与[公开发行页](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.6.0-beta.2)。
 
+## 轻量化发布
+
+- 以已确认的发布范围、候选提交及汇总报告为依据。评审限于本次发布差异，优先读取 CI 汇总，失败时再查看相关步骤日志。
+- 每个最终候选执行一次对应层级的完整验收。遇到必测失败、外部阻塞或候选身份不一致时暂停发行，保留真实结果。
+- 候选提交、版本及产物 SHA-256 一致时，复用已通过的验收结果和原产物。若失败仅发生在附件传输环节，核对草稿状态后续传。发布后仍按公开渠道核对。
+
+### Actions 附件上传备用方案
+
+本地发行工具上传失败时，保留已核对的草稿，用临时 GitHub Actions 工作流上传已验收附件。
+
+1. 从已验收提交建立临时发布分支。将工作流限制为该分支上上传文件变更触发，检出验收报告中的完整提交 SHA，关闭 checkout 持久凭据。上传文件直接取自该提交。
+2. 工作流使用最小的 `contents: write`，以 `GH_TOKEN: ${{ github.token }}` 调用 GitHub CLI。上传前核对文件名、版本、大小及 SHA-256，并确认发行 ID、标签、目标提交和草稿类型。
+3. 用 `gh release upload` 把文件上传到已有草稿。在 GitHub API 核对附件状态为 `uploaded`，文件大小和 `digest` 与验收一致。若已有同名附件，先比对摘要，遇到不一致暂停发行。
+4. 核对成功后按正常流程公开发行并执行发布后核对。删除远端临时分支，保留运行链接供追溯。临时工作流只存在于临时分支。
+
+已运行的示例见 [Beta.2 附件上传](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48511282223)及 [2.6.0 正式版附件上传](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48730908514)。
+
 ## 发布后核对
 
 正式发行公开后运行：
