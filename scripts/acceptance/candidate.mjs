@@ -36,6 +36,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const dir = mkdtempSync(join(tmpdir(), 'esj-' + role + '-candidate-'));
   try {
     cpSync(join(root, 'src'), join(dir, 'src'), { recursive: true });
+    cpSync(join(root, 'LICENSE'), join(dir, 'LICENSE'));
     mkdirSync(join(dir, 'scripts'));
     cpSync(join(root, 'scripts/build.mjs'), join(dir, 'scripts/build.mjs'));
     symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir');
