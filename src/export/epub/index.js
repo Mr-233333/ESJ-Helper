@@ -1,6 +1,7 @@
 import { fetchRaw } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
-import { checkAbort, packingCheckpoint } from './compression.js';
+import { checkAbort } from '../../platform/abort.js';
+import { createCheckpoint } from '../../platform/checkpoint.js';
 import { createTaskPool, runPool } from '../../platform/task-pool.js';
 import { chapterHtml, parseHtml } from './chapter.js';
 import { prepareDescription, prepareSynopsis } from './synopsis.js';
@@ -23,110 +24,123 @@ function resolveImages({ html, images }, imageAssets) {
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, compress = true, signal
+  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, compress = true, signal, onHandoff
 }) {
   const runImageTask = createTaskPool(() => imageConcurrency);
-  const coverPromise = runImageTask(loadBookCover);
-  const imgCounter = { n: 0 };
-  const imgMap = {};   // url -> id
-  const introduction = prepareSynopsis(synopsis, imgCounter, imgMap, convert);
-  const allImages = [...(introduction?.images ?? [])]; // {url, id}
-  let failedChapters = 0;
+  const coverPromise = runImageTask(() => loadBookCover(signal), signal);
+  // Cover requests start alongside chapters. Attach a rejection handler even if
+  // cancellation happens before the cover stage.
+  void coverPromise.catch(() => {});
+  try {
+    return await writeEpub();
+  } finally {
+    await coverPromise.catch(() => {});
+  }
 
-  // 1) 抓取所有章节正文 HTML（单章失败不中断，标记占位）
-  const episodes = await runPool(chapters, runChapterTask, async (ch) => {
-    const title = convert ? convert(ch.title) : ch.title;
-    try {
-      const html = await fetchRaw(ch);
-      const parsed = parseHtml(html, imgCounter, imgMap, convert);
-      if (parsed === null) throw new Error('未找到正文');
-      parsed.images.forEach(im => allImages.push(im));
-      return { title, ...parsed };
-    } catch (e) {
-      failedChapters++;
-      return { title,
-               html: '<div class="chapter"><p>[抓取失败: ' + escapeXml(e && e.message) + ' ' + escapeXml(ch.url) + ']</p></div>' };
+  async function writeEpub() {
+    const imgCounter = { n: 0 };
+    const imgMap = {};   // url -> id
+    const introduction = prepareSynopsis(synopsis, imgCounter, imgMap, convert);
+    const allImages = [...(introduction?.images ?? [])]; // {url, id}
+    let failedChapters = 0;
+
+    // 1) 抓取所有章节正文 HTML（单章失败不中断，标记占位）
+    const episodes = await runPool(chapters, runChapterTask, async (ch) => {
+      const title = convert ? convert(ch.title) : ch.title;
+      try {
+        const html = await fetchRaw(ch, signal);
+        const parsed = parseHtml(html, imgCounter, imgMap, convert);
+        if (parsed === null) throw new Error('未找到正文');
+        parsed.images.forEach(im => allImages.push(im));
+        return { title, ...parsed };
+      } catch (e) {
+        checkAbort(signal);
+        failedChapters++;
+        return { title,
+                 html: '<div class="chapter"><p>[抓取失败: ' + escapeXml(e && e.message) + ' ' + escapeXml(ch.url) + ']</p></div>' };
+      }
+    }, setProgress, signal);
+
+    // 2) 下载所有插图（去重）
+    const uniqueImages = [];
+    const seen = new Set();
+    allImages.forEach(im => { if (!seen.has(im.url)) { seen.add(im.url); uniqueImages.push(im); } });
+    const downloadedImages = await runPool(uniqueImages, runImageTask, async im => {
+      try {
+        const { blob, extension } = await prepareChapterImage(await downloadImage(im.url, signal), im.url, signal);
+        const href = `images/${im.id}.${extension}`;
+        return { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) };
+      } catch (e) {
+        checkAbort(signal);
+        // 保留正文，打包时用失败提示替换这张插图。
+      }
+    }, (done, total) => {
+      if (total) setProgress(done, total, 'images');
+    }, signal);
+    const imgItems = downloadedImages.filter(Boolean);
+    const imageAssets = new Map(imgItems.map(im => [im.id, im]));
+
+    setProgress(0, 0, 'cover');
+    const cover = await coverPromise;
+    setProgress(0, 0, 'packing');
+    const checkpoint = createCheckpoint(signal);
+    await checkpoint(true);
+
+    // 3) 组装 zip
+    const zip = new ZipWriter();
+    zip.add('mimetype', utf8.encode('application/epub+zip'));
+    zip.add('META-INF/container.xml', utf8.encode(containerXml()));
+    const uid = 'esj-' + Date.now();
+
+    if (cover.data) {
+      zip.add('OEBPS/' + COVER_IMAGE.href, cover.data, { type: COVER_IMAGE.type });
+      zip.add('OEBPS/' + COVER_PAGE.href, utf8.encode(coverXhtml(book.title)));
     }
-  }, setProgress);
 
-  // 2) 下载所有插图（去重）
-  const uniqueImages = [];
-  const seen = new Set();
-  allImages.forEach(im => { if (!seen.has(im.url)) { seen.add(im.url); uniqueImages.push(im); } });
-  const downloadedImages = await runPool(uniqueImages, runImageTask, async im => {
-    try {
-      const { blob, extension } = await prepareChapterImage(await downloadImage(im.url), im.url);
-      const href = `images/${im.id}.${extension}`;
-      return { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) };
-    } catch (e) {
-      // 保留正文，打包时用失败提示替换这张插图。
+    // 图片
+    imgItems.forEach(im => zip.add('OEBPS/' + im.href, im.data, { type: im.type }));
+    imgItems.forEach(im => { delete im.data; });
+
+    // 章节
+    const chapterItems = [];
+    for (const [i, ep] of episodes.entries()) {
+      const fname = 'chapter' + (i + 1) + '.xhtml';
+      zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.title, resolveImages(ep, imageAssets))));
+      chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
+      episodes[i] = null;
+      const pause = checkpoint();
+      if (pause) await pause;
     }
-  }, (done, total) => {
-    if (total) setProgress(done, total, 'images');
-  });
-  const imgItems = downloadedImages.filter(Boolean);
-  const imageAssets = new Map(imgItems.map(im => [im.id, im]));
 
-  setProgress(0, 0, 'cover');
-  const cover = await coverPromise;
-  setProgress(0, 0, 'packing');
-  const checkpoint = packingCheckpoint(signal);
-  await checkpoint(true);
+    const documents = cover.data ? [COVER_PAGE] : [];
+    const traditional = (await contentsLanguage) === 'zh-Hant';
+    const contentsTitle = traditional ? '目錄' : '目录';
+    if (introduction) {
+      const title = traditional ? '簡介' : '简介';
+      documents.push({ ...SYNOPSIS, title });
+      zip.add('OEBPS/' + SYNOPSIS.href, utf8.encode(chapterXhtml(title, resolveImages(introduction, imageAssets))));
+    }
+    if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
+    documents.push(...chapterItems);
+    const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
+    const navigation = buildEpubNavigation(documents, convert);
+    // 侧栏导航单独存档，「目录」入口指向阅读顺序中的普通页面。
+    if (embedContents) zip.add('OEBPS/' + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
+    zip.add('OEBPS/' + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language, { navigationDocument: true })));
+    zip.add('OEBPS/toc.ncx', utf8.encode(ncxXml(uid, book.title, navigation)));
+    const originalTags = new Set(tags.map(tag => stripInvalidXmlCharacters(tag).trim()));
+    const subjects = new Set();
+    for (const tag of originalTags) {
+      if (!tag) continue;
+      const subject = convert ? stripInvalidXmlCharacters(convert(tag)).trim() : tag;
+      if (subject) subjects.add(subject);
+    }
+    const description = prepareDescription(descriptionSource, convert);
+    zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, { ...book, subjects: [...subjects], description }, documents, resources, Boolean(cover.data))));
 
-  // 3) 组装 zip
-  const zip = new ZipWriter();
-  zip.add('mimetype', utf8.encode('application/epub+zip'));
-  zip.add('META-INF/container.xml', utf8.encode(containerXml()));
-  const uid = 'esj-' + Date.now();
-
-  if (cover.data) {
-    zip.add('OEBPS/' + COVER_IMAGE.href, cover.data, { type: COVER_IMAGE.type });
-    zip.add('OEBPS/' + COVER_PAGE.href, utf8.encode(coverXhtml(book.title)));
+    const blob = await zip.generate({ compress, signal, onProgress: (done, total) => setProgress(done, total, 'packingProgress') });
+    checkAbort(signal);
+    downloadFile(book.title + '.epub', blob, { signal, onHandoff });
+    return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };
   }
-
-  // 图片
-  imgItems.forEach(im => zip.add('OEBPS/' + im.href, im.data, { type: im.type }));
-  imgItems.forEach(im => { delete im.data; });
-
-  // 章节
-  const chapterItems = [];
-  for (const [i, ep] of episodes.entries()) {
-    const fname = 'chapter' + (i + 1) + '.xhtml';
-    zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.title, resolveImages(ep, imageAssets))));
-    chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
-    episodes[i] = null;
-    const pause = checkpoint();
-    if (pause) await pause;
-  }
-
-  const documents = cover.data ? [COVER_PAGE] : [];
-  const traditional = (await contentsLanguage) === 'zh-Hant';
-  const contentsTitle = traditional ? '目錄' : '目录';
-  if (introduction) {
-    const title = traditional ? '簡介' : '简介';
-    documents.push({ ...SYNOPSIS, title });
-    zip.add('OEBPS/' + SYNOPSIS.href, utf8.encode(chapterXhtml(title, resolveImages(introduction, imageAssets))));
-  }
-  if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
-  documents.push(...chapterItems);
-  const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
-  const navigation = buildEpubNavigation(documents, convert);
-  // 侧栏导航单独存档，「目录」入口指向阅读顺序中的普通页面。
-  if (embedContents) zip.add('OEBPS/' + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
-  zip.add('OEBPS/' + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language, { navigationDocument: true })));
-  zip.add('OEBPS/toc.ncx', utf8.encode(ncxXml(uid, book.title, navigation)));
-  const originalTags = new Set(tags.map(tag => stripInvalidXmlCharacters(tag).trim()));
-  const subjects = new Set();
-  for (const tag of originalTags) {
-    if (!tag) continue;
-    const subject = convert ? stripInvalidXmlCharacters(convert(tag)).trim() : tag;
-    if (subject) subjects.add(subject);
-  }
-  const description = prepareDescription(descriptionSource, convert);
-  zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, { ...book, subjects: [...subjects], description }, documents, resources, Boolean(cover.data))));
-
-  const blob = await zip.generate({ compress, signal, onProgress: (done, total) => setProgress(done, total, 'packingProgress') });
-  checkAbort(signal);
-  downloadFile(book.title + '.epub', blob);
-  return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };
 }

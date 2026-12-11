@@ -1,4 +1,6 @@
-import { checkAbort, createCompressor, packingCheckpoint, shouldDeflate } from './compression.js';
+import { createCompressor, shouldDeflate } from './compression.js';
+import { checkAbort } from '../../platform/abort.js';
+import { createCheckpoint } from '../../platform/checkpoint.js';
 
 const ZIP32_MAX = 0xffffffff;
 const ZIP32_ENTRIES = 0xffff;
@@ -94,7 +96,7 @@ export class ZipWriter {
   async generate({ compress = true, signal, onProgress } = {}) {
     const resources = this.entries;
     this.entries = [];
-    const checkpoint = packingCheckpoint(signal);
+    const checkpoint = createCheckpoint(signal);
     const encode = createCompressor(signal, checkpoint);
     const files = [];
     const directory = [];

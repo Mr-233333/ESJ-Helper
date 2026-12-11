@@ -1,3 +1,5 @@
+import { checkAbort, waitWithSignal } from '../platform/abort.js';
+
 const OPENCC_URL = 'https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js';
 const OPENCC_INTEGRITY = 'sha384-cKTJQkVHLwFA1XQATuNYZWw3nqczFzkXaVXvA0RLP8DmLDj33hR0ec2v4BNkJeFN';
 const OPENCC_TIMEOUT = 12000;
@@ -86,8 +88,9 @@ export function loadOpenCC() {
   return openCCLoad;
 }
 
-export async function getOpenCCConverter(mode, idioms) {
-  const library = await loadOpenCC();
+export async function getOpenCCConverter(mode, idioms, signal) {
+  const library = await waitWithSignal(loadOpenCC(), signal);
+  checkAbort(signal);
   const key = mode + ':' + idioms;
   if (!openCCConverters.has(key)) {
     const taiwan = idioms ? 'twp' : 'tw';

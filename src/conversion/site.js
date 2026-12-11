@@ -1,3 +1,4 @@
+import { checkAbort, shareRead } from '../platform/abort.js';
 import { readResponse, CHAPTER_TIMEOUT } from '../platform/request.js';
 
 const tablePath = '/assets/js/chinese_convert.js';
@@ -57,9 +58,9 @@ function buildTables(simplified, traditional) {
   };
 }
 
-async function fetchConversionTables(revalidate) {
+async function fetchConversionTables(revalidate, signal) {
   const script = await readResponse(new URL(tablePath, location.origin), {
-    credentials: 'same-origin', cache: revalidate ? 'no-cache' : 'default'
+    credentials: 'same-origin', cache: revalidate ? 'no-cache' : 'default', signal
   }, CHAPTER_TIMEOUT, response => response.text());
   // 只读取网页转换脚本里的字符表，兼容无法访问网页变量的脚本管理器。
   const simplified = /\bfunction\s+JTPYStr\s*\(\s*\)\s*\{\s*return\s+(['"])([^'"\\]+)\1/.exec(script)?.[2];
@@ -117,22 +118,37 @@ function saveRetry(until) {
   } catch { /* This page still has its own retry time. */ }
 }
 
-function refreshTables(revalidate) {
+function refreshTables(revalidate, signal) {
   if (!pendingTables) {
-    // Record the attempt before navigation can interrupt the request.
-    saveRetry(Date.now() + tableRetryDelay);
-    pendingTables = fetchConversionTables(revalidate).then(tables => {
-      saveRetry(0);
-      return remember(tables);
-    }, error => {
+    const read = shareRead(async requestSignal => {
+      checkAbort(requestSignal);
+      // Record the attempt before navigation can interrupt the request.
       saveRetry(Date.now() + tableRetryDelay);
-      throw error;
-    }).finally(() => { pendingTables = undefined; });
+      try {
+        const tables = await fetchConversionTables(revalidate, requestSignal);
+        checkAbort(requestSignal);
+        saveRetry(0);
+        return remember(tables);
+      } catch (error) {
+        if (!requestSignal.aborted) saveRetry(Date.now() + tableRetryDelay);
+        throw error;
+      } finally {
+        if (pendingTables === read) pendingTables = undefined;
+      }
+    }, () => {
+      // An explicitly canceled read is distinct from a failed server request.
+      if (pendingTables === read) {
+        pendingTables = undefined;
+        saveRetry(0);
+      }
+    });
+    pendingTables = read;
   }
-  return pendingTables;
+  return pendingTables(signal);
 }
 
-export async function getConversionTables() {
+export async function getConversionTables(signal) {
+  checkAbort(signal);
   const now = Date.now();
   // Recheck storage after expiry in case a different tab finished revalidating.
   if (!cachedTables || (now >= cachedTables.savedAt + tableMaxAge && now >= nextRetry(now))) {
@@ -143,22 +159,23 @@ export async function getConversionTables() {
     if (now >= cachedTables.savedAt + tableMaxAge && now >= nextRetry(now)) void refreshTables(true).catch(() => {});
     return cachedTables.tables;
   }
-  if (pendingTables) return pendingTables;
+  if (pendingTables) return pendingTables(signal);
   const native = readPageTables();
   if (native) return remember(native);
   if (now < nextRetry(now)) throw new Error('站內簡繁字表暫時無法取得');
-  return refreshTables(false);
+  return refreshTables(false, signal);
 }
 
-export async function getSiteConverter(mode) {
+export async function getSiteConverter(mode, signal) {
   try {
-    const map = (await getConversionTables())[mode];
+    const map = (await getConversionTables(signal))[mode];
     return text => {
       let result = '';
       for (let i = 0; i < text.length; i++) result += map.get(text[i]) ?? text[i];
       return result;
     };
   } catch (error) {
+    checkAbort(signal);
     const site = nativeSite();
     const convert = mode === 'simplified' ? site.Simplified ?? site.Simplized : site.Traditionalized;
     if (typeof convert === 'function') return text => convert.call(site, text);

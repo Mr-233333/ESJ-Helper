@@ -112,7 +112,14 @@ export async function readFixedCatalog(page, chapters = downloadChapters) {
   return { positions, titles, catalogLength: catalog.length };
 }
 
+async function resumeDownloadSettings(dialog) {
+  const back = dialog.locator('.esj-progress-area[data-expanded] [data-return-download]');
+  if (await back.isVisible()) await back.click();
+  await dialog.locator('form:not([data-original-pending]) fieldset:not([disabled])').waitFor();
+}
+
 export async function selectRange(dialog, { positions, titles, catalogLength }) {
+  await resumeDownloadSettings(dialog);
   const from = dialog.locator('[name=start]');
   const to = dialog.locator('[name=end]');
   const maximum = Number(await to.getAttribute('max'));
@@ -132,6 +139,7 @@ export async function selectRange(dialog, { positions, titles, catalogLength }) 
 }
 
 async function configureExport(dialog, { script: mode, engine: engineName, idioms: withIdioms }) {
+  await resumeDownloadSettings(dialog);
   const script = dialog.locator('[name=script]');
   await script.selectOption(mode);
   assert.equal(await script.inputValue(), mode, 'Requested export language was not selected');
@@ -162,10 +170,10 @@ function monitorExport(dialog, format) {
       if (busy) {
         startedAt ??= performance.now();
         state.started = true;
-        state.reset ||= !timer.hidden && timer.textContent === '0s';
+        state.reset ||= !timer.hidden && /^(?:0s|00:00)$/.test(timer.textContent);
       }
       if (!state.started) return;
-      const steps = /正在下[載载]章[節节]（已[處处]理\s*(\d+)\s*\/\s*(\d+)）/.exec(message);
+      const steps = /正在下[載载]章[節节](?:（已[處处]理)?\s*(\d+)\s*\/\s*(\d+)/.exec(message);
       if (steps) {
         const entry = steps.slice(1).map(Number);
         const last = state.progress.at(-1);
@@ -279,7 +287,7 @@ export async function exerciseDownloads(run, page, catalog, reference, target, e
   for (const [id, format] of [['D03', 'txt'], ['D04', 'epub']]) {
     await run(id, selected && (async () => {
       // A timed-out first export can leave its modal busy. It must not be submitted again.
-      if (!(await dialog.locator('button[value="' + format + '"]').isEnabled())) {
+      if (await dialog.locator('.esj-close').isDisabled()) {
         return { status: 'SKIP', reason: 'Previous export is still running' };
       }
       const result = await exportFile(page, dialog, format, directory, evidence, deadline);
@@ -292,9 +300,10 @@ export async function exerciseDownloads(run, page, catalog, reference, target, e
     for (const { attempt } of Object.values(outputs)) {
       const { ui } = attempt;
       assert(ui.started && ui.reset && ui.completed && ui.terminal, 'Expected a busy state, elapsed reset and completion');
+      const clock = /^(?:(\d{2,}):)?([0-5]\d):([0-5]\d)$/.exec(ui.elapsed ?? '');
       const elapsed = elapsedFormat.exec(ui.elapsed ?? '');
-      assert(elapsed, 'Final elapsed time was absent or invalid');
-      const [, hours = '0', minutes = elapsed[4] ?? '0', seconds = elapsed[5] ?? elapsed[6]] = elapsed;
+      assert(clock || elapsed, 'Final elapsed time was absent or invalid');
+      const [, hours = '0', minutes = elapsed?.[4] ?? '0', seconds = elapsed?.[5] ?? elapsed?.[6]] = clock ?? elapsed;
       const displayedSeconds = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
       assert(Math.abs(displayedSeconds - Math.floor(ui.durationMs / 1000)) <= 1,
         'The displayed timer did not match the observed export duration');

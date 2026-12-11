@@ -1,3 +1,4 @@
+import { checkAbort } from '../platform/abort.js';
 import { readOriginalPage } from './original-page.js';
 
 const SITE_HOSTS = new Set(['www.esjzone.one', 'esjzone.one', 'www.esjzone.cc', 'esjzone.cc']);
@@ -87,20 +88,21 @@ function extractOriginalDetail(page) {
 export function rememberOriginalDetail() {
   if (originalDetail) return;
   const detail = extractOriginalDetail(document);
-  if (detail) originalDetail = Promise.resolve(detail);
+  if (detail) originalDetail = detail;
 }
 
-export function readOriginalDetail() {
-  originalDetail ||= readOriginalPage().then(extractOriginalDetail)
-    .then(detail => {
-      if (!detail) originalDetail = undefined;
-      return detail;
-    })
-    .catch(() => {
-      originalDetail = undefined;
-      return null;
-    });
-  return originalDetail;
+export async function readOriginalDetail(signal) {
+  checkAbort(signal);
+  if (originalDetail) return originalDetail;
+  try {
+    const page = await readOriginalPage(signal);
+    checkAbort(signal);
+    originalDetail ||= extractOriginalDetail(page);
+    return originalDetail;
+  } catch {
+    checkAbort(signal);
+    return null;
+  }
 }
 
 export function selectChapters(catalog, range, format) {

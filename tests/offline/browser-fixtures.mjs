@@ -136,14 +136,20 @@ export async function openExport(page, path = bookPath) {
 export async function showExport(page) {
   await page.locator('#esj-download-trigger').click();
   const panel = page.locator('#esj-download-panel');
-  await panel.locator('#esj-download-dialog[open] fieldset:not([disabled])').waitFor();
+  await panel.locator('#esj-download-dialog[open] form:not([data-original-pending]) fieldset:not([disabled])').waitFor();
 }
 
 export function exportField(page, selector) {
   return page.locator('#esj-download-panel').locator(selector);
 }
 
+export async function returnToDownloadSettings(page) {
+  const back = exportField(page, '.esj-progress-area[data-expanded] [data-return-download]');
+  if (await back.isVisible()) await back.click();
+}
+
 export async function download(page, format, timeout = 8500) {
+  await returnToDownloadSettings(page);
   const event = page.waitForEvent('download', { timeout });
   await exportField(page, `button[value="${format}"]`).click();
   const result = await event;

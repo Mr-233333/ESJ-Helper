@@ -1,5 +1,11 @@
 import { uiFontFamily } from './typography.js';
 
+export function setExpanded(element, expanded) {
+  element.toggleAttribute('data-expanded', expanded);
+  element.toggleAttribute('inert', !expanded);
+  element.setAttribute('aria-hidden', String(!expanded));
+}
+
 export function createDialogView(actions) {
   const triggerStyle = document.createElement('style');
   triggerStyle.textContent = `
@@ -91,12 +97,75 @@ export function createDialogView(actions) {
       }
       .esj-preview { margin-top: 2px; }
       .esj-preview:empty, .esj-status:empty { display: none; }
-      .esj-status-row { display: flex; align-items: flex-end; gap: 10px; }
-      .esj-status, .esj-elapsed { margin-top: 10px; }
+      .esj-status-row { margin-top: 10px; }
+      .esj-meta input:disabled { opacity: .68; }
+      .esj-motion {
+        display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden;
+        transition: grid-template-rows 290ms ease, opacity 180ms ease, visibility 0s 290ms;
+      }
+      .esj-motion:not([data-expanded]) { pointer-events: none; }
+      .esj-motion[data-expanded] {
+        grid-template-rows: 1fr; opacity: 1; visibility: visible;
+        transition: grid-template-rows 290ms ease, opacity 180ms ease, visibility 0s;
+      }
+      .esj-motion > div { min-height: 0; overflow: hidden; }
+      .esj-motion :focus-visible { outline-offset: -2px; }
+      .esj-progress-box { padding: 8px 1px 1px; }
+      .esj-progress-track {
+        height: 8px; margin-bottom: 10px; border-radius: 8px; background: #e8ebe8; position: relative; overflow: hidden;
+      }
+      .esj-progress-track > span {
+        position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: #4f755d;
+        transition: transform 200ms ease, opacity 180ms ease;
+      }
+      .esj-progress-value {
+        width: 100%; transform-origin: left; transform: scaleX(var(--esj-progress, 0));
+      }
+      .esj-progress-track[data-paused] > span { transition: none; }
+      .esj-progress-slide { width: 30%; opacity: 0; }
+      .esj-progress-track[data-indeterminate] .esj-progress-value { opacity: 0; }
+      .esj-progress-track[data-indeterminate] .esj-progress-slide { opacity: 1; }
+      .esj-progress-track[data-indeterminate]:not([data-paused]) .esj-progress-slide {
+        animation: esj-progress-sweep 1.6s ease-in-out infinite;
+      }
+      @keyframes esj-progress-sweep {
+        0%, 100% { transform: translateX(0); }
+        50% { transform: translateX(233.333%); }
+      }
+      .esj-progress-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .esj-progress-actions button {
+        min-height: 36px; padding: 5px 10px; border: 1px solid #d6d6d6; border-radius: 9px;
+        background: #fff; color: #46564c; font-size: 14px; cursor: pointer;
+      }
+      .esj-tip {
+        display: flex; justify-content: center; align-items: center; gap: 6px;
+        margin: 0; padding-top: 8px; text-align: center; color: #586e60; font-size: 13px;
+        visibility: hidden;
+        transition: opacity 180ms ease;
+      }
+      .esj-tip[data-showing] { visibility: inherit; }
+      .esj-tip[data-fading] { opacity: 0; }
+      .esj-tip svg { flex: none; }
+      @supports ((background-clip: text) or (-webkit-background-clip: text)) {
+        .esj-tip[data-animating] span {
+          background-image: linear-gradient(90deg, #586e60 34%, #91a798 50%, #586e60 66%);
+          background-size: 300% 100%; background-repeat: no-repeat;
+          -webkit-background-clip: text; background-clip: text; color: transparent;
+          animation: esj-tip-shimmer 3s linear infinite;
+        }
+      }
+      @keyframes esj-tip-shimmer {
+        from { background-position: 100% 0; }
+        to { background-position: 0% 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .esj-motion, .esj-motion[data-expanded], .esj-progress-track > span, .esj-tip { transition: none; }
+        .esj-progress-track[data-indeterminate] .esj-progress-slide, .esj-tip[data-animating] span { animation: none !important; }
+        .esj-tip[data-animating] span { color: inherit; }
+      }
       .esj-status[data-error] { color: #a43131; }
       .esj-elapsed {
-        flex: none; min-inline-size: 8ch; margin-inline-start: auto;
-        text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums;
+        margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums;
       }
       .esj-formats { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
       .esj-more-settings {
@@ -134,6 +203,7 @@ export function createDialogView(actions) {
               <input id="esj-export-author" name="author" type="text" data-placeholder="unknownAuthor">
             </div>
           </div>
+          <div class="esj-motion esj-options" data-expanded><div>
           <div class="esj-section" role="group" aria-labelledby="esj-range-label">
             <span class="esj-label" id="esj-range-label" data-text="chapters"></span>
             <div class="esj-range">
@@ -151,7 +221,8 @@ export function createDialogView(actions) {
               <option value="simplified" data-text="simplified"></option>
               <option value="traditional" data-text="traditional"></option>
             </select>
-            <div class="esj-engine" role="group" data-aria="engines" hidden>
+            <div class="esj-motion esj-engine-motion" inert aria-hidden="true"><div>
+            <div class="esj-engine" role="group" data-aria="engines">
               <label class="esj-choice">
                 <input type="radio" name="engine" value="site" checked>
                 <span data-text="siteEngine"></span>
@@ -164,24 +235,47 @@ export function createDialogView(actions) {
                 <input type="radio" name="engine" value="fanhuaji" disabled>
                 <span data-text="fanhuajiEngine"></span>
               </label>
-              <label class="esj-idioms" hidden>
+              <div class="esj-motion esj-idioms-motion" inert aria-hidden="true"><div>
+              <label class="esj-idioms">
                 <span data-text="convertIdioms"></span>
                 <span class="esj-switch">
                   <input type="checkbox" name="idioms" role="switch">
                   <span class="esj-switch-track" aria-hidden="true"></span>
                 </span>
               </label>
+              </div></div>
             </div>
+            </div></div>
           </div>
           <div class="esj-formats">
             <a class="esj-more-settings" data-text="moreSettings"></a>
             <button type="submit" value="txt" data-text="txt"></button>
             <button class="esj-epub" type="submit" value="epub" data-text="epub"></button>
           </div>
+          </div></div>
         </fieldset>
         <div class="esj-status-row">
-          <p class="esj-status" role="status" aria-live="polite"></p>
-          <span class="esj-elapsed" role="timer" data-aria="elapsedTime" hidden></span>
+          <p class="esj-status" id="esj-export-status" role="status" aria-live="polite"></p>
+          <div class="esj-motion esj-progress-area" inert aria-hidden="true"><div>
+            <div class="esj-progress-box">
+              <div class="esj-motion esj-track-motion" inert aria-hidden="true"><div>
+                <div class="esj-progress-track" role="progressbar" aria-labelledby="esj-export-status">
+                  <span class="esj-progress-value"></span><span class="esj-progress-slide"></span>
+                </div>
+              </div></div>
+              <div class="esj-progress-actions">
+                <span class="esj-elapsed" hidden><span data-text="elapsedLabel"></span> <span role="timer" data-aria="elapsedTime" hidden></span></span>
+                <button type="button" data-cancel-download data-text="cancelDownload" hidden></button>
+                <button type="button" data-return-download data-text="returnDownload" hidden></button>
+              </div>
+              <div class="esj-motion esj-tip-motion" inert aria-hidden="true"><div>
+              <p class="esj-tip" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7 0 8.7 5.3 14 7 8.7 8.7 7 14 5.3 8.7 0 7 5.3 5.3Z M13 10l.7 2.3L16 13l-2.3.7L13 16l-.7-2.3L10 13l2.3-.7Z"/></svg>
+                <span></span>
+              </p>
+              </div></div>
+            </div>
+          </div></div>
         </div>
       </form>
     </dialog>`;
@@ -198,12 +292,12 @@ export function createDialogView(actions) {
   const rangeHint = dialog.querySelector('#esj-range-hint');
   const rangePreview = dialog.querySelector('#esj-range-preview');
   const status = dialog.querySelector('.esj-status');
-  const elapsed = dialog.querySelector('.esj-elapsed');
+  const elapsed = dialog.querySelector('[role=timer]');
   const from = form.elements.namedItem('start');
   const to = form.elements.namedItem('end');
   const scriptOption = form.elements.namedItem('script');
   const engineOptions = form.elements.namedItem('engine');
-  const enginePanel = form.querySelector('.esj-engine');
+  const enginePanel = form.querySelector('.esj-engine-motion');
   const idiomsOption = form.elements.namedItem('idioms');
   const originalOption = scriptOption.querySelector('[value="original"]');
   return {

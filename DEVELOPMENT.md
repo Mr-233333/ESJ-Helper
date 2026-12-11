@@ -93,7 +93,15 @@ npm ci
 
 构建锁定并内嵌 fflate 0.8.3。正文、目录、样式、SVG 及可用的 TTF／OTF 资源使用 Raw DEFLATE Level 3，压缩收益为零或个别资源压缩出错则用 STORE。JPEG、PNG、WebP、GIF、WOFF／WOFF2、音视频及未知二进制资源默认使用 STORE。当前 EPUB 导出沿用原有图片处理，字体规则供后续资源接入。
 
-`generate({ compress, signal, onProgress })` 异步返回归档 Blob。每次导出最多运行一个压缩 Worker，送入 Worker 的资源限制为 4 MiB。Worker 不可用时使用分块 DEFLATE，CRC32 和归档组装也分批让出主线程。AbortSignal 终止压缩并释放待打包资源，导出界面暂未接入取消操作。关闭「EPUB 无损压缩」会使用异步 STORE。
+`generate({ compress, signal, onProgress })` 异步返回归档 Blob。每次导出最多运行一个压缩 Worker，送入 Worker 的资源限制为 4 MiB。Worker 不可用时使用分块 DEFLATE，CRC32 和归档组装也分批让出主线程。AbortSignal 终止压缩并释放待打包资源。关闭「EPUB 无损压缩」会使用异步 STORE。
+
+### 下载任务
+
+TXT 与 EPUB 每次提交有效表单都会创建独立的 AbortController。从原文准备、章节及图片请求、重试等待到打包都传递同一个信号。原文及字表读取有多个消费者时共享请求，最后一个消费者离开后才中止。脚本管理器无法中止的 GM 请求、浏览器图片编码及独立共享的 OpenCC 脚本加载可以完成，导出任务丢弃迟到结果。点击文件链接交给浏览器的同步边界关闭取消操作。
+
+下载弹窗在设置、进度和结果之间切换。各阶段独立报告实际进度，计时使用 `performance.now()`。趣味提示由 [download-tips.js](src/ui/download-tips.js)维护，页面隐藏、取消或任务结束时停止动画及轮换。减少动态效果时采用静态进度样式、普通提示文字并立即切换界面。
+
+构建会核对 npm 安装的 fflate 版本、MIT 声明及许可证 SHA-256。更新依赖时需同步审查 `LICENSE` 和 userscript 模板中的共享 MIT 声明。
 
 ## 开发与专项文档
 

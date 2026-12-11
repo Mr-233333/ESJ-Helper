@@ -1,8 +1,24 @@
-export function downloadFile(filename, blob) {
+import { checkAbort } from './abort.js';
+
+export function downloadFile(filename, blob, { signal, onHandoff } = {}) {
+  checkAbort(signal);
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = filename.replace(/[\x00-\x1f\\/:*?"<>|]/g, '_');
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  const url = URL.createObjectURL(blob);
+  function cleanup() {
+    URL.revokeObjectURL(url);
+    a.remove();
+  }
+  try {
+    a.href = url;
+    a.download = filename.replace(/[\x00-\x1f\\/:*?"<>|]/g, '_');
+    document.body.appendChild(a);
+    checkAbort(signal);
+    // No asynchronous work between locking cancellation and handing off to the browser.
+    onHandoff?.();
+    a.click();
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+  setTimeout(cleanup, 1000);
 }

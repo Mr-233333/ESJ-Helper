@@ -1,5 +1,5 @@
 import { Deflate, deflate } from 'fflate';
-import { sleep } from '../../platform/request.js';
+import { checkAbort } from '../../platform/abort.js';
 
 // Treat a missing Worker callback (for example, when a manager's CSP blocks
 // blob workers) as a worker failure and use cooperative compression afterwards.
@@ -7,23 +7,6 @@ const level = 3;
 const workerMin = 4 * 1024;
 const workerMax = 4 * 1024 * 1024;
 const streamBlock = 32 * 1024;
-
-export function checkAbort(signal) {
-  if (signal?.aborted) throw signal.reason ?? new DOMException('The operation was aborted', 'AbortError');
-}
-
-export function packingCheckpoint(signal) {
-  let started = performance.now();
-  return function (force = false) {
-    checkAbort(signal);
-    if (force || performance.now() - started >= 8) {
-      return sleep(0).then(() => {
-        checkAbort(signal);
-        started = performance.now();
-      });
-    }
-  };
-}
 
 function workerDeflate(data, signal) {
   return new Promise((resolve, reject) => {

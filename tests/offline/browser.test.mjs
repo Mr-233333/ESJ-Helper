@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { readBomTxt } from '../../scripts/acceptance/download-files.mjs';
 import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { after, before, test } from 'node:test';
-import { bookPath, download, exportField, fixturePage, golden, launchBrowser, openEpub, openExport,
+import { bookPath, download, exportField, fixturePage, golden, launchBrowser, openEpub, openExport, returnToDownloadSettings,
   origin, preferencesKey, settingsHash, showExport } from './browser-fixtures.mjs';
 
 let browser;
@@ -19,6 +19,7 @@ const profile = page => page.locator('#esj-helper-settings-page');
 const opencc = 'https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js';
 
 async function setScript(page, script, engine = 'site', idioms = false) {
+  await returnToDownloadSettings(page);
   await exportField(page, '[name=script]').selectOption(script);
   if (script !== 'original') {
     await exportField(page, `[name=engine][value="${engine}"]`).check();
@@ -296,7 +297,7 @@ test('O18 An unavailable OpenCC CDN leaves original and default exports usable a
   await exportField(page, 'button[value=txt]').click();
   await exportField(page, '.esj-status[data-error]').waitFor();
   assert.match(await exportField(page, '.esj-status').textContent(), /OpenCC/);
-  assert.match(await timer(page).textContent(), /^\d+s$/);
+  assert.match(await timer(page).textContent(), /^00:0\d$/);
   await setScript(page, 'original');
   assert.match(await readFile(await download(page, 'txt'), 'utf8'), /雲端地圖 & 測試/);
   await setScript(page, 'simplified', 'site');
@@ -334,9 +335,9 @@ test('O20 Invalid ranges cannot start a download or its timer, and completed tim
   // The browser cannot dispatch the download until this chapter is released.
   try {
     await exportField(page, '[role=timer]:not([hidden])').waitFor();
-    assert.equal(await timer(page).textContent(), '0s');
+    assert.equal(await timer(page).textContent(), '00:00');
     await page.clock.runFor(2100);
-    assert.match(await timer(page).textContent(), /^[2-9]s$/);
+    assert.match(await timer(page).textContent(), /^00:0[2-9]$/);
   } finally {
     gate.resolve();
     await pending;
@@ -344,7 +345,7 @@ test('O20 Invalid ranges cannot start a download or its timer, and completed tim
   const txt = await readFile(await pending, 'utf8');
   assert.match(txt, /共 1 章/);
   assert.ok(!txt.includes('第二章'));
-  assert.match(await timer(page).textContent(), /^[2-9]s$/);
+  assert.match(await timer(page).textContent(), /^00:0[2-9]$/);
   const stopped = await timer(page).textContent();
   await page.clock.runFor(2000);
   assert.equal(await timer(page).textContent(), stopped);

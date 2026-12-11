@@ -152,7 +152,7 @@ async function checkBook(sample, context, report, directory, deadline) {
       });
       observed.images = assets.evidence;
       await page.locator('#esj-download-trigger').click();
-      await dialog.locator('fieldset:not([disabled])').waitFor({ timeout: 6000 });
+      await dialog.locator('form:not([data-original-pending]) fieldset:not([disabled])').waitFor({ timeout: 6000 });
       assert.equal(await dialog.locator('[name=title]').inputValue(), prepared.book.title, 'Incorrect original title in the export dialog');
       assert.equal(await dialog.locator('[name=author]').inputValue(), prepared.book.author, 'Incorrect author in the export dialog');
       const range = await selectRange(dialog, catalog);

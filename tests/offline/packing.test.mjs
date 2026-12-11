@@ -213,8 +213,8 @@ test('O28 EPUB switch persists and resets, candidate progress and timer stay liv
   assert.equal(compressed.find(member => member.path === 'OEBPS/images/img1.png').method, 0);
   const evidence = await page.evaluate(() => ({ states: window.packingStates, workers: window.epubWorkerResults }));
   assert(evidence.workers >= 1, 'The built userscript must successfully use the fflate Worker');
-  assert(evidence.states.some(([status, timer]) => /0 \/ \d+/.test(status) && timer === '0s'));
-  assert(evidence.states.some(([status, timer]) => /\d+ \/ \d+/.test(status) && timer === '1s'));
+  assert(evidence.states.some(([status, timer]) => /0 \/ \d+/.test(status) && timer === '00:00'));
+  assert(evidence.states.some(([status, timer]) => /\d+ \/ \d+/.test(status) && timer === '00:01'));
   assert(new Set(evidence.states.map(([status]) => status)).size >= 3);
 
   const setting = page.locator('#esj-helper-settings-page [name=compressEpub]');

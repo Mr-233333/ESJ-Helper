@@ -8,12 +8,19 @@ function formatElapsed(seconds) {
   return `${hours}h${String(minutes).padStart(2, '0')}m${paddedSeconds}s`;
 }
 
-export function createElapsedTimer(render) {
+export function formatClock(seconds) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const pad = value => String(value).padStart(2, '0');
+  return (hours ? pad(hours) + ':' : '') + pad(minutes) + ':' + pad(seconds % 60);
+}
+
+export function createElapsedTimer(render, format = formatElapsed) {
   let startedAt;
   let interval;
 
   function refresh() {
-    render(formatElapsed(Math.floor((performance.now() - startedAt) / 1000)));
+    render(format(Math.floor((performance.now() - startedAt) / 1000)));
   }
 
   function refreshOnReturn() {
@@ -30,7 +37,7 @@ export function createElapsedTimer(render) {
     start() {
       clear();
       startedAt = performance.now();
-      render('0s');
+      render(format(0));
       interval = setInterval(refresh, 1000);
       document.addEventListener('visibilitychange', refreshOnReturn);
     },

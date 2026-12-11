@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { betaOfflineCases } from '../../scripts/acceptance/beta-offline-cases.mjs';
 import { readBomTxt } from '../../scripts/acceptance/download-files.mjs';
-import { bookPath, download, exportField, fixturePage, launchBrowser, openEpub, openExport,
+import { bookPath, download, exportField, fixturePage, launchBrowser, openEpub, openExport, returnToDownloadSettings,
   settingsHash, showExport, treeRss } from './browser-fixtures.mjs';
 
 const chapterCount = 192;
@@ -98,6 +98,7 @@ async function stressPage(t, engine, preferences, fault = {}) {
 
 async function exportSample(t, id, fixture, from, to, { format = 'epub', convert = false, memory = false } = {}) {
   const { page, tracking } = fixture;
+  await returnToDownloadSettings(page);
   await exportField(page, '[name=end]').fill(String(to));
   await exportField(page, '[name=start]').fill(String(from));
   await exportField(page, '[name=script]').selectOption(convert ? 'simplified' : 'original');
@@ -127,7 +128,7 @@ async function exportSample(t, id, fixture, from, to, { format = 'epub', convert
     assert(data.rss.peak - baseline <= 768 * 1024 * 1024, 'Process-tree RSS grew by more than 768 MiB during export');
   }
   measurements.push(data);
-  assert.match(await exportField(page, '[role=timer]').textContent(), /^\d+s$/);
+  assert.match(await exportField(page, '[role=timer]').textContent(), /^(?:\d+s|\d{2}:\d{2})$/);
   if (format === 'txt') return readBomTxt(file);
   const dir = await mkdtemp(join(tmpdir(), 'esj-beta-epub-'));
   try {

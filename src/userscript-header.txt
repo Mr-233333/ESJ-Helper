@@ -40,9 +40,13 @@
  * Upstream material and versions previously released under MIT retain their
  * existing MIT license. See the upstream notice below.
  *
+ * The shared MIT terms below apply to the original script and the bundled
+ * fflate 0.8.3 (https://github.com/101arrowz/fflate).
+ *
  * The MIT License (MIT)
  *
  * Copyright (c) 2026 kaimenzzz (original script)
+ * Copyright (c) 2026 Arjun Barrett (fflate)
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal

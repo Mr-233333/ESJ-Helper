@@ -1,3 +1,4 @@
+import { checkAbort, shareRead } from '../platform/abort.js';
 import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
 import { hasMappedChapter } from '../site/mapped-text.js';
 import { getConversionTables } from './site.js';
@@ -31,25 +32,28 @@ export function classifyTextScript(text, tables) {
 
 const chapterScriptSamples = new Map();
 
-export async function detectOriginalScript(chapters, runChapterTask) {
+export async function detectOriginalScript(chapters, runChapterTask, signal) {
   try {
-    const tables = await getConversionTables();
+    const tables = await getConversionTables(signal);
+    checkAbort(signal);
     const results = await Promise.all(chapters.map(({ url }) => {
       if (new URL(url).origin !== location.origin) return 'originalUnknown';
       if (!chapterScriptSamples.has(url)) {
-        const sample = runChapterTask(() => readResponse(url, { credentials: 'same-origin' }, SAMPLE_TIMEOUT, response => response.text()))
-          .then(html => classifyChapterScript(html, tables))
-          .catch(() => {
-            chapterScriptSamples.delete(url);
-            return 'originalUnknown';
-          });
-        chapterScriptSamples.set(url, sample);
+        chapterScriptSamples.set(url, shareRead(sampleSignal => runChapterTask(async () => {
+          const html = await readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT,
+            response => response.text());
+          return classifyChapterScript(html, tables);
+        }, sampleSignal)));
       }
-      return chapterScriptSamples.get(url);
+      return chapterScriptSamples.get(url)(signal).catch(() => {
+        checkAbort(signal);
+        return 'originalUnknown';
+      });
     }));
     const detected = new Set(results.filter(result => result !== 'originalUnknown'));
     return detected.size > 1 ? 'originalMixed' : detected.values().next().value || 'originalUnknown';
   } catch {
+    checkAbort(signal);
     return 'originalUnknown';
   }
 }

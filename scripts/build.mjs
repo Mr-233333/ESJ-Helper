@@ -1,11 +1,12 @@
 import { build } from 'esbuild';
 import { readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { Script } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
-const prereleaseVersions = { '--alpha': '2.6.1-alpha.1', '--beta': '2.6.0-beta.2' };
+const prereleaseVersions = { '--alpha': '2.6.1-alpha.2', '--beta': '2.6.0-beta.2' };
 const prereleaseVersion = args.length === 1 && Object.hasOwn(prereleaseVersions, args[0]) ? prereleaseVersions[args[0]] : null;
 if (args.length && !prereleaseVersion) throw new Error('Usage: node scripts/build.mjs [--alpha|--beta]');
 
@@ -18,7 +19,22 @@ const version = prereleaseVersion ?? stableVersion;
 if (prereleaseVersion) header = header.replace(versionLine, (_, prefix) => prefix + version);
 const outfile = prereleaseVersion ? `ESJ-Helper.${args[0].slice(2)}.user.js` : 'ESJ-Helper.user.js';
 
-const fflateLicense = (await readFile(new URL('../node_modules/fflate/LICENSE', import.meta.url), 'utf8')).trim();
+const fflateLicense = await readFile(new URL('../node_modules/fflate/LICENSE', import.meta.url), 'utf8');
+const fflate = JSON.parse(await readFile(new URL('../node_modules/fflate/package.json', import.meta.url), 'utf8'));
+if (fflate.version !== '0.8.3' || fflate.license !== 'MIT' ||
+    createHash('sha256').update(fflateLicense).digest('hex') !== '0a1df3a083d0c010560aa342e87959c8c1070e6fd54545741f083f22d0c8b551') {
+  throw new Error('The pinned fflate license changed. Review the combined notices before building.');
+}
+const upstreamTerms = fflateLicense.slice(fflateLicense.indexOf('Permission is hereby granted')).replace(/\s+/g, ' ').trim();
+const upstreamCopyright = fflateLicense.match(/^Copyright .+$/m)[0];
+const repoLicense = await readFile(new URL('../LICENSE', import.meta.url), 'utf8');
+const combinedNotices = [header.replace(/^ \* ?/gm, ''), repoLicense.split('Third-party dependency: opencc-js')[0]];
+for (const notice of combinedNotices) {
+  if (!notice.includes(upstreamCopyright) || !notice.includes('Copyright (c) 2026 kaimenzzz') ||
+      notice.replace(/\s+/g, ' ').split(upstreamTerms).length !== 2) {
+    throw new Error('Expected one complete combined MIT notice for the original script and fflate');
+  }
+}
 
 const result = await build({
   absWorkingDir: root,
@@ -31,7 +47,7 @@ const result = await build({
   charset: 'utf8',
   minify: true,
   // Keep strict mode inside our own scope when a userscript manager wraps the file.
-  banner: { js: header + "\n\n/*! fflate 0.8.3\n" + fflateLicense + "\n*/\n\n(function () {\n'use strict';" },
+  banner: { js: header + "\n\n(function () {\n'use strict';" },
   footer: { js: '})();' },
   define: { __ESJ_VERSION__: JSON.stringify(version) },
   metafile: true,

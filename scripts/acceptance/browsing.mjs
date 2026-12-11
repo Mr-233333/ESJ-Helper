@@ -60,7 +60,7 @@ export async function browseCases(run, book, chapter, candidate, evidence) {
     });
   const openDuration = performance.now() - openStart;
   await run('B05', opened && (async () => {
-    await dialog.locator('fieldset:not([disabled])').waitFor({ timeout: 6_200 });
+    await dialog.locator('form:not([data-original-pending]) fieldset:not([disabled])').waitFor({ timeout: 6_200 });
     assert.equal(await dialog.locator('[name=title]').inputValue(), guestBook.title);
     assert.equal(catalog.author, guestBook.author);
     assert.equal(await dialog.locator('[name=author]').inputValue(), catalog.author);
