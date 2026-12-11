@@ -6,7 +6,7 @@
 | --- | --- |
 | 正式版 | `2.6.0`，由 [GitHub 最新正式发行](https://github.com/Mr-233333/ESJ-Helper/releases/latest)与 [Sleazy Fork](https://sleazyfork.org/scripts/606727)分发。 |
 | Beta | `2.6.0-beta.2`，[GitHub 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.6.0-beta.2) · [安装脚本](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.6.0-beta.2/ESJ-Helper.beta.user.js)。 |
-| Alpha | 当前开发候选为 `2.6.1-alpha.1`，[从 dev 获取 Alpha 候选脚本](../ESJ-Helper.alpha.user.js)。 |
+| Alpha | 当前开发候选为 `2.6.1-alpha.2`，[从 dev 获取 Alpha 候选脚本](../ESJ-Helper.alpha.user.js)。 |
 
 更新本表时，以 GitHub 已发布的标签及文件为准。正式版关注 [main 的脚本元数据](https://github.com/Mr-233333/ESJ-Helper/blob/main/src/userscript-header.txt)，开发分支的正式构建声明可能仍来自该分支的基准。脚本内「检查更新」使用 [updates.js](../src/updates.js) 查询 Sleazy Fork 正式版元数据。Beta 由 GitHub 的预发布附件分发。
 
