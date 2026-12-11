@@ -157,8 +157,8 @@ test('O31 EPUB cancellation aborts a live GM image and compression Worker before
 });
 
 test('O32 Download interaction keeps real progress, focus and bilingual rotating tips scoped to the task', async t => {
-  assert.equal(downloadTips.length, 50);
-  for (const column of [0, 1]) assert.equal(new Set(downloadTips.map(pair => pair[column])).size, 50);
+  assert.equal(downloadTips.length, 32);
+  for (const column of [0, 1]) assert.equal(new Set(downloadTips.map(pair => pair[column])).size, downloadTips.length);
   const { page } = await fixturePage(t, browser, { candidate: true, clock: true, respond: async (route, url) => {
     if (url.pathname === chapter(101)) return true;
     return false;

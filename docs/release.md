@@ -5,8 +5,8 @@
 | 渠道 | 当前入口 |
 | --- | --- |
 | 正式版 | `2.6.0`，由 [GitHub 最新正式发行](https://github.com/Mr-233333/ESJ-Helper/releases/latest)与 [Sleazy Fork](https://sleazyfork.org/scripts/606727)分发。 |
-| Beta | `2.6.0-beta.2`，[GitHub 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.6.0-beta.2) · [安装脚本](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.6.0-beta.2/ESJ-Helper.beta.user.js)。 |
-| Alpha | 当前开发候选为 `2.6.1-alpha.2`，[从 dev 获取 Alpha 候选脚本](../ESJ-Helper.alpha.user.js)。 |
+| Beta | `2.6.1-beta.1`，[GitHub 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.6.1-beta.1) · [安装脚本](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.6.1-beta.1/ESJ-Helper.beta.user.js)。 |
+| Alpha | 当前开发候选为 `2.6.1-alpha.2`，[安装已验收的 Alpha 候选](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/987c12cc717b438f84b491e8b103c19937fc5bf8/ESJ-Helper.alpha.user.js)。 |
 
 更新本表时，以 GitHub 已发布的标签及文件为准。正式版关注 [main 的脚本元数据](https://github.com/Mr-233333/ESJ-Helper/blob/main/src/userscript-header.txt)，开发分支的正式构建声明可能仍来自该分支的基准。脚本内「检查更新」使用 [updates.js](../src/updates.js) 查询 Sleazy Fork 正式版元数据。Beta 由 GitHub 的预发布附件分发。
 
@@ -15,7 +15,7 @@
 | 层级 | 晋升与交付 |
 | --- | --- |
 | Alpha | 在 `dev` 保留确认过的实际候选及构建结果，完成 [Alpha 验收](quality/alpha.md)。需要对照安装时引用候选提交的固定文件。 |
-| Beta | 使用已验收的开发候选更新 Beta 声明与分支文档，并重建 Beta 脚本。若是纯版本晋升，先核对归一化版本字符串后的脚本与 Alpha 逐字节一致，再用 `candidate=beta` 运行完整 [Beta 验收](quality/beta.md)。 |
+| Beta | 使用已验收的开发候选更新 Beta 声明与分支文档，并重建 Beta 脚本。若是纯版本晋升，先核对归一化版本字符串后的脚本与 Alpha 逐字节一致。若晋升时还有改动，先核对实际变更范围。对最终提交使用 `candidate=beta` 运行完整 [Beta 验收](quality/beta.md)。 |
 | 正式版 | 按授权从已认可的标签或独立发布分支准备正式构建。审查差异，避免带入后续开发改动。正式发布要求 [Stable 自动化验收](quality/stable.md)通过，由维护者对该候选人工确认。 |
 
 [构建命令](../DEVELOPMENT.md#环境与构建)只用于所选的版本。保留候选提交、验证过的产物及其 SHA-256。必测项失败、受阻或缺失时暂停发行。已有分支、标签与发行记录按任务授权处理。

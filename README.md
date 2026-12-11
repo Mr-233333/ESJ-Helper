@@ -29,6 +29,8 @@
 
 ## 🧭 安装与使用
 
+通过 GitHub 可[安装 Beta 2.6.1-beta.1](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.6.1-beta.1/ESJ-Helper.beta.user.js)。
+
 1. 从 [Sleazy Fork](https://sleazyfork.org/zh-CN/scripts/606727) 安装脚本，并在浏览器中登录 ESJ Zone。
 2. 打开 `esjzone.one` 或 `esjzone.cc`（支持带或不带 `www`）上的小说详情页，点击书籍操作栏里的 **下载／下載**。
 3. 确认书名、作者、章节范围和简繁设置，再选择 **导出 TXT** 或 **导出 EPUB**。
