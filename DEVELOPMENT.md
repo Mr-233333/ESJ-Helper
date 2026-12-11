@@ -13,7 +13,50 @@ maintainer_id="$(gh api user --jq 'select(.login == "Mr-233333") | .id')" &&
   git config --local user.email "${maintainer_id}+Mr-233333@users.noreply.github.com"
 ```
 
-提交前执行 `git var GIT_AUTHOR_IDENT` 和 `git var GIT_COMMITTER_IDENT`，确认两者均使用 `Mr-233333` 和对应的 noreply 邮箱。若身份不符，检查仓库配置和环境变量中的覆盖值。推送后在 GitHub 提交页确认归属。自动化工作流继续使用各自配置的机器人身份。
+本地 Git 配置帮助核对作者身份。维护者正式提交使用以下方式取得 GitHub 验证签名。自动化工作流继续使用各自配置的机器人身份。
+
+### GitHub 自动签名
+
+用 `Mr-233333` 登录 GitHub 网页提交，或用同一账号通过 GraphQL `createCommitOnBranch` 提交。在历史 Verified 提交中，`Mr-233333` 是作者，`GitHub`（`web-flow`）是签名提交者。多文件更新可暂存后用以下示例创建签名提交。示例支持普通文件、二进制及删除，发布用主分支按授权快进到同一已验证提交。
+
+```bash
+set -euo pipefail
+test "$(gh api user --jq .login)" = Mr-233333
+git diff --cached --check
+expected_tree="$(git write-tree)"
+commit_sha="$(python3 - <<'PYTHON' | gh api graphql --input - --jq '.data.createCommitOnBranch.commit.oid'
+import base64
+import json
+from subprocess import check_output
+
+def git(*args):
+    return check_output(["git", *args])
+
+def paths(change):
+    return git("diff", "--cached", "--no-renames", f"--diff-filter={change}",
+               "--name-only", "-z").decode().strip("\0").split("\0")
+
+additions = [{"path": path, "contents": base64.b64encode(git("show", ":" + path)).decode()}
+             for path in paths("AM") if path]
+deletions = [{"path": path} for path in paths("D") if path]
+assert additions or deletions, "Stage the intended commit first"
+print(json.dumps({
+    "query": "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+    "variables": {"input": {
+        "branch": {"repositoryNameWithOwner": "Mr-233333/ESJ-Helper", "branchName": "dev"},
+        "expectedHeadOid": git("rev-parse", "HEAD").decode().strip(),
+        "message": {"headline": "Describe the update"},
+        "fileChanges": {"additions": additions, "deletions": deletions},
+    }},
+}))
+PYTHON
+)"
+gh api "repos/Mr-233333/ESJ-Helper/commits/$commit_sha" | jq -e --arg tree "$expected_tree" '
+  .author.login == "Mr-233333" and .commit.verification.verified == true and .commit.tree.sha == $tree
+'
+```
+
+`expectedHeadOid` 须等于目标分支的当前父提交。分支已经推进时先同步并复核暂存内容。签名和文件树检查通过后，获取远端提交并将本地分支快进到该提交。签名未通过时暂停发行，保留已发布的标签和历史验收记录。
 
 ## 环境与构建
 

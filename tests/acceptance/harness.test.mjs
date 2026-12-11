@@ -4,11 +4,11 @@ import { runInNewContext } from 'node:vm';
 import { acceptanceCases, advisoryCaseIds } from '../../scripts/acceptance/cases.mjs';
 import { validateBetaBundle } from '../../scripts/acceptance/beta-contract.mjs';
 import { betaOfflineCases } from '../../scripts/acceptance/beta-offline-cases.mjs';
-import { dispatchCircle } from '../../scripts/acceptance/circle-dispatch.mjs';
+import { dispatchCircle, publicCircleDispatch } from '../../scripts/acceptance/circle-dispatch.mjs';
 import { installGmRequest, registerImageBridge } from '../../scripts/acceptance/cover.mjs';
 import { guestBook, guestHost } from '../../scripts/acceptance/mirrors.mjs';
 import { homepage } from '../../scripts/acceptance/network.mjs';
-import { validateReport } from '../../scripts/acceptance/report-contract.mjs';
+import { circleRunFingerprint, validateCircleRun, validateReport } from '../../scripts/acceptance/report-contract.mjs';
 import { stableOnlineCases } from '../../scripts/acceptance/stable-cases.mjs';
 import { deferredReleaseChecks, validateStableChecks } from '../../scripts/acceptance/stable-contract.mjs';
 
@@ -116,7 +116,7 @@ const report = () => ({
   durationMs: 1, startedAt: '2026-01-01', finishedAt: '2026-01-02', conclusion: 'PASS',
   checks: acceptanceCases['site-online'].map(id => ({ id, required: !advisoryCaseIds.includes(id), status: 'PASS', durationMs: 0 })),
   candidate: { file: 'ESJ-Helper.alpha.user.js', version: versions.alpha, sha256: candidateSha },
-  circleRun: { pipelineId: pipeline, workflowId: workflow, jobNumber: 1 },
+  circleRun: { fingerprint: circleRunFingerprint({ pipelineId: pipeline, workflowId: workflow, jobNumber: 1 }) },
 });
 
 test('Report rejects schema, identity, missing and duplicate required checks', () => {
@@ -165,7 +165,10 @@ function mockCircle(variant = '') {
     if (url.hostname === 'signed.s3.amazonaws.com') {
       assert(!options.headers['Circle-Token']);
       const part = report();
-      if (variant === 'artifact-mismatch') part.circleRun.jobNumber = 2;
+      Object.assign(part.circleRun, { pipelineId: pipeline, workflowId: workflow, jobNumber: 1 });
+      if (variant === 'artifact-mismatch') {
+        part.circleRun.fingerprint = circleRunFingerprint({ pipelineId: pipeline, workflowId: workflow, jobNumber: 2 });
+      }
       return variant === 'bad-json' ? new Response('{') : Response.json(part);
     }
     if (url.hostname === 'output.circle-artifacts.com') {
@@ -215,6 +218,26 @@ test('Relay triggers once, polls status and verifies a redirected artifact witho
   assert.equal(result.conclusion, 'PASS');
   assert.equal(mock.triggers(), 1);
   assert.equal(mock.remote.jobNumber, 1);
+  const metadata = publicCircleDispatch({
+    ...mock.remote,
+    jobId,
+    jobUrl: 'https://private.example/job',
+  });
+  validateCircleRun(result, metadata.fingerprint);
+  assert.equal(metadata.status, 'success');
+  assert.equal(metadata.jobStatus, 'success');
+  for (const field of ['pipelineId', 'workflowId', 'jobId', 'jobNumber', 'jobUrl']) {
+    assert(!Object.hasOwn(metadata, field));
+    assert(!Object.hasOwn(result.circleRun, field));
+  }
+});
+
+test('CircleCI proof binds the pipeline, workflow and job number', () => {
+  const run = { pipelineId: pipeline, workflowId: workflow, jobNumber: 1 };
+  assert.doesNotThrow(() => validateCircleRun(report(), circleRunFingerprint(run)));
+  for (const change of [{ pipelineId: jobId }, { workflowId: jobId }, { jobNumber: 2 }, { jobNumber: 0 }]) {
+    assert.throws(() => validateCircleRun(report(), circleRunFingerprint({ ...run, ...change })), /identity/);
+  }
 });
 
 test('Relay permits a short registration delay without a second trigger', async () => {

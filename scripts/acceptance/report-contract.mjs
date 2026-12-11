@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { acceptanceCases, advisoryCaseIds, allCaseIds, missingCases } from './cases.mjs';
 
 export const schemaVersion = 8;
@@ -49,8 +50,13 @@ export function validateCandidate(candidate, version, sha, required, role = 'alp
   }
 }
 
-export function validateCircleRun(part, remote) {
-  for (const key of ['pipelineId', 'workflowId', 'jobNumber']) {
-    assert(remote?.[key] && part.circleRun?.[key] === remote[key], 'CircleCI artifact run identity mismatch: ' + key);
-  }
+export function circleRunFingerprint({ pipelineId, workflowId, jobNumber }) {
+  const id = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  if (!id.test(pipelineId ?? '') || !id.test(workflowId ?? '') || !Number.isSafeInteger(jobNumber) || jobNumber <= 0) return null;
+  return createHash('sha256').update(JSON.stringify([pipelineId, workflowId, jobNumber])).digest('hex');
+}
+
+export function validateCircleRun(part, fingerprint) {
+  assert(/^[a-f0-9]{64}$/.test(fingerprint ?? '') && part.circleRun?.fingerprint === fingerprint,
+    'CircleCI artifact run identity mismatch');
 }

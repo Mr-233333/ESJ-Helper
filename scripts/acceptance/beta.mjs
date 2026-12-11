@@ -91,7 +91,7 @@ function summary() {
     const result = validateBetaBundle(bundle, { mode: name === 'OFFLINE' ? 'offline' : 'online', git, versions, role, sha, platform });
     assert.equal(process.env['ESJ_' + name + '_RESULT'], result === 'PASS' ? 'success' : 'failure');
   }
-  if (remote) validateCircleRun(online.alpha, JSON.parse(process.env.ESJ_CIRCLE_RUN));
+  if (remote) validateCircleRun(online.alpha, JSON.parse(process.env.ESJ_CIRCLE_RUN).fingerprint);
   report.candidate = online.candidate;
   report.extensions = { offline: offline.extended, online: online.extended };
   report.elapsed = { offlineMs: offline.durationMs, onlineMs: online.durationMs };

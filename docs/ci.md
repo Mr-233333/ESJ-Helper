@@ -20,9 +20,15 @@ gh workflow run stable-acceptance.yml --ref dev -f online_platform=github
 
 ### CircleCI 调度
 
-手动触发时把 `online_platform` 设为 `circleci`。GitHub 的调度步骤使用 Secret `CIRCLECI_TOKEN` 和 Variables `CIRCLECI_PROJECT_SLUG`、`CIRCLECI_PIPELINE_ID` 发起一次调用，默认每 8 秒查询一次。`404` 在 Workflow 尚未登记时最多容许五次，继续等待同一 Pipeline。报告绑定 Pipeline、Workflow 和 Job 的身份，并确认远端 checkout 的提交。下载报告经 HTTPS 可信重定向，认证头限于初始受信地址。
+手动触发时把 `online_platform` 设为 `circleci`。GitHub 调度使用 `CIRCLECI_TOKEN`、`CIRCLECI_PROJECT_SLUG` 和 `CIRCLECI_PIPELINE_ID` 发起一次调用，默认每 8 秒查询一次。`404` 在 Workflow 尚未登记时最多容许五次，继续等待同一 Pipeline。调度器仍逐项校验远端项目、Pipeline、Workflow、Job 与 checkout 提交。报告使用 Pipeline ID、Workflow ID 和 Job 编号计算的 SHA-256 指纹绑定远端运行，汇总继续比对同一指纹。下载报告经 HTTPS 可信重定向，认证头限于初始受信地址。
 
 在 [CircleCI 配置](../.circleci/config.yml)中，`online_acceptance=true` 对应 Alpha，`beta_acceptance=alpha` 或 `beta` 对应不同候选的 Beta，`stable_acceptance=true` 对应 Stable。保持单选，直接调度的 CircleCI Job 只产出在线部分。完整结论以 GitHub 汇总为准。超时或取消时调度器会尝试停止已登记且仍在运行的远端 Workflow。遇到鉴权问题，请在仓库界面核对 Secret 和 Variables 的配置与权限。
+
+### 公开 CI 隐私
+
+- README、维护文档及公开证据链接到 GitHub Actions 汇总。CircleCI 的工作区链接、组织和项目标识、原始运行 ID 与签名下载链接留在内部调度，不写入公开日志、报告或附件。公开诊断只记录所需的状态、耗时、运行指纹和失败原因。
+- GitHub 调度优先从同名 Secrets 读取 `CIRCLECI_PROJECT_SLUG` 和 `CIRCLECI_PIPELINE_ID`，`CIRCLECI_TOKEN` 也来自 Secrets。既有 Variables 兼容读取可维持已配置的项目。GitHub 在调度脚本启动前可能展示 Variables 环境行，仓库管理员应将这两项值转入同名 Secrets，让 Runner 从首条日志自动掩码。
+- 排查须在有权限的项目查看详细远端记录。引用历史验收时使用公开汇总链接，避免转录日志里的内部标识。
 
 ## 本地环境
 

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { declaredVersions } from './build.mjs';
-import { validateCandidate, validateCircleRun, validateReport } from './report-contract.mjs';
+import { circleRunFingerprint, validateCandidate, validateCircleRun, validateReport } from './report-contract.mjs';
 import { validateBetaBundle } from './beta-contract.mjs';
 import { candidateRole } from './candidate.mjs';
 
@@ -98,9 +98,8 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
     });
     requireCondition(uuid.test(pipeline.id ?? ''), 'CircleCI did not return a valid Pipeline run ID');
     remote.pipelineId = pipeline.id;
-    if (Number.isSafeInteger(pipeline.number)) remote.pipelineNumber = pipeline.number;
     const triggeredAt = performance.now();
-    console.log('CircleCI triggered pipeline ' + remote.pipelineId);
+    console.log('CircleCI pipeline triggered');
     let registrationPolls = 0;
     while (!signal.aborted) {
       const awaitRegistration = !workflow && registrationPolls++ < 5;
@@ -116,8 +115,7 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
       if (workflow) {
         requireCondition(uuid.test(workflow.id ?? '') && workflow.pipeline_id === pipeline.id, 'CircleCI workflow belongs to a different pipeline');
         remote.workflowId = workflow.id;
-        remote.workflowUrl = 'https://app.circleci.com/workflow/' + workflow.id;
-        remote.status = workflow.status;
+        if (waiting.has(workflow.status) || finished.has(workflow.status)) remote.status = workflow.status;
         if (!waiting.has(workflow.status)) break;
       } else {
         const current = await call('CircleCI pipeline status', '/pipeline/' + pipeline.id, { awaitRegistration });
@@ -142,17 +140,9 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
       job.pipeline_id === pipeline.id && job.workflow_id === workflow.id &&
       job.name === 'online-acceptance' && job.job_number === listed.job_number &&
       Number.isSafeInteger(job.job_number) && job.job_number > 0, 'CircleCI job identity mismatch');
-    requireCondition(['success', 'failed'].includes(job.status), 'CircleCI acceptance job ended with status ' + job.status);
-    remote.jobId = job.id;
+    requireCondition(['success', 'failed'].includes(job.status), 'CircleCI acceptance job did not reach success or failure');
     remote.jobNumber = job.job_number;
-    const number = remote.pipelineNumber ?? workflow.pipeline_number;
-    if (Number.isSafeInteger(number)) {
-      remote.pipelineUrl = 'https://app.circleci.com/pipelines/' + slug + '/' + number;
-      remote.jobUrl = remote.pipelineUrl + '/workflows/' + workflow.id + '/jobs/' + job.job_number;
-    }
     remote.jobStatus = job.status;
-    if (Number.isFinite(Date.parse(job.started_at))) remote.jobStartedAt = job.started_at;
-    if (Number.isFinite(Date.parse(job.stopped_at))) remote.jobFinishedAt = job.stopped_at;
     const files = await call('CircleCI artifact listing', projectPath + '/' + job.job_number + '/artifacts');
     const reports = files.items.filter(file => file.path === workflowName + '.json');
     requireCondition(reports.length === 1, 'CircleCI report artifact is missing or duplicated');
@@ -160,10 +150,14 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
     const identity = { git, versions, platform: 'CircleCI' };
     const result = extended ? validateBetaBundle(report, { ...identity, mode: 'online', role, sha: candidateSha })
       : validateReport(report, { ...identity, mode: 'site-online' });
-    validateCircleRun(extended ? report.alpha : report, remote);
+    const fingerprint = circleRunFingerprint(remote);
+    const alpha = extended ? report.alpha : report;
+    validateCircleRun(alpha, fingerprint);
     if (!extended) validateCandidate(report.candidate, versions.alpha, candidateSha, result === 'PASS');
     requireCondition(job.status === (result === 'PASS' ? 'success' : 'failed'), 'CircleCI job status disagrees with report conclusion');
-    console.log('CircleCI acceptance report verified for ' + remote.workflowId + ', job ' + remote.jobNumber);
+    alpha.circleRun = { fingerprint };
+    remote.fingerprint = fingerprint;
+    console.log('CircleCI acceptance report identity verified');
     return report;
   } finally {
     if (signal.aborted && remote.workflowId && waiting.has(workflow?.status)) {
@@ -171,6 +165,11 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
       catch { remote.cleanup = 'CircleCI did not confirm cancellation'; }
     }
   }
+}
+
+export function publicCircleDispatch(remote) {
+  const { authenticated, fingerprint, status, jobStatus, durationMs, remoteWaitMs, registration404s, cleanup, error } = remote;
+  return { authenticated, fingerprint, status, jobStatus, durationMs, remoteWaitMs, registration404s, cleanup, error };
 }
 
 async function main() {
@@ -204,8 +203,9 @@ async function main() {
     process.exitCode = 1;
   } finally {
     remote.durationMs = Math.round(performance.now() - start);
-    if (output) writeFileSync(join(dirname(output), suite + '-circle-dispatch.json'), JSON.stringify(remote, null, 2) + '\n');
-    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'remote=' + JSON.stringify(remote) + '\n');
+    const dispatch = publicCircleDispatch(remote);
+    if (output) writeFileSync(join(dirname(output), suite + '-circle-dispatch.json'), JSON.stringify(dispatch, null, 2) + '\n');
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'remote=' + JSON.stringify(dispatch) + '\n');
   }
 }
 

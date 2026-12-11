@@ -122,7 +122,7 @@
 
 <p align="center">
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions"><img src="assets/badges/github-actions.png" width="44%" alt="Tested on GitHub Actions"></a>
-  <a href="https://app.circleci.com/workflow/0a1de420-f258-4148-b1f0-51da5b86eabf"><img src="assets/badges/circleci.png" width="44%" alt="Verified on CircleCI"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48560278651"><img src="assets/badges/circleci.png" width="44%" alt="Verified on CircleCI"></a>
 </p>
 <p align="center">
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48503350699"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>

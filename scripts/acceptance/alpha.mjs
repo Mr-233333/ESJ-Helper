@@ -7,7 +7,7 @@ import { checkBuilds, declaredVersions, git } from './build.mjs';
 import { checkNetwork } from './network.mjs';
 import { checkOffline } from './offline.mjs';
 import { checkOnline } from './online.mjs';
-import { assertCases, conclusion, schemaVersion, statuses, validateCandidate, validateCircleRun, validateReport } from './report-contract.mjs';
+import { assertCases, circleRunFingerprint, conclusion, schemaVersion, statuses, validateCandidate, validateCircleRun, validateReport } from './report-contract.mjs';
 import { inspectOnlineQuality } from './file-quality.mjs';
 import { acceptanceCases, allCaseIds, qualityCases } from './cases.mjs';
 import { candidateRole } from './candidate.mjs';
@@ -28,8 +28,11 @@ const report = {
   level: 'alpha',
   mode: args[0]?.slice(2) ?? 'all',
   startedAt: new Date().toISOString(),
-  circleRun: process.env.CIRCLECI === 'true' ? { pipelineId: process.env.ESJ_CIRCLE_PIPELINE_ID,
-    workflowId: process.env.CIRCLE_WORKFLOW_ID, jobNumber: Number(process.env.CIRCLE_BUILD_NUM) } : undefined,
+  circleRun: process.env.CIRCLECI === 'true' ? { fingerprint: circleRunFingerprint({
+    pipelineId: process.env.ESJ_CIRCLE_PIPELINE_ID,
+    workflowId: process.env.CIRCLE_WORKFLOW_ID,
+    jobNumber: Number(process.env.CIRCLE_BUILD_NUM),
+  }) } : undefined,
   runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT) || null,
   git: { branch: null, sha: null },
   versions: {},
@@ -91,7 +94,7 @@ async function combineReports() {
         platform: name === 'online' ? onlinePlatform : 'GitHub Actions' });
       const { startedAt, finishedAt, durationMs, runAttempt } = part;
       if (name === 'online') {
-        if (circle) validateCircleRun(part, report.circleDispatch);
+        if (circle) validateCircleRun(part, report.circleDispatch?.fingerprint);
         const role = candidateRole();
         validateCandidate(part.candidate, report.versions[role], report.artifacts[role]?.sha256, status === 'PASS', role);
         report.candidate = part.candidate;
@@ -169,8 +172,6 @@ function summary() {
     ...jobs,
     '- CI platform: ' + cell(env.executionPlatform),
     ...(report.circleDispatch ? [
-      '- CircleCI workflow: ' + cell(report.circleDispatch.workflowUrl),
-      '- CircleCI job: ' + cell(report.circleDispatch.jobUrl),
       '- CircleCI relay: ' + cell(report.circleDispatch.durationMs) + ' ms · ' + cell(report.circleDispatch.error ?? report.circleDispatch.status),
     ] : []),
     '', '| Stage | Expected | PASS | FAIL | BLOCKED | SKIP | Missing | Case time (ms) |',

@@ -163,11 +163,15 @@ jobs:
           ESJ_CIRCLE_SUITE: stable
           ESJ_CANDIDATE_SHA: ${{ fromJSON(needs.build.outputs.report).artifacts.stable.sha256 }}
           CIRCLECI_TOKEN: ${{ secrets.CIRCLECI_TOKEN }}
-          CIRCLECI_PROJECT_SLUG: ${{ vars.CIRCLECI_PROJECT_SLUG }}
-          CIRCLECI_PIPELINE_ID: ${{ vars.CIRCLECI_PIPELINE_ID }}
+          CIRCLECI_PROJECT_SLUG: ${{ secrets.CIRCLECI_PROJECT_SLUG || vars.CIRCLECI_PROJECT_SLUG }}
+          CIRCLECI_PIPELINE_ID: ${{ secrets.CIRCLECI_PIPELINE_ID || vars.CIRCLECI_PIPELINE_ID }}
           ESJ_CIRCLE_REPORT: ${{ runner.temp }}/stable-online.json
-        run: node scripts/acceptance/circle-dispatch.mjs
-      - name: Upload original report and relay metadata
+        run: |
+          for value in "$CIRCLECI_PROJECT_SLUG" "$CIRCLECI_PIPELINE_ID"; do
+            if [[ -n "$value" ]]; then printf '::add-mask::%s\n' "$value"; fi
+          done
+          node scripts/acceptance/circle-dispatch.mjs
+      - name: Upload acceptance report and public relay metadata
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

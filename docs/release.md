@@ -20,6 +20,17 @@
 
 [构建命令](../DEVELOPMENT.md#环境与构建)只用于所选的版本。保留候选提交、验证过的产物及其 SHA-256。必测项失败、受阻或缺失时暂停发行。已有分支、标签与发行记录按任务授权处理。
 
+### 发布前签名核对
+
+按[开发指南](../DEVELOPMENT.md#github-自动签名)由 GitHub 自动签名。固定最终候选后，在上传附件、创建发布标签或推进正式分支之前核对提交。以下命令使用验收对应的完整提交 SHA。
+
+```sh
+gh api "repos/Mr-233333/ESJ-Helper/commits/$candidate_sha" |
+  jq -e '.author.login == "Mr-233333" and .commit.verification.verified == true'
+```
+
+作者、签名或查询结果有误时暂停发布。已发行的标签与原验收记录按当时的提交保留。
+
 ### 正式版发布许可
 
 从通过的 Stable 运行下载 `stable-acceptance.json`。确认提交、候选 SHA-256、变更和限制后，由维护者记录确认并执行只读准入检查：
@@ -32,7 +43,7 @@ node scripts/acceptance/stable-release.mjs preflight stable-acceptance.json --ma
 
 ## 创建发行
 
-1. 固定候选提交，按[提交身份](../DEVELOPMENT.md#提交身份)核对维护者提交的归属。确认标签指向该提交，检查版本声明、构建文件、验收中使用的版本与界面显示一致。
+1. 固定候选提交，按[发布前签名核对](#发布前签名核对)验证作者及 GitHub 签名。确认标签指向该提交，检查版本声明、构建文件、验收中使用的版本与界面显示一致。
 2. 发布草稿中上传通过验收的文件。以验收报告及本地构建核对文件名、大小和 SHA-256，取得一致结果后再公开。若上传受阻，保持草稿并核对实际附件状态。
 3. Beta 选择 GitHub Pre-release，Latest 继续指向正式版。发布 Beta 时更新本页的 Beta 安装入口，正式版分支、正式版徽章及 Sleazy Fork 渠道按正式发布授权维护。
 4. 正式发布更新获授权的 `main`，使正式脚本、两份 README 的徽章链接、缓存参数和更新日志对应同一版本。按发布范围验证 Sleazy Fork 实际提供的版本及更新查询。
@@ -51,7 +62,7 @@ Beta 流程的已完成示例见 [Beta.2 发布验收](https://github.com/Mr-233
 本地发行工具上传失败时，保留已核对的草稿，用临时 GitHub Actions 工作流上传已验收附件。
 
 1. 从已验收提交建立临时发布分支。将工作流限制为该分支上上传文件变更触发，检出验收报告中的完整提交 SHA，关闭 checkout 持久凭据。上传文件直接取自该提交。
-2. 工作流使用最小的 `contents: write`，以 `GH_TOKEN: ${{ github.token }}` 调用 GitHub CLI。上传前核对文件名、版本、大小及 SHA-256，并确认发行 ID、标签、目标提交和草稿类型。
+2. 工作流使用最小的 `contents: write`，以 `GH_TOKEN: ${{ github.token }}` 调用 GitHub CLI。上传前核对提交签名、文件名、版本、大小及 SHA-256，并确认发行 ID、标签、目标提交和草稿类型。
 3. 用 `gh release upload` 把文件上传到已有草稿。在 GitHub API 核对附件状态为 `uploaded`，文件大小和 `digest` 与验收一致。若已有同名附件，先比对摘要，遇到不一致暂停发行。
 4. 核对成功后按正常流程公开发行并执行发布后核对。删除远端临时分支，保留运行链接供追溯。临时工作流只存在于临时分支。
 
