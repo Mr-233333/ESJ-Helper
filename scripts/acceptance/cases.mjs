@@ -42,7 +42,7 @@ export function missingCases(expected, entries) {
 }
 
 export const buildCaseIds = [
-  'A01', 'A02', 'A03', 'A11', 'A12', 'A21', 'A22', 'A23', 'A31', 'A32', 'A33', 'A40', 'A41',
+  'A01', 'A02', 'A03', 'A11', 'A12', 'A21', 'A22', 'A23', 'A31', 'A32', 'A33', 'A40', 'A41', 'A42',
 ];
 export const networkCaseIds = ['N01', 'N03', 'N04', 'N05', 'N06', 'N07'];
 export const advisoryCaseIds = ['N01'];

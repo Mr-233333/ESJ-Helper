@@ -74,6 +74,6 @@ GitHub 缓存按根目录或测试锁文件区分 npm 依赖，浏览器缓存�
 ## 报告与故障排查
 
 1. **先看统一结果。** 在 GitHub 查看 Unified acceptance result 及 `alpha-acceptance-report`、`beta-acceptance-report` 或 `stable-acceptance-report`。核对[状态规则](quality/README.md#状态与判定)和候选版本、分支、提交、角色、SHA-256。汇总验证各部分报告的模式、平台、结论、预期用例和必测标志。Beta 与 Stable 另核对扩展用例和 EPUBCheck 结果。Stable 还记录徽章身份以及延期到公开发行后的检查。CircleCI 另核对远端运行身份。
-2. **定位到出错的 Job。** 构建失败先看锁定环境、产物写入范围和 A41。离线失败按 O 或 BO 编号复现。线上受阻查看 `alpha-online-report`、`beta-online-report`、`stable-online-report` 或相应的 `*-circleci-report`，核对预检阶段、HTTP 状态、最终地址、镜像及失败理由。特定 Job 重跑后，汇总会校对保留报告的身份及尝试编号。
+2. **定位到出错的 Job。** 构建失败先看锁定环境及产物写入范围。A41 核对仓库的 Alpha 文件，A42 核对实际隔离候选及正式版徽章。离线失败按 O 或 BO 编号复现。线上受阻查看 `alpha-online-report`、`beta-online-report`、`stable-online-report` 或相应的 `*-circleci-report`，核对预检阶段、HTTP 状态、最终地址、镜像及失败理由。特定 Job 重跑后，汇总会校对保留报告的身份及尝试编号。
 3. **区分文件与工具错误。** EPUBCheck 有错误、警告或不一致报告均阻断。缺少 Java、工具超时或无结构化输出时处理环境。出版物不合规时按内部路径、行列与错误号定位，修正并重新用候选导出。校验同时检查进程退出码与结构化计数。
 4. **本地补充证据。** `ESJ_ACCEPTANCE_REPORT` 可指定本地 JSON 路径。Alpha 另可用 `ESJ_BROWSER_DIAGNOSTICS` 在本地写截图和诊断 JSON，排查后按公开信息规则处理。CI 的 GitHub 报告附件工作流保留 14 天，真实 TXT、EPUB 和截图均不上载。历史通过证据优先引用既有 CI 运行或提交。

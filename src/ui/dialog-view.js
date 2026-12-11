@@ -114,29 +114,16 @@ export function createDialogView(actions) {
       .esj-progress-track {
         height: 8px; margin-bottom: 10px; border-radius: 8px; background: #e8ebe8; position: relative; overflow: hidden;
       }
-      .esj-progress-track > span {
-        position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: #4f755d;
-        transition: transform 200ms ease, opacity 180ms ease;
-      }
-      .esj-progress-value {
-        width: 100%; transform-origin: left; transform: scaleX(var(--esj-progress, 0));
-      }
-      .esj-progress-track[data-paused] > span { transition: none; }
-      .esj-progress-slide { width: 30%; opacity: 0; }
-      .esj-progress-track[data-indeterminate] .esj-progress-value { opacity: 0; }
-      .esj-progress-track[data-indeterminate] .esj-progress-slide { opacity: 1; }
-      .esj-progress-track[data-indeterminate]:not([data-paused]) .esj-progress-slide {
-        animation: esj-progress-sweep 1.6s ease-in-out infinite;
-      }
-      @keyframes esj-progress-sweep {
-        0%, 100% { transform: translateX(0); }
-        50% { transform: translateX(233.333%); }
+      .esj-progress-capsule {
+        position: absolute; inset: 0 auto 0 0; width: 30%;
+        border-radius: inherit; background: #4f755d;
       }
       .esj-progress-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .esj-progress-actions button {
         min-height: 36px; padding: 5px 10px; border: 1px solid #d6d6d6; border-radius: 9px;
         background: #fff; color: #46564c; font-size: 14px; cursor: pointer;
       }
+      .esj-progress-actions [data-cancel-download] { border-color: #c75151; color: #c75151; }
       .esj-tip {
         display: flex; justify-content: center; align-items: center; gap: 6px;
         margin: 0; padding-top: 8px; text-align: center; color: #586e60; font-size: 13px;
@@ -159,8 +146,8 @@ export function createDialogView(actions) {
         to { background-position: 0% 0; }
       }
       @media (prefers-reduced-motion: reduce) {
-        .esj-motion, .esj-motion[data-expanded], .esj-progress-track > span, .esj-tip { transition: none; }
-        .esj-progress-track[data-indeterminate] .esj-progress-slide, .esj-tip[data-animating] span { animation: none !important; }
+        .esj-motion, .esj-motion[data-expanded], .esj-tip { transition: none; }
+        .esj-tip[data-animating] span { animation: none !important; }
         .esj-tip[data-animating] span { color: inherit; }
       }
       .esj-status[data-error] { color: #a43131; }
@@ -260,7 +247,7 @@ export function createDialogView(actions) {
             <div class="esj-progress-box">
               <div class="esj-motion esj-track-motion" inert aria-hidden="true"><div>
                 <div class="esj-progress-track" role="progressbar" aria-labelledby="esj-export-status">
-                  <span class="esj-progress-value"></span><span class="esj-progress-slide"></span>
+                  <span class="esj-progress-capsule"></span>
                 </div>
               </div></div>
               <div class="esj-progress-actions">

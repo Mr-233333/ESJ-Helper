@@ -1,3 +1,4 @@
+import { createDownloadProgress } from './download-progress.js';
 import { createDownloadTips } from './download-tips.js';
 import { checkAbort } from '../platform/abort.js';
 import { createDialogView, setExpanded } from './dialog-view.js';
@@ -41,6 +42,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   const options = form.querySelector('.esj-options');
   const progressArea = form.querySelector('.esj-progress-area');
   const track = form.querySelector('.esj-progress-track');
+  const progressMotion = createDownloadProgress(track.firstElementChild);
   const trackMotion = track.closest('.esj-track-motion');
   const tipMotion = form.querySelector('.esj-tip-motion');
   const cancelDownload = form.querySelector('[data-cancel-download]');
@@ -325,9 +327,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     if (!latestProgress) return;
     const { done, total, name } = latestProgress;
     setStatus(() => text(name, done, total));
-    track.toggleAttribute('data-indeterminate', !total || !done);
+    progressMotion.update(done, total, name);
     if (total) {
-      track.style.setProperty('--esj-progress', done / total);
       track.setAttribute('aria-valuemax', total);
       track.setAttribute('aria-valuenow', done);
     } else {
@@ -342,10 +343,9 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   }
 
   function syncProgressMotion() {
-    track.toggleAttribute('data-paused', document.hidden || task?.controller.signal.aborted);
-    if (document.hidden) return;
     cancelAnimationFrame(progressFrame);
     applyProgress();
+    progressMotion.sync();
   }
 
   function showSettings() {
@@ -367,7 +367,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     if (!task || task.delivered || task.controller.signal.aborted) return;
     clearProgressFrame();
     cancelDownload.disabled = true;
-    track.setAttribute('data-paused', '');
+    progressMotion.stop();
     tips.stop();
     setExpanded(tipMotion, false);
     setStatus(() => text('cancellingDownload'));
@@ -429,7 +429,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     setExpanded(trackMotion, true);
     setExpanded(tipMotion, true);
     cancelDownload.focus({ preventScroll: true });
-    syncProgressMotion();
+    progressMotion.start();
     stage = undefined;
     tips.start();
     setProgress(0, 0, 'preparing');
@@ -499,7 +499,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       current.controller.abort();
       clearProgressFrame();
       tips.stop();
-      track.setAttribute('data-paused', '');
+      progressMotion.stop();
       setExpanded(trackMotion, false);
       setExpanded(tipMotion, false);
       cancelDownload.hidden = true;

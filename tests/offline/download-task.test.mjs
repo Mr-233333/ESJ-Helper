@@ -156,11 +156,150 @@ test('O31 EPUB cancellation aborts a live GM image and compression Worker before
   assert.match(await status(page).textContent(), /^EPUB 已[匯导]出/);
 });
 
+async function sampleProgressMotion(track) {
+  return track.evaluate(async node => {
+    const { createDownloadProgress } = await import('/__src/ui/download-progress.js');
+    const probe = node.cloneNode(true);
+    probe.style.width = '200px';
+    node.getRootNode().append(probe);
+    const capsule = probe.firstElementChild;
+    const motion = createDownloadProgress(capsule);
+    const realRequest = window.requestAnimationFrame;
+    const realCancel = window.cancelAnimationFrame;
+    const pending = new Map();
+    let id = 0;
+    let time = 0;
+    window.requestAnimationFrame = callback => (pending.set(++id, callback), id);
+    window.cancelAnimationFrame = id => pending.delete(id);
+    const step = ms => {
+      time += ms;
+      const callbacks = [...pending.values()];
+      pending.clear();
+      for (const callback of callbacks) callback(time);
+    };
+    const geometry = () => {
+      const bounds = capsule.getBoundingClientRect();
+      const track = probe.getBoundingClientRect();
+      return [(bounds.left - track.left) / track.width, bounds.width / track.width];
+    };
+    const pill = () => [getComputedStyle(probe).borderRadius, getComputedStyle(capsule).borderRadius, capsule.offsetHeight];
+    try {
+      motion.start();
+      step(0);
+      const sliding = [geometry()];
+      for (let index = 0; index < 4; index++) {
+        step(400);
+        sliding.push(geometry());
+      }
+      step(260);
+      const before = geometry();
+      motion.update(2, 10, 'chapters');
+      const after = geometry();
+      step(16);
+      const firstFrame = geometry();
+      step(384);
+      const determinate = geometry();
+      const radii = [pill()];
+
+      const burst = [];
+      for (let rate = 25; rate <= 95; rate += 5) {
+        motion.update(rate, 100, 'chapters');
+        if (rate === 25) step(0);
+        step(16);
+        burst.push([rate / 100, geometry()[1]]);
+      }
+      motion.update(10, 100, 'chapters');
+      motion.update(0, 100, 'chapters');
+      step(120);
+      const stale = geometry()[1];
+      step(1000);
+      const high = geometry();
+      const settled = pending.size;
+      radii.push(pill());
+
+      motion.update(0, 0, 'cover');
+      const reverseStart = geometry();
+      step(0);
+      step(160);
+      const reverseFrame = geometry();
+      motion.update(1, 100, 'pack');
+      const redirected = geometry();
+      step(400);
+      const low = geometry();
+      radii.push(pill());
+
+      motion.update(0, 0, 'next');
+      step(0);
+      step(100);
+      const queued = pending.size;
+      motion.stop();
+      const stopped = pending.size;
+
+      function followAt(intervals) {
+        motion.start();
+        motion.update(2, 10, 'chapters');
+        step(0);
+        step(400);
+        motion.update(8, 10, 'chapters');
+        step(0);
+        for (const interval of intervals) step(interval);
+        const width = geometry()[1];
+        motion.stop();
+        return width;
+      }
+
+      return {
+        sliding, before, after, firstFrame, determinate, burst, stale, high, settled,
+        reverseStart, reverseFrame, redirected, low, radii, queued, stopped,
+        cadence: [followAt([40, 40, 40]), followAt([13, 7, 37, 15, 48])],
+      };
+    } finally {
+      motion.stop();
+      window.requestAnimationFrame = realRequest;
+      window.cancelAnimationFrame = realCancel;
+      probe.remove();
+    }
+  });
+}
+
+function assertProgressMotion(samples) {
+  function near(actual, expected, tolerance = 0.001) {
+    assert.ok(Math.abs(actual - expected) < tolerance, `Expected ${actual} near ${expected}`);
+  }
+  for (const [[left, width], target] of samples.sliding.map((point, index) => [point, [0, .35, .7, .35, 0][index]])) {
+    near(left, target);
+    near(width, .3);
+  }
+  assert.deepEqual(samples.before, samples.after);
+  assert.ok(samples.firstFrame[0] > 0 && samples.firstFrame[0] < samples.before[0]);
+  assert.ok(samples.firstFrame[1] < .3 && samples.firstFrame[1] > .2);
+  near(samples.determinate[0], 0);
+  near(samples.determinate[1], .2);
+  let previous = samples.determinate[1];
+  for (const [target, visual] of samples.burst) {
+    assert.ok(visual > previous && visual < target, 'Frequent updates must advance smoothly below real progress');
+    previous = visual;
+  }
+  assert.ok(samples.stale >= previous && samples.stale <= .95, 'An older update must not move the capsule backwards');
+  near(samples.high[1], .95);
+  assert.equal(samples.settled, 0);
+  assert.deepEqual(samples.reverseStart, samples.high);
+  assert.ok(samples.reverseFrame[1] < samples.high[1] && samples.reverseFrame[1] > .3);
+  assert.deepEqual(samples.redirected, samples.reverseFrame);
+  near(samples.low[0], 0);
+  near(samples.low[1], .01);
+  assert.deepEqual(samples.radii, Array(3).fill(['8px', '8px', 8]));
+  assert.deepEqual([samples.queued, samples.stopped], [1, 0]);
+  near(samples.cadence[0], .2 + .6 * (1 - Math.exp(-1)));
+  near(samples.cadence[1], samples.cadence[0]);
+}
+
 test('O32 Download interaction keeps real progress, focus and bilingual rotating tips scoped to the task', async t => {
   assert.equal(downloadTips.length, 32);
   for (const column of [0, 1]) assert.equal(new Set(downloadTips.map(pair => pair[column])).size, downloadTips.length);
+  let hold = true;
   const { page } = await fixturePage(t, browser, { candidate: true, clock: true, respond: async (route, url) => {
-    if (url.pathname === chapter(101)) return true;
+    if (hold && url.pathname === chapter(101)) return true;
     return false;
   } });
   const files = trackDownloads(page);
@@ -170,6 +309,8 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   const dialog = exportField(page, 'dialog');
   const tip = exportField(page, '.esj-tip span');
   const track = exportField(page, '[role=progressbar]');
+  const capsule = track.locator('.esj-progress-capsule');
+  assertProgressMotion(await sampleProgressMotion(track));
   const options = exportField(page, '.esj-options');
   const engine = exportField(page, '.esj-engine-motion');
   const idioms = exportField(page, '.esj-idioms-motion');
@@ -193,7 +334,28 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   assert.match(await status(page).textContent(), /章[節节] 0 \/ 1/);
   assert.equal(await track.getAttribute('aria-valuenow'), '0');
   assert.equal(await track.getAttribute('aria-valuemax'), '1');
-  assert.equal(await track.locator('.esj-progress-slide').evaluate(node => getComputedStyle(node).animationDuration), '1.6s');
+  assert.equal(await track.locator('span').count(), 1);
+  assert.deepEqual(await cancel(page).evaluate(node => {
+    const style = getComputedStyle(node);
+    return [style.color, style.borderTopColor, style.backgroundColor];
+  }), ['rgb(199, 81, 81)', 'rgb(199, 81, 81)', 'rgb(255, 255, 255)']);
+  const slidePosition = await capsule.evaluate(node => node.style.left);
+  await page.clock.runFor(128);
+  assert.notEqual(await capsule.evaluate(node => node.style.left), slidePosition);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const hiddenStyle = await capsule.getAttribute('style');
+  await page.clock.runFor(128);
+  assert.equal(await capsule.getAttribute('style'), hiddenStyle);
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(128);
+  assert.notEqual(await capsule.getAttribute('style'), hiddenStyle);
   const first = await tip.textContent();
   const tipIndex = downloadTips.findIndex(pair => pair[0] + '…' === first);
   assert.ok(tipIndex >= 0);
@@ -205,10 +367,11 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   assert.equal(await tip.evaluate(node => getComputedStyle(node).animationDuration), '3s');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await exportField(page, '.esj-tip[data-animating]').waitFor({ state: 'detached' });
+  const reducedStyle = await capsule.getAttribute('style');
   await page.clock.runFor(6200);
+  assert.equal(await capsule.getAttribute('style'), reducedStyle);
   assert.notEqual(await tip.textContent(), downloadTips[tipIndex][1] + '…');
   assert.equal(await tip.evaluate(node => getComputedStyle(node).animationName), 'none');
-  assert.equal(await track.locator('.esj-progress-slide').evaluate(node => getComputedStyle(node).animationName), 'none');
 
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
@@ -227,11 +390,22 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   await cancelExport(page);
   assert.equal(await tip.isHidden(), true);
   assert.equal(files.length, 0);
+  assert.equal(await back(page).evaluate(node => getComputedStyle(node).borderTopColor), 'rgb(214, 214, 214)');
+  const cancelledStyle = await capsule.getAttribute('style');
   const finalTime = await exportField(page, '[role=timer]').textContent();
   await page.clock.runFor(1000);
   assert.equal(await exportField(page, '[role=timer]').textContent(), finalTime);
+  assert.equal(await capsule.getAttribute('style'), cancelledStyle);
   await returnToDownloadSettings(page);
   assert.equal(await exportField(page, '[name=end]').inputValue(), '1');
   assert.equal(await exportField(page, '[name=title]').isEnabled(), true);
   assert.equal(await exportField(page, '[role=timer]').isHidden(), true);
+  hold = false;
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await download(page, 'txt');
+  assert.match(await status(page).textContent(), /^TXT 已[匯导]出/);
+  assert.equal(files.length, 1);
+  const completedStyle = await capsule.getAttribute('style');
+  await page.clock.runFor(800);
+  assert.equal(await capsule.getAttribute('style'), completedStyle);
 });

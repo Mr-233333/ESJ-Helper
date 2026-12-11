@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { Script } from 'node:vm';
@@ -14,6 +14,7 @@ const required = {
   'run-at': ['document-start'],
   noframes: [''],
 };
+const versionBadge = 'assets/badges/version.png';
 const modes = {
   stable: ['build', 'ESJ-Helper.user.js'],
   alpha: ['build:alpha', 'ESJ-Helper.alpha.user.js'],
@@ -87,11 +88,16 @@ function unchanged(before, after, allowed = []) {
   assert(changes.length === 0, `Unexpected workspace changes: ${changes.join(', ')}`);
 }
 
-function run(root, command, args, timeout = 45_000) {
-  const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', timeout });
+function run(root, command, args, timeout = 45_000, env = process.env) {
+  const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', timeout, env });
   if (result.error) throw result.error;
   assert(result.status === 0, `${command} ${args.join(' ')} exited with ${result.status ?? result.signal}\n${result.stderr.trim().slice(-1600)}`);
   return result.stdout.trim();
+}
+
+function projectFiles(root) {
+  return [...new Set(git(root, 'ls-files', '--cached', '--others', '--exclude-standard', '-z').split('\0'))]
+    .filter(file => file && existsSync(join(root, file)));
 }
 
 function copyInputs(root, target, inputs) {
@@ -100,6 +106,13 @@ function copyInputs(root, target, inputs) {
     mkdirSync(dirname(path), { recursive: true });
     cpSync(join(root, file), path);
   }
+}
+
+export function prepareCandidateWorkspace(root, target, dependencies = join(root, 'node_modules')) {
+  // Use the same checkout snapshot as the clean builds and generate fresh outputs.
+  const outputs = new Set([versionBadge, ...Object.values(modes).map(([, file]) => file)]);
+  copyInputs(root, target, projectFiles(root).filter(file => !outputs.has(file)));
+  symlinkSync(realpathSync(dependencies), join(target, 'node_modules'), 'dir');
 }
 
 function inspectArtifact(path, version, fields, esbuild) {
@@ -134,9 +147,28 @@ function inspectArtifact(path, version, fields, esbuild) {
   return { file: basename(path), version, bytes: bytes.length, sha256: digest(bytes) };
 }
 
+function readBuildArtifacts(target, mode, version, fields) {
+  const [, file] = modes[mode];
+  const esbuild = createRequire(join(target, 'package.json'))('esbuild');
+  const artifacts = { [mode]: inspectArtifact(join(target, file), version, fields, esbuild) };
+  if (mode === 'stable') {
+    artifacts.badge = { file: versionBadge, sha256: digest(readFileSync(join(target, versionBadge))) };
+  }
+  return artifacts;
+}
+
+function buildMode(target, mode, version, fields) {
+  const [command, file] = modes[mode];
+  const outputs = mode === 'stable' ? [file, versionBadge] : [file];
+  for (const output of outputs) rmSync(join(target, output), { force: true });
+  const before = snapshot(target);
+  run(target, 'npm', ['run', command]);
+  unchanged(before, snapshot(target), outputs);
+  return readBuildArtifacts(target, mode, version, fields);
+}
+
 export async function checkBuilds(root, work, report, check) {
-  const inputs = [...new Set(git(root, 'ls-files', '--cached', '--others', '--exclude-standard', '-z').split('\0'))]
-    .filter(file => file && existsSync(join(root, file)));
+  const inputs = projectFiles(root);
   const syntax = await check('A01', 'JavaScript source syntax', () => {
     for (const file of inputs.filter(path => /\.(?:mjs|cjs|js)$/.test(path))) {
       run(root, process.execPath, ['--check', join(root, file)], 10_000);
@@ -183,19 +215,10 @@ export async function checkBuilds(root, work, report, check) {
     }));
     const artifacts = {};
     rounds.push(artifacts);
-    for (const [index, [mode, [command, file]]] of Object.entries(modes).entries()) {
+    for (const [index, mode] of Object.keys(modes).entries()) {
       await check(`A${round + 1}${index + 1}`, `${mode} build, artifact checks and file isolation (build ${round})`,
         syntax && declarations && ready && (() => {
-          const path = join(target, file);
-          rmSync(path, { force: true });
-          const badge = 'assets/badges/version.png';
-          if (mode === 'stable') rmSync(join(target, badge), { force: true });
-          const before = snapshot(target);
-          run(target, 'npm', ['run', command]);
-          unchanged(before, snapshot(target), mode === 'stable' ? [file, badge] : [file]);
-          const esbuild = createRequire(join(target, 'package.json'))('esbuild');
-          artifacts[mode] = inspectArtifact(path, report.versions[mode], fields, esbuild);
-          if (mode === 'stable') artifacts.badge = { file: badge, sha256: digest(readFileSync(join(target, badge))) };
+          Object.assign(artifacts, buildMode(target, mode, report.versions[mode], fields));
         }));
     }
   }
@@ -212,4 +235,33 @@ export async function checkBuilds(root, work, report, check) {
     Object.values(rounds).every(round => Object.keys(round).length === 4) && (() => {
       assert.deepEqual(rounds[0], rounds[1], 'Build hashes differ across clean workspaces');
     }));
+
+  const reference = rounds[0];
+  await check('A42', 'Isolated Beta and Stable candidates match clean builds', reference.beta && reference.stable && (entry => {
+    const clean = join(work, 'build-1');
+    // Stable qualification may deliberately pin a different version from the checkout.
+    let stableReference = { stable: reference.stable, badge: reference.badge };
+    if (reference.stable.version !== stableVersion) {
+      prepareStableHeader(clean);
+      stableReference = buildMode(clean, 'stable', stableVersion, fields);
+    }
+    const candidateWork = join(work, 'candidates');
+    mkdirSync(candidateWork);
+    entry.details = {};
+    for (const [role, expected] of [['beta', { beta: reference.beta }], ['stable', stableReference]]) {
+      const start = performance.now();
+      const isolated = realpathSync(run(root, process.execPath, ['scripts/acceptance/candidate.mjs'], 45_000, {
+        ...process.env,
+        TMPDIR: candidateWork,
+        TMP: candidateWork,
+        TEMP: candidateWork,
+        ESJ_ACCEPTANCE_CANDIDATE: role,
+        ESJ_ACCEPTANCE_BUILD_NODE_MODULES: join(clean, 'node_modules'),
+      }));
+      assert.equal(dirname(isolated), realpathSync(candidateWork), 'Candidate must be created in its isolated workspace');
+      const built = readBuildArtifacts(isolated, role, expected[role].version, fields);
+      assert.deepEqual(built, expected, `Isolated ${role} artifacts differ from the clean build`);
+      entry.details[role] = { ...built, durationMs: Math.round(performance.now() - start) };
+    }
+  }));
 }
