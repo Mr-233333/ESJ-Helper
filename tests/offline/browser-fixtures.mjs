@@ -49,6 +49,8 @@ export async function fixturePage(t, browser, {
   context.setDefaultTimeout(2500);
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
+    // WebKit can report a local Worker or download Blob to the route handler.
+    if (url.protocol === 'blob:' && url.origin === origin) return route.continue();
     const { pathname } = url;
     const key = url.origin === origin ? pathname : url.href;
     requests.set(key, (requests.get(key) ?? 0) + 1);

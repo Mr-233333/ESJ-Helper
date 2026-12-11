@@ -102,7 +102,10 @@ async function expectedConverter(page, options) {
 }
 
 async function originalContentsTraditional(dialog) {
-  const detected = await dialog.locator('option[value=original]').getAttribute('data-text');
+  const completed = dialog.locator('option[value=original]:is([data-text=originalTraditional],' +
+    '[data-text=originalSimplified],[data-text=originalUnknown],[data-text=originalMixed])');
+  await completed.waitFor({ state: 'attached' });
+  const detected = await completed.getAttribute('data-text');
   if (detected === 'originalTraditional' || detected === 'originalSimplified') return detected === 'originalTraditional';
   assert(['originalUnknown', 'originalMixed'].includes(detected), 'Original language detection did not finish');
   return await dialog.getAttribute('lang') === 'zh-Hant';
@@ -137,6 +140,7 @@ async function checkBook(sample, context, report, directory, deadline) {
     let prepared;
     let assets;
     let catalog;
+    let originalTraditional;
     const setup = await measure(sample.access + 'UI', sample.title + ' · candidate, catalog and export dialog', async () => {
       await assertCandidateMount(page);
       assert(!observed.errors.some(error => error.source === 'ESJ Helper'),
@@ -156,6 +160,10 @@ async function checkBook(sample, context, report, directory, deadline) {
       assert.equal(await dialog.locator('[name=title]').inputValue(), prepared.book.title, 'Incorrect original title in the export dialog');
       assert.equal(await dialog.locator('[name=author]').inputValue(), prepared.book.author, 'Incorrect author in the export dialog');
       const range = await selectRange(dialog, catalog);
+      // Capture the chosen range's preview before submission suspends preview detection.
+      if (sample.exports.some(job => job.format === 'epub' && job.script === 'original')) {
+        originalTraditional = await originalContentsTraditional(dialog);
+      }
       reference.titles = range.titles;
       observed.selection = { from: range.start, to: range.end, count: 1, chapters: paths };
       observed.source = prepared.sources.chapters.map(chapter => ({
@@ -182,7 +190,7 @@ async function checkBook(sample, context, report, directory, deadline) {
         const verify = async (id, name, action) => measure(id, name, action, quality);
         const profile = {
           convert, language: { original: 'zh', simplified: 'zh-Hans', traditional: 'zh-Hant' }[job.script],
-          traditionalContents: job.script === 'original' ? () => originalContentsTraditional(dialog) : job.script === 'traditional',
+          traditionalContents: job.script === 'original' ? originalTraditional : job.script === 'traditional',
         };
         const qualityStarted = performance.now();
         await inspectOnlineQuality(root, verify, {
