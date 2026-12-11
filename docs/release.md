@@ -32,7 +32,7 @@ node scripts/acceptance/stable-release.mjs preflight stable-acceptance.json --ma
 
 ## 创建发行
 
-1. 固定候选提交，确认标签指向该提交，检查版本声明、构建文件、验收中使用的版本与界面显示一致。
+1. 固定候选提交，按[提交身份](../DEVELOPMENT.md#提交身份)核对维护者提交的归属。确认标签指向该提交，检查版本声明、构建文件、验收中使用的版本与界面显示一致。
 2. 发布草稿中上传通过验收的文件。以验收报告及本地构建核对文件名、大小和 SHA-256，取得一致结果后再公开。若上传受阻，保持草稿并核对实际附件状态。
 3. Beta 选择 GitHub Pre-release，Latest 继续指向正式版。发布 Beta 时更新本页的 Beta 安装入口，正式版分支、正式版徽章及 Sleazy Fork 渠道按正式发布授权维护。
 4. 正式发布更新获授权的 `main`，使正式脚本、两份 README 的徽章链接、缓存参数和更新日志对应同一版本。按发布范围验证 Sleazy Fork 实际提供的版本及更新查询。

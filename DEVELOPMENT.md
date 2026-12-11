@@ -2,6 +2,19 @@
 
 ESJ Helper 是面向 ESJ Zone 的用户脚本。源码采用 JavaScript ES Modules，使用 esbuild 构建为浏览器可安装的单文件脚本。仓库维护约定见 [AGENTS.md](AGENTS.md)。
 
+## 提交身份
+
+维护者提交及代维护者提交归属到 GitHub 账号 `Mr-233333`。新工作区先从已登录的 GitHub CLI 核对账号，再配置当前仓库。
+
+```sh
+maintainer_id="$(gh api user --jq 'select(.login == "Mr-233333") | .id')" &&
+  test -n "$maintainer_id" &&
+  git config --local user.name Mr-233333 &&
+  git config --local user.email "${maintainer_id}+Mr-233333@users.noreply.github.com"
+```
+
+提交前执行 `git var GIT_AUTHOR_IDENT` 和 `git var GIT_COMMITTER_IDENT`，确认两者均使用 `Mr-233333` 和对应的 noreply 邮箱。若身份不符，检查仓库配置和环境变量中的覆盖值。推送后在 GitHub 提交页确认归属。自动化工作流继续使用各自配置的机器人身份。
+
 ## 环境与构建
 
 使用 [.node-version](.node-version) 固定的 Node.js 24.11.1 和随附的 npm 11.6.2，在仓库根目录安装锁定的依赖。
