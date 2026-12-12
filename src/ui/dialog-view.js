@@ -121,7 +121,12 @@ export function createDialogView(actions) {
       .esj-details span:last-of-type { color:#242424; }
       .esj-details span:last-of-type, .esj-details small { text-align:right; }
       .esj-details small { grid-column:2/-1; color:#677580; font-size:13px; }
-      .esj-details small.esj-warning { color:#a25b26; }
+      .esj-details small.esj-warning { color:#a25b26; margin-top:-2px; }
+      .esj-body { position:relative; display:flow-root; }
+      .esj-body[data-moving] { overflow:hidden; }
+      .esj-body[data-moving] .esj-motion, .esj-options.esj-motion, .esj-status-row .esj-motion { transition:none; }
+      .esj-input-slot { min-width:0; flex:1; height:42px; }
+      .esj-input-slot:empty { border:1px solid #d6d6d6; border-radius:9px; }
       .esj-status-row { margin-top: 10px; }
       .esj-meta input:disabled { opacity: .68; }
       .esj-motion {
@@ -207,6 +212,7 @@ export function createDialogView(actions) {
         <h2 id="esj-dialog-title" data-text="download" tabindex="-1" autofocus></h2>
         <button class="esj-close" type="button" data-aria="close"><span class="esj-close-icon" aria-hidden="true"></span></button>
       </header>
+      <div class="esj-body">
       <form novalidate>
         <fieldset>
           <div class="esj-meta">
@@ -270,13 +276,15 @@ export function createDialogView(actions) {
           </div>
           </div></div>
         </fieldset>
+      </form>
         <div class="esj-status-row">
           <div class="esj-motion esj-password" inert aria-hidden="true"><div>
             <label for="esj-secret" class="esj-label" data-text="passwordRequired"></label>
             <small></small>
+            <small data-text="passwordContext"></small>
             <a data-visit target="_blank" rel="noopener noreferrer" data-text="nativeUnlock"></a>
             <div class="esj-progress-actions">
-              <input id="esj-secret" data-aria="password" type="password" autocomplete="off" autocapitalize="none" spellcheck="false">
+              <span class="esj-input-slot"></span>
               <button type="button" style="flex:none" data-text="showPassword"></button>
             </div>
             <div role="alert"></div>
@@ -313,7 +321,7 @@ export function createDialogView(actions) {
             </div>
           </div></div>
         </div>
-      </form>
+      </div>
     </dialog>`;
   document.body.appendChild(panel);
 

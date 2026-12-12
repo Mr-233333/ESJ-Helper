@@ -151,16 +151,18 @@ const respond = async (route, body) => {
 
 test('O35 Password queue pauses dispatch, verifies reuse once, recovers and counts overlapping mapped chapters', async t => {
   let checking = false;
-  const submitted = [], requested = [];
+  const submitted = [], requested = [], authorized = new Set();
   const page = await setup(t, [formLock, formLock, text, text], { chapterConcurrency: 2 }, async (route, index) => {
     if (!checking) return;
     const request = route.request();
     if (request.method() === 'POST') {
       const value = new URLSearchParams(request.postData()).get('pw');
       submitted.push(index);
+      if (value === String(index)) authorized.add(index);
       return respond(route, value === String(index) ? (index ? text : mapped('ttf')) : formLock);
     }
     requested.push(index);
+    if (authorized.has(index)) return respond(route, index ? text : mapped('ttf'));
   });
   await page.setViewportSize({ width: 320, height: 526 });
   await exportField(page, '[name=script]').selectOption('simplified');
@@ -170,7 +172,7 @@ test('O35 Password queue pauses dispatch, verifies reuse once, recovers and coun
   const file = download(page, 'epub');
   const password = exportField(page, '#esj-secret');
   await password.waitFor();
-  const first = Number((await exportField(page, '.esj-password small').textContent()).at(-1)) - 1;
+  const first = Number((await exportField(page, '.esj-password small:first-of-type').textContent()).at(-1)) - 1;
   assert.match(await exportField(page, '.esj-status').textContent(), /等待章[節节]密[碼码] · 0 \/ 4/);
   assert.equal(await exportField(page, '[role=progressbar]').getAttribute('aria-valuenow'), null);
   assert.equal(await password.getAttribute('type'), 'password');
@@ -202,9 +204,11 @@ test('O35 Password queue pauses dispatch, verifies reuse once, recovers and coun
   assert.equal(await exportField(page, '[data-result] svg').count(), 5);
   assert.ok(await exportField(page, 'dialog').evaluate(node => [node, ...node.querySelectorAll('[data-result]')].every(
     element => element.scrollWidth <= element.clientWidth + 1)));
-  assert.equal(await password.inputValue(), '');
+  assert.equal(await password.count(), 0);
+  assert.equal(await exportField(page, '[data-result=conversion] small').evaluate(el =>
+    getComputedStyle(el).marginTop), '0px');
   assert.equal(submitted.length, 4);
-  assert.equal(requested.length, 4);
+  assert.deepEqual(requested.sort(), [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 3]);
 });
 
 test('O36 Native unlock uses an explicit same-chapter recheck, rejects false successes, cancels and skips all', async t => {
@@ -234,6 +238,8 @@ test('O36 Native unlock uses an explicit same-chapter recheck, rejects false suc
   assert.equal((await readBomTxt(await skipped)).split('章节需要密码').length, 3);
   assert.match(await result(page, 'locks'), /2 章/);
   assert.equal(await exportField(page, '.esj-warning').count(), 2);
+  assert.equal(await exportField(page, '.esj-warning').first().evaluate(el =>
+    parseFloat(getComputedStyle(el.parentElement).rowGap) + parseFloat(getComputedStyle(el).marginTop)), 3);
   assert.equal(await exportField(page, '.esj-outcome').getAttribute('data-result-state'), 'partial');
   await returnToDownloadSettings(page);
   await exportField(page, '[name=end]').fill('1');
@@ -310,4 +316,316 @@ test('O37 Font preferences migrate, keep, skip, reset and safely fall back when 
   });
   assert.equal(await result(page, 'conversion'), '文字转换不转换');
   assert.match(await exportField(page, '.esj-size').textContent(), / B$/);
+});
+
+const buttonLock = chapter('<div id="oops"><input type="text" id="pw"><button class="btn-send-pw">送出</button></div>') +
+  `<script>document.querySelector('.btn-send-pw').onclick = async () => {
+    if (!document.querySelector('#pw').value) return;
+    const response = await fetch(location.pathname, { method: 'POST' });
+    const html = await response.text();
+    document.querySelector('.forum-content').innerHTML = html;
+    parent.lastInjected = html;
+  }</script>`;
+
+test('O38 Independent rereads reject shared-context crossovers in TXT and EPUB, then verify reuse', async t => {
+  for (const format of ['txt', 'epub']) {
+    const authorized = new Set(), calls = [];
+    const content = [chapter('<p>甲</p>'), chapter('<p>乙</p>'), chapter('<p><img src="/images/shared.png"></p>')];
+    let active = false, context, interfered = false;
+    const page = await setup(t, [buttonLock, text, buttonLock], { chapterConcurrency: 2 }, async (route, index) => {
+      if (!active) return;
+      const request = route.request();
+      if (request.method() === 'POST') {
+        calls.push('submit' + index);
+        authorized.add(context);
+        return respond(route, content[context]);
+      }
+      if (index === 1 && !interfered) {
+        await waitFor(page, '.esj-status:has-text("等待")');
+        assert.equal(await exportField(page, '#esj-secret').count(), 0, 'prompt before in-flight GET finished');
+      }
+      context = index;
+      if (request.isNavigationRequest()) {
+        calls.push('frame' + index);
+        // The other tab opens B after A. The server then sends B to A's handler.
+        if (!interfered) {
+          interfered = true;
+          await page.evaluate(() => fetch('/forum/9001/201.html').then(r => r.text()));
+        }
+      } else calls.push('read' + index);
+      if (index === 1 || authorized.has(index)) return respond(route, content[index]);
+    });
+    active = true;
+    const file = download(page, format);
+    const input = exportField(page, '#esj-secret');
+    await input.waitFor();
+    assert.equal(await input.evaluate(el => el.form === null && el.matches(':focus')), true);
+    assert.equal(await page.locator('iframe[src]').count(), 0);
+    await exportField(page, '.esj-password input[type=checkbox]').check();
+    await input.fill('fixture');
+    await input.press('Enter');
+    await waitFor(page, '.esj-password [role=alert]:has-text("仍")');
+    assert.deepEqual([...authorized], [1]);
+    assert.match(await page.evaluate(() => window.lastInjected), /乙/);
+    assert.deepEqual(calls.slice(-4), ['frame0', 'read1', 'submit0', 'read0']);
+    assert.equal(await input.inputValue(), '');
+    await exportField(page, '.esj-password input[type=checkbox]').check();
+    await input.fill('fixture');
+    await input.press('Enter');
+    const path = await file;
+    const confirmed = calls.slice(calls.lastIndexOf('frame0'));
+    assert.deepEqual(confirmed.slice(0, 3), ['frame0', 'submit0', 'read0']);
+    assert.deepEqual(confirmed.slice(-3), ['frame2', 'submit2', 'read2']);
+    assert.equal(calls.filter(call => call.startsWith('submit')).length, 3);
+    assert.equal(await page.locator('iframe[src]').count(), 0);
+    assert.equal(await input.count(), 0);
+    assert.match(await result(page, 'locks'), /2 章/);
+    assert.match(await result(page, 'chapters'), /成功 3 章/);
+    if (format === 'txt') {
+      const txt = await readBomTxt(path);
+      assert.match(txt, /合成章 1\s+甲\s+合成章 2\s+乙\s+合成章 3\s+\[图\]/);
+    } else {
+      const epub = openEpub(path);
+      assert.match(epub.xml('chapter1.xhtml'), /甲/);
+      assert.doesNotMatch(epub.xml('chapter1.xhtml'), /乙/);
+      assert.match(epub.xml('chapter2.xhtml'), /乙/);
+      assert.match(epub.xml('chapter3.xhtml'), /<img /);
+    }
+  }
+});
+
+test('O39 In-flight sampling, retries and lock ownership drain independently, cancel and recover manually', async t => {
+  let testing = false, blocked = false, manual = false;
+  const page = await setup(t, [buttonLock], {}, async (route, index) => {
+    if (!testing) return;
+    if (route.request().isNavigationRequest()) return respond(route, blocked ? '<title>Just a moment...</title>' :
+      buttonLock.replace('async () => {', 'async () => { window.clicked = true; return;'));
+    if (manual) return respond(route, manual);
+  });
+  // Hold a real language sample open, put a failed chapter into retry, then
+  // acquire exclusive access. Exercise the modules used by both entry points.
+  const events = await page.evaluate(async () => {
+    const { withChapterContext } = await import('/__src/site/chapter-network.js');
+    const { fetchChapter } = await import('/__src/site/chapters.js');
+    const { detectOriginalScript } = await import('/__src/conversion/detect.js');
+    const events = [];
+    const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { resolve, promise }; };
+    const sample = deferred(), seen = deferred(), retry = deferred(), sleeping = deferred();
+    const fetch = window.fetch, timeout = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => {
+      if (ms !== 1500) return timeout(fn, ms, ...args);
+      sleeping.resolve();
+      retry.promise.then(fn);
+    };
+    window.fetch = async (url, options) => {
+      if (String(url).endsWith('/sample')) {
+        events.push('sample'); seen.resolve();
+        await sample.promise;
+        events.push('drain');
+      } else if (String(url).endsWith('/retry')) {
+        if (!events.includes('failed')) { events.push('failed'); throw new Error(); }
+        events.push('retry');
+      } else return fetch(url, options);
+      return new Response('<div class="forum-content"><p>正常章節</p></div>');
+    };
+    try {
+      const reading = detectOriginalScript([{ url: location.origin + '/sample' }], task => task());
+      await seen.promise;
+      const chapter = fetchChapter({ url: location.origin + '/retry' });
+      await sleeping.promise;
+      const first = withChapterContext(null, () => events.push('first'));
+      const second = withChapterContext(null, () => events.push('second'));
+      retry.resolve();
+      await new Promise(r => timeout(r, 0));
+      sample.resolve();
+      await Promise.all([first, second, reading, chapter]);
+      return events;
+    } finally { window.fetch = fetch; window.setTimeout = timeout; }
+  });
+  assert.deepEqual(events, ['sample', 'failed', 'drain', 'first', 'second', 'retry']);
+  testing = true;
+  const files = [];
+  page.on('download', f => files.push(f));
+  const enter = async () => {
+    const input = exportField(page, '#esj-secret');
+    await input.fill('fixture');
+    await input.press('Enter');
+  };
+  await exportField(page, 'button[value=txt]').click();
+  await enter();
+  await page.waitForFunction(() => document.querySelector('iframe[src]')?.contentWindow.clicked);
+  assert.equal(await exportField(page, '#esj-secret').count(), 0);
+  await exportField(page, '[data-cancel-download]').click();
+  await returnToDownloadSettingsAfterResult(page);
+  assert.equal(await page.locator('iframe[src]').count(), 0);
+  assert.equal(files.length, 0);
+  blocked = true;
+  const file = download(page, 'txt');
+  await enter();
+  await waitFor(page, '[data-visit]');
+  assert.equal(await exportField(page, '#esj-secret').count(), 0);
+  manual = '<link rel="canonical" href="/forum/9001/201.html">' + chapter('<p>錯章</p>');
+  await exportField(page, '[data-confirm]').click();
+  await waitFor(page, '[data-confirm]:enabled');
+  assert.ok(await exportField(page, '[role=alert]').textContent());
+  manual = text;
+  await exportField(page, '[data-confirm]').click();
+  const txt = await readBomTxt(await file);
+  assert.match(txt, /正常章節/);
+  assert.doesNotMatch(txt, /錯章/);
+  assert.equal(files.length, 1);
+});
+
+async function returnToDownloadSettingsAfterResult(page) {
+  await waitFor(page, '[data-return-download]');
+  await returnToDownloadSettings(page);
+}
+
+test('O40 Per-binding glyph coverage rejects missing mappings even after byte reuse, preserves harmless markers', async t => {
+  const marker = value => chapter('<p class="my-encrypted-content">' + value + '</p>');
+  const entries = [mapped('ttf'), ...['ttf', 'woff', 'cff', 'woff2'].map(key =>
+    mapped(key).replace('雲圖惡', '雲<b>缺</b>')), marker('\ue001'), marker('照常顯示'),
+    mapped('ttf').replace('span{', 'em{').replace('<p>', '<p class="my-encrypted-content">')];
+  const page = await setup(t, entries);
+  const epub = openEpub(await download(page, 'epub'));
+  assert.match(epub.xml('chapter1.xhtml'), /雲圖惡/);
+  assert.match(epub.xml('chapter7.xhtml'), /照常顯示/);
+  for (const n of [2, 3, 4, 5, 6, 8]) {
+    const xml = epub.xml('chapter' + n + '.xhtml');
+    assert.match(xml, /字体不可用/);
+    assert.doesNotMatch(xml, /雲|缺|\ue001/);
+  }
+  assert.equal(epub.entries.filter(n => n.includes('/fonts/')).length, 1);
+  assert.match(await result(page, 'chapters'), /成功 2 章.*6 章/);
+  const txt = await readBomTxt(await download(page, 'txt'));
+  assert.doesNotMatch(txt.split('合成章 1').at(-1), /雲|\ue001/);
+  assert.match(txt, /照常顯示/);
+  assert.match(await result(page, 'chapters'), /成功 1 章.*7 章/);
+});
+
+// Sample the real layout at controlled animation times rather than sleeping.
+async function sampleReturn(page) {
+  const samples = await exportField(page, 'dialog').evaluate(async dialog => {
+    const body = dialog.querySelector('.esj-body');
+    const options = dialog.querySelector('.esj-options');
+    const measure = () => body.getBoundingClientRect().height;
+    const before = measure();
+    dialog.querySelector('[data-return-download]').click();
+    const [size] = body.getAnimations();
+    const [fade] = options.getAnimations();
+    const layer = body.querySelector(':scope > [aria-hidden=true]');
+    const [out] = layer.getAnimations();
+    const nested = [...options.querySelectorAll('.esj-motion')].flatMap(el => el.getAnimations()).length;
+    const frames = [];
+    const duration = size.effect.getTiming().duration;
+    for (const animation of [size, fade, out]) animation.pause();
+    for (let i = 0; i < 20; i++) {
+      for (const animation of [size, fade, out]) animation.currentTime = i * duration / 20;
+      frames.push([measure(), +getComputedStyle(options).opacity, +getComputedStyle(layer).opacity]);
+    }
+    for (const animation of [size, fade, out]) animation.finish();
+    await size.finished;
+    return { before, frames, nested, duration, focus: dialog.getRootNode().activeElement.value };
+  });
+  await waitFor(page, '.esj-body:not([data-moving])');
+  const final = await exportField(page, '.esj-body').evaluate(node => node.getBoundingClientRect().height);
+  const { before, frames, nested, duration, focus } = samples;
+  const heights = frames.map(frame => frame[0]);
+  assert.equal(nested, 0);
+  assert.equal(focus, 'txt');
+  assert.ok(duration >= 290 && duration <= 420);
+  assert.ok(Math.abs(before - heights[0]) < 1 && Math.abs(final - heights.at(-1)) < 2);
+  assert.ok(frames[0][2] > .98 && frames[0][1] < .02 && frames.at(-1)[1] > .98 && frames.at(-1)[2] < .02);
+  for (const channel of [1, 2]) assert.ok(frames.some(frame => frame[channel] > .05 && frame[channel] < .95));
+  const distance = final - before;
+  assert.ok(Math.abs(distance) > 5);
+  for (let i = 1; i < heights.length; i++) {
+    const step = (heights[i] - heights[i - 1]) / distance;
+    assert.ok(step >= -.002 && step < .17, JSON.stringify(heights));
+  }
+}
+
+test('O41 Animated completion, cancellation, interruption and secret-free return across three layouts', async t => {
+  let locked = false;
+  const page = await setup(t, [text], {}, async route => {
+    if (locked) return respond(route, formLock);
+  });
+  const field = selector => exportField(page, selector);
+  const clean = async () => {
+    assert.equal(await field('input[type=password], #esj-secret').count(), 0);
+    assert.equal(await page.locator('iframe[src]').count(), 0);
+    assert.equal(await field('.esj-body > [aria-hidden=true]').count(), 0);
+    assert.equal(await field('.esj-password').getAttribute('aria-hidden'), 'true');
+  };
+  const settled = async () => {
+    await field('.esj-body').evaluate(body => body.getAnimations().forEach(a => a.finish()));
+    await waitFor(page, '.esj-body:not([data-moving])');
+  };
+  await clean();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await field('[name=author]').fill('手動作者');
+  for (const mode of ['original', 'site', 'opencc']) {
+    if (mode !== 'original') await field('[name=script]').selectOption('simplified');
+    if (mode === 'opencc') {
+      await field('[name=engine][value=opencc]').check();
+      await field('[name=idioms]').check();
+    }
+    await field('dialog').evaluate(async dialog => {
+      await Promise.all(dialog.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {})));
+    });
+    const state = () => field('form').evaluate(form => [...new FormData(form)]);
+    const before = await state();
+    await download(page, 'txt');
+    await settled();
+    await clean();
+    assert.equal(await field('[data-result]').count(), 2);
+    await sampleReturn(page);
+    assert.deepEqual(await state(), before);
+    await clean();
+    // Cancel before the first request can settle.
+    await field('dialog').evaluate(d => {
+      d.querySelector('button[value=txt]').click();
+      d.querySelector('[data-cancel-download]').click();
+    });
+    await waitFor(page, '[data-return-download]');
+    await settled();
+    await sampleReturn(page);
+    assert.deepEqual(await state(), before);
+    await clean();
+    // Immediately interrupt the return transition with a new export.
+    const next = page.waitForEvent('download');
+    await field('dialog').evaluate(async d => {
+      const start = () => d.querySelector('button[value=txt]').click();
+      start();
+      d.querySelector('[data-cancel-download]').click();
+      for (let i = 0; d.querySelector('[data-return-download]').hidden; i++) {
+        if (i > 60) throw new Error('Cancellation did not finish');
+        await new Promise(requestAnimationFrame);
+      }
+      d.querySelector('[data-return-download]').click();
+      start();
+    });
+    assert.equal(await (await next).failure(), null);
+    await returnToDownloadSettingsAfterResult(page);
+    await settled();
+    await clean();
+    assert.deepEqual(await state(), before);
+  }
+  await page.setViewportSize({ width: 320, height: 526 });
+  locked = true;
+  await field('button[value=txt]').click();
+  await waitFor(page, '#esj-secret');
+  await settled();
+  await field('#esj-secret').fill('fixture');
+  await field('#esj-secret').press('Enter');
+  await waitFor(page, '#esj-secret');
+  assert.equal(await field('#esj-secret').inputValue(), '');
+  assert.ok(await field('[role=alert]').textContent());
+  await field('[data-cancel-download]').evaluate(button => button.click());
+  await waitFor(page, '[data-return-download]');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await settled();
+  await returnToDownloadSettingsAfterResult(page);
+  await clean();
+  assert.equal(await field('.esj-body').evaluate(el => el.getAnimations().length), 0);
 });

@@ -52,6 +52,7 @@ export const translations = {
   nativeTitle: ['請在網站解鎖章節', '请在网站解锁章节'],
   nativeUnlock: ['開啟章節，解鎖後返回並點選「確認」', '打开章节，解锁后返回并点击「确认」'],
   stillLocked: ['章節仍鎖定，請確認已在同一網站解鎖', '章节仍锁定，请确认已在同一网站解锁'],
+  passwordContext: ['驗證期間請勿開啟其他章節', '验证期间请勿打开其他章节'],
   passwordRequired: ['請輸入章節密碼', '请输入章节密码'],
   lockTitle: ['第 {0} 章 · {1}', '第 {0} 章 · {1}'],
   password: ['章節密碼', '章节密码'],

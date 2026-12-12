@@ -1,3 +1,4 @@
+import { createDownloadMotion } from './download-motion.js';
 import { passwordPanel, renderDetails } from './download-details.js';
 import { createPasswordGate } from '../site/password.js';
 import { createDownloadProgress } from './download-progress.js';
@@ -41,17 +42,18 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   let originalPending;
   let originalBlocked;
   let helperConverted;
+  const beginMotion = createDownloadMotion(dialog);
   const options = form.querySelector('.esj-options');
-  const details = form.querySelector('.esj-details');
+  const details = dialog.querySelector('.esj-details');
   let outcome;
-  const progressArea = form.querySelector('.esj-progress-area');
-  const track = form.querySelector('.esj-progress-track');
+  const progressArea = dialog.querySelector('.esj-progress-area');
+  const track = dialog.querySelector('.esj-progress-track');
   const progressMotion = createDownloadProgress(track.firstElementChild);
   const trackMotion = track.closest('.esj-track-motion');
-  const tipMotion = form.querySelector('.esj-tip-motion');
-  const cancelDownload = form.querySelector('[data-cancel-download]');
-  const returnDownload = form.querySelector('[data-return-download]');
-  const tip = form.querySelector('.esj-tip');
+  const tipMotion = dialog.querySelector('.esj-tip-motion');
+  const cancelDownload = dialog.querySelector('[data-cancel-download]');
+  const returnDownload = dialog.querySelector('[data-return-download]');
+  const tip = dialog.querySelector('.esj-tip');
   const tips = createDownloadTips(tip, () => locale);
   let locale;
   let statusMessage = () => '';
@@ -285,6 +287,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   dialog.addEventListener('cancel', event => { if (task) event.preventDefault(); });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
+    cancelCurrentTask();
     session?.abort();
     session = undefined;
     previewRequest++;
@@ -364,7 +367,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     outcome = undefined;
     status.parentElement.removeAttribute('data-result-state');
     setExpanded(details, false);
-    form.querySelector('.esj-size').textContent = '';
+    dialog.querySelector('.esj-size').textContent = '';
     setExpanded(options, true);
     setExpanded(progressArea, false);
     moreSettings.removeAttribute('tabindex');
@@ -373,14 +376,19 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
 
   returnDownload.addEventListener('click', () => {
     if (task || !progressArea.hasAttribute('data-expanded')) return;
+    const end = beginMotion();
     fields.disabled = originalBlocked;
     timer.reset();
     showSettings();
+    end();
     (fields.disabled ? dialogTitle : form.querySelector('button[value="txt"]')).focus({ preventScroll: true });
   });
 
   function cancelCurrentTask() {
     if (!task || task.delivered || task.controller.signal.aborted) return;
+    const secret = dialog.querySelector('#esj-secret');
+    if (secret) { secret.value = ''; secret.remove(); }
+    const end = beginMotion();
     clearProgressFrame();
     cancelDownload.disabled = true;
     progressMotion.stop();
@@ -389,6 +397,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     setStatus(() => text('cancellingDownload'));
     stopRangeDetection();
     task.controller.abort();
+    end();
   }
 
   cancelDownload.addEventListener('click', cancelCurrentTask);
@@ -434,6 +443,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       cancelDownload.disabled = true;
     };
 
+    const entered = beginMotion();
     timer.start();
     previewRequest++;
     stopRangeDetection(false);
@@ -450,10 +460,12 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     stage = undefined;
     tips.start();
     setProgress(0, 0, 'preparing');
+    entered();
     document.addEventListener('visibilitychange', syncProgressMotion);
     window.addEventListener('beforeunload', confirmLeavingDuringExport);
     window.addEventListener('pagehide', cancelCurrentTask);
 
+    let finishMotion;
     try {
       if (originalPending) {
         setProgress(0, 0, 'loadingOriginal');
@@ -488,7 +500,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         : exportBook.language;
       if (typeof contentsLanguage !== 'string') void contentsLanguage.catch(() => {});
       const counts = { unlocked: 0, lockSkipped: 0, optimized: 0, kept: 0, fontSkipped: 0, invalid: 0 };
-      const panel = passwordPanel(form, signal, text, ch => catalog.chapters.indexOf(ch) + 1 || selection.indexOf(ch) + 1);
+      const panel = passwordPanel(dialog, signal, text, ch => catalog.chapters.indexOf(ch) + 1 || selection.indexOf(ch) + 1, beginMotion);
       const gate = createPasswordGate(signal, panel.prompt, waiting => {
         if (signal.aborted) return;
         current.waiting = waiting;
@@ -510,6 +522,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
           signal, onHandoff, gate, counts, fontMode: preferences.fontMode
         });
       checkAbort(signal);
+      finishMotion = beginMotion();
       outcome = { ...info, counts, total: selection.length, script, engine: engineOptions.value,
         idioms: idiomsOption.checked, size: current.size };
       const incomplete = info.failedChapters || info.failedImages || info.coverStatus === 'coverFailed';
@@ -519,9 +532,11 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       setStatus(() => text(incomplete ? 'incomplete' : 'done', txt ? 'TXT' : 'EPUB'));
       renderDetails(details, text, outcome);
     } catch (error) {
+      finishMotion ??= beginMotion();
       if (signal.aborted) setStatus(() => text('cancelledDownload'));
       else setStatus(() => text('exportError', error.message), true);
     } finally {
+      finishMotion ??= beginMotion();
       stopRangeDetection();
       if (originalOption.dataset.text === 'originalPending') setOriginalLabel('original');
       current.controller.abort();
@@ -537,6 +552,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       document.removeEventListener('visibilitychange', syncProgressMotion);
       timer.stop();
       task = undefined;
+      finishMotion();
       returnDownload.focus({ preventScroll: true });
     }
   });

@@ -36,7 +36,7 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
       const chapter = await fetchChapter(ch, signal, gate);
       const bindings = new Map();
       const state = detectMappedText(chapter, bindings);
-      if (state === 'mapped' || (state === 'uncertain' && bindings.size)) {
+      if (state === 'mapped' || (state === 'uncertain' && (bindings.size || bindings.unresolved))) {
         if (counts) counts.fontSkipped++;
         throw new Error('TXT 无法嵌入混淆字体');
       }

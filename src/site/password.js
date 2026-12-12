@@ -1,3 +1,5 @@
+import { withChapterContext } from './chapter-network.js';
+import { matchesChapter, siteControls, submitInChapter } from './password-frame.js';
 import { checkAbort } from '../platform/abort.js';
 import { CHAPTER_TIMEOUT, readResponse } from '../platform/request.js';
 import { inspectChapter } from './chapter-status.js';
@@ -27,37 +29,76 @@ function sameChapter(url) {
     /^\/forum\/\d+\/\d+\.html$/.test(target.pathname) && !target.username && !target.password;
 }
 
-async function authorize(url, data, signal) {
-  try {
-    return await readResponse(url, {
-      method: data ? 'POST' : 'GET', body: data, credentials: 'same-origin', mode: 'same-origin',
-      redirect: 'error', cache: 'no-store', signal
-    }, CHAPTER_TIMEOUT, async response => {
-      if (response.url !== url || response.status !== 200 || !/^text\/html\b/i.test(response.headers.get('content-type'))) {
-        return { error: 'passwordProtocol' };
-      }
-      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-      const { state, body } = inspectChapter(page, {
-        url, status: response.status, challenge: response.headers.get('cf-mitigated') === 'challenge'
-      });
-      if (state === 'locked') return { error: data ? 'passwordMismatch' : 'stillLocked', lock: body };
-      if (state !== 'readable' || (!data && (!body.querySelector('p, br') ||
-          body.textContent.replace(/\s/g, '').length < 20)) || body.querySelector('#pw, .alert-danger, [role=alert]') ||
-          /^(?:密[碼码](?:有[誤误]|錯誤|错误)|password incorrect)/i.test(body.textContent.trim())) {
-        return { error: 'passwordProtocol' };
-      }
-      return { body };
+function usableBody(body) {
+  if (body.querySelector('#pw, #oops, .alert, .alert-danger, [role=alert], form, input, button')) return false;
+  const content = body.cloneNode(true);
+  content.querySelectorAll('style, script, template, noscript, [hidden]').forEach(node => node.remove());
+  const text = content.textContent.trim();
+  if (/^[\p{L}]*提示(?:[：:].*)?$/u.test(text)) return false;
+  if (/^(?:密[碼码](?:有[誤误]|錯誤|错误)|password incorrect|請先登入|请先登录|access denied|無權限|无权限|出現錯誤|发生错误|章節不存在|章节不存在)[。！! ]*$/i.test(text)) return false;
+  return Boolean(content.querySelector('img[src],img[data-src],img[data-original]') ||
+    (content.querySelector('p,br,blockquote') && /[^\s\u200b]/u.test(text)));
+}
+
+async function readTarget(url, signal, data) {
+  return readResponse(url, {
+    method: data ? 'POST' : 'GET', body: data, credentials: 'same-origin', mode: 'same-origin',
+    redirect: 'error', cache: 'no-store', signal
+  }, CHAPTER_TIMEOUT, async response => {
+    if (response.url !== url || response.status !== 200 || !/^text\/html\b/i.test(response.headers.get('content-type'))) {
+      return { error: 'passwordProtocol' };
+    }
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    if (!matchesChapter(page, url) || page.querySelector('form[action*="/my/login"] input[type=password]')) return { error: 'passwordProtocol' };
+    const { state, body } = inspectChapter(page, {
+      url, status: response.status, challenge: response.headers.get('cf-mitigated') === 'challenge'
     });
+    if (state === 'locked') return { error: 'stillLocked', lock: body };
+    if (state !== 'readable' || !usableBody(body)) return { error: 'passwordProtocol' };
+    return { body };
+  });
+}
+
+async function authorize(url, kind, value, signal) {
+  let submitted = false, issue;
+  try {
+    if (kind === 'frame') {
+      const attempt = await submitInChapter(url, value, signal);
+      submitted = attempt.submitted;
+      if (attempt.error && !submitted) return { error: attempt.error, manual: true };
+      issue = attempt.error;
+    } else if (kind === 'form') {
+      const fresh = await readTarget(url, signal);
+      if (fresh.body) return fresh;
+      const submit = fresh.lock && passwordForm(fresh.lock, url);
+      if (!submit || document.hidden) return { error: 'passwordProtocol', manual: true };
+      submitted = true;
+      const response = await readTarget(url, signal, submit(value));
+      issue = response.lock ? 'passwordMismatch' : response.error;
+    }
   } catch {
     checkAbort(signal);
-    return { error: 'passwordNetwork' };
+    if (!submitted) return { error: 'passwordNetwork', manual: true };
+    issue = 'passwordNetwork';
+  }
+  // Even an inconclusive submission can change the session. Never resend it
+  // or remember the secret based on an ambiguous response.
+  try {
+    const verified = await readTarget(url, signal);
+    if (verified.body) return { body: verified.body, submitted: submitted && !issue };
+    if (verified.lock && (!issue || issue === 'passwordMismatch')) {
+      return { error: issue || verified.error, lock: verified.lock };
+    }
+    return { error: issue === 'passwordNetwork' ? issue : verified.error, manual: true };
+  } catch {
+    checkAbort(signal);
+    return { error: 'passwordNetwork', manual: true };
   }
 }
 
 // One prompt at a time, including automatic reuse. The outstanding chapter
 // keeps its pool slot and never needs a second slot for its POST.
 export function createPasswordGate(signal, prompt, waiting, counts) {
-  let tail = Promise.resolve();
   let pending = 0;
   let remembered;
   let skip = false;
@@ -65,14 +106,19 @@ export function createPasswordGate(signal, prompt, waiting, counts) {
 
   async function resolve(ch, lock) {
     checkAbort(signal);
-    let error;
+    let error, manual = false;
     while (!skip) {
       if (!sameChapter(ch.url)) throw new Error('章节地址不匹配');
-      let submit;
-      try { submit = passwordForm(lock, ch.url); } catch { /* invalid action */ }
-      const choice = remembered && submit
+      let kind = 'manual';
+      if (!manual) {
+        if (siteControls(lock)) kind = 'frame';
+        else {
+          try { if (passwordForm(lock, ch.url)) kind = 'form'; } catch { /* malformed action */ }
+        }
+      }
+      const choice = remembered && kind !== 'manual' && !document.hidden
         ? { value: remembered, reuse: true }
-        : await prompt(ch, error, !submit);
+        : await prompt(ch, error, kind === 'manual');
       checkAbort(signal);
       if (!choice.value && !choice.recheck) {
         if (choice.reuse) {
@@ -81,15 +127,16 @@ export function createPasswordGate(signal, prompt, waiting, counts) {
         }
         break;
       }
-      const result = await authorize(ch.url, submit?.(choice.value), signal);
+      const result = await authorize(ch.url, kind, choice.value, signal);
       checkAbort(signal);
       if (result.body) {
-        if (choice.reuse && submit) remembered = choice.value;
+        remembered = choice.reuse && result.submitted ? choice.value : undefined;
         counts.unlocked++;
         return result.body;
       }
       remembered = undefined;
       error = result.error;
+      manual = kind === 'manual' || result.manual;
       if (result.lock) lock = result.lock;
     }
     counts.lockSkipped++;
@@ -97,15 +144,11 @@ export function createPasswordGate(signal, prompt, waiting, counts) {
   }
 
   return {
-    get pending() { return pending > 0; },
-    async ready() { while (pending) await tail; },
     unlock(ch, lock) {
       if (++pending === 1) waiting(true);
-      const result = tail.then(() => resolve(ch, lock)).finally(() => {
+      return withChapterContext(signal, () => resolve(ch, lock)).finally(() => {
         if (!--pending) waiting(false);
       });
-      tail = result.catch(() => {});
-      return result;
     }
   };
 }

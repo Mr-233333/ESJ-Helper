@@ -1,6 +1,6 @@
 import { checkAbort, waitWithSignal } from '../../platform/abort.js';
 import { detectMappedText } from '../../site/mapped-text.js';
-import { embeddingRights, fontDirectory, limit, requireFont, tag, view } from './font-tables.js';
+import { embeddingRights, fontDirectory, glyphLookup, limit, requireFont, tag, view } from './font-tables.js';
 
 async function bounded(promise, signal) {
   let timer;
@@ -11,12 +11,10 @@ async function bounded(promise, signal) {
   } finally { clearTimeout(timer); }
 }
 
-// Worker blocked or disabled: only read the small rights record. No glyph
+// Worker blocked or disabled: only read the rights and mapping tables. No glyph
 // rewriting or Brotli decode on the UI thread.
-async function checkOriginal(bytes, signal) {
-  const record = fontDirectory(bytes).get('OS/2');
-  requireFont(record.length <= 4096);
-  if (record.length === record.bytes.length) return embeddingRights(record.bytes);
+async function readTable(record, signal) {
+  if (record.length === record.bytes.length) return record.bytes;
   const reader = new Blob([record.bytes]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
   const output = new Uint8Array(record.length);
   let length = 0;
@@ -28,8 +26,39 @@ async function checkOriginal(bytes, signal) {
       length += value.length;
     }
     requireFont(length === record.length);
-    embeddingRights(output);
+    return output;
   } finally { void reader.cancel().catch(() => {}); }
+}
+
+async function checkOriginal(bytes, signal) {
+  const tables = fontDirectory(bytes);
+  requireFont(tables.get('OS/2').length <= 4096 && tables.get('maxp').length <= 4096);
+  embeddingRights(await readTable(tables.get('OS/2'), signal));
+  const glyphCount = view(await readTable(tables.get('maxp'), signal)).getUint16(4);
+  return { valid: true, glyphCount, cmap: await readTable(tables.get('cmap'), signal) };
+}
+
+function verifyText(body, nodes) {
+  const used = new Set();
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement.closest('style,script,noscript,template')) continue;
+    let item;
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      item = nodes.get(parent);
+      if (item || parent === body || parent.style?.fontFamily) break;
+    }
+    if (!item) {
+      requireFont(!/\p{Co}/u.test(node.data));
+      continue;
+    }
+    for (const char of node.data) {
+      if (/[\s\p{Cf}]/u.test(char)) continue;
+      requireFont(item.hasGlyph(char.codePointAt(0)));
+      used.add(item);
+    }
+  }
+  for (const item of nodes.values()) requireFont(used.has(item));
 }
 
 export function chapterFonts(mode, signal, counts) {
@@ -47,8 +76,7 @@ export function chapterFonts(mode, signal, counts) {
   async function process(bytes, woff2) {
     if (workerBlocked || (!woff2 && mode === 'keep' && (tag(bytes) !== 'wOFF' || globalThis.DecompressionStream))) {
       requireFont(!woff2);
-      await checkOriginal(bytes, signal);
-      return;
+      return checkOriginal(bytes, signal);
     }
     if (woff2 && !brotli) { close(); brotli = true; }
     try {
@@ -68,7 +96,7 @@ export function chapterFonts(mode, signal, counts) {
       workerBlocked = true;
       checkAbort(signal);
       requireFont(!woff2);
-      await checkOriginal(bytes, signal);
+      return checkOriginal(bytes, signal);
     }
   }
 
@@ -93,7 +121,8 @@ export function chapterFonts(mode, signal, counts) {
     if (woff2) requireFont(reply?.valid);
     await bounded(new FontFace('ESJValidation', bytes).load(), signal);
     if (!woff2) reply = await process(bytes, false);
-    requireFont(!reply || reply.valid);
+    requireFont(reply.valid);
+    const hasGlyph = glyphLookup(reply.cmap, reply.glyphCount);
     let data = bytes;
     if (reply?.result) {
       try {
@@ -103,7 +132,7 @@ export function chapterFonts(mode, signal, counts) {
       } catch { checkAbort(signal); }
     }
     const id = 'font' + (cache.size + 1);
-    const item = { id, href: 'fonts/' + id + '.' + ext, type: 'font/' + ext, optimized: data !== bytes, data };
+    const item = { id, hasGlyph, href: 'fonts/' + id + '.' + ext, type: 'font/' + ext, optimized: data !== bytes, data };
     cache.set(key, item);
     return item;
   }
@@ -123,9 +152,10 @@ export function chapterFonts(mode, signal, counts) {
       }
     }
     requireFont(fonts.size > 0);
+    verifyText(body, nodes);
     let css = '';
     for (const [node, item] of nodes) {
-      if (node === body) css += '.chapter{font-family:' + item.id + '}';
+      if (node === body) css += '.chapter{font-family:' + item.id + ' !important}';
       else node.style.setProperty('font-family', item.id, 'important');
     }
     body.querySelectorAll('link[rel~=stylesheet]').forEach(node => node.remove());
@@ -139,12 +169,18 @@ export function chapterFonts(mode, signal, counts) {
   }
 
   return {
-    close, resources,
+    resources,
+    close() {
+      close();
+      // Packaging needs the original resources, but not the cmap readers.
+      for (const item of resources) item.hasGlyph = undefined;
+      cache.clear();
+    },
     async prepare(body, convert) {
       const bindings = new Map();
       const state = detectMappedText(body, bindings);
       if (state === 'normal') return { convert };
-      if (!bindings.size) return {}; // marker only: protect text without inventing a font
+      if (!bindings.size && !bindings.unresolved) return {}; // marker only
       if (mode === 'skip') {
         counts.fontSkipped++;
         throw new Error('按设置跳过混淆章节');

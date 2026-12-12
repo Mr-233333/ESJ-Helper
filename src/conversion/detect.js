@@ -1,3 +1,4 @@
+import { chapterRead } from '../site/chapter-network.js';
 import { checkAbort, shareRead } from '../platform/abort.js';
 import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
 import { inspectChapter } from '../site/chapter-status.js';
@@ -43,8 +44,8 @@ export async function detectOriginalScript(chapters, runChapterTask, signal) {
       if (new URL(url).origin !== location.origin) return 'originalUnknown';
       if (!chapterScriptSamples.has(url)) {
         chapterScriptSamples.set(url, shareRead(sampleSignal => runChapterTask(async () => {
-          return readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT,
-            async response => classifyChapterScript(await response.text(), response, tables));
+          return chapterRead(sampleSignal, () => readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT,
+            async response => classifyChapterScript(await response.text(), response, tables)));
         }, sampleSignal)));
       }
       return chapterScriptSamples.get(url)(signal).catch(() => {

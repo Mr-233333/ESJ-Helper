@@ -164,6 +164,12 @@ export function detectMappedText(chapter, bindings) {
       }
     }
   }
+  // A harmless marker alone is insufficient. Private-use text or a
+  // disconnected mapping declaration plus the marker needs a safe gap.
+  if (bindings && !bound.size && marked) {
+    bindings.unresolved = /\p{Co}/u.test(chapter.textContent) || faces.has(encryptedFamily) ||
+      [...faces.keys()].some(family => numericFamily.test(family) && relatedFont(family, faces, false));
+  }
   let mapped = false;
   let uncertain = marked;
   for (const family of bound) {

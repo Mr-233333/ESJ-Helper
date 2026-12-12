@@ -1,22 +1,31 @@
 import { setExpanded } from './dialog-view.js';
 import { checkAbort } from '../platform/abort.js';
 
-export function passwordPanel(form, signal, text, number) {
-  const panel = form.querySelector('.esj-password');
-  const [input, reuse] = panel.querySelectorAll('input');
+export function passwordPanel(dialog, signal, text, number, begin) {
+  const panel = dialog.querySelector('.esj-password');
+  const slot = panel.querySelector('.esj-input-slot');
+  const reuse = panel.querySelector('input[type=checkbox]');
   const [show, skip, confirm] = panel.querySelectorAll('button');
   const link = panel.querySelector('a');
   const message = panel.querySelector('[role=alert]');
-  const cancel = form.querySelector('[data-cancel-download]');
-  function hide() {
-    if (panel.contains(form.getRootNode().activeElement)) cancel.focus({ preventScroll: true });
-    setExpanded(panel, false);
+  const cancel = dialog.querySelector('[data-cancel-download]');
+
+  function release() {
+    if (panel.contains(dialog.getRootNode().activeElement)) cancel.focus({ preventScroll: true });
+    if (slot.firstChild) {
+      slot.firstChild.value = '';
+      slot.replaceChildren();
+    }
     link.removeAttribute('href');
-    input.value = '';
-    input.type = 'password';
+    show.disabled = skip.disabled = confirm.disabled = reuse.disabled = true;
+  }
+  function hide() {
+    if (!panel.hasAttribute('data-expanded')) return;
+    release();
+    const end = signal.aborted ? null : begin();
+    setExpanded(panel, false);
     reuse.checked = false;
-    show.dataset.text = 'showPassword';
-    show.textContent = text(show.dataset.text);
+    end?.();
   }
   signal.addEventListener('abort', hide, { once: true });
   return {
@@ -24,28 +33,42 @@ export function passwordPanel(form, signal, text, number) {
     prompt(ch, error, native) {
       return new Promise((resolve, reject) => {
         checkAbort(signal);
-        hide();
+        release();
+        const end = begin();
         panel.querySelector('small').textContent = text('lockTitle', number(ch), ch.title);
         message.textContent = error ? text(error) : '';
         link.hidden = !native;
+        slot.parentElement.hidden = native;
+        let input;
         if (native) link.href = ch.url;
-        input.parentElement.hidden = native;
-        for (const label of panel.querySelectorAll('label[data-text], label span[data-text]')) {
-          const title = label.localName === 'label';
-          label.dataset.text = title ? (native ? 'nativeTitle' : 'passwordRequired') : (native ? 'skipAll' : 'reuse');
-          label.textContent = text(label.dataset.text);
+        else {
+          input = document.createElement('input');
+          input.id = 'esj-secret';
+          input.type = 'password';
+          input.autocomplete = 'off';
+          input.autocapitalize = 'none';
+          input.spellcheck = false;
+          input.dataset.aria = 'password';
+          input.setAttribute('aria-label', text('password'));
+          slot.append(input);
         }
-        show.disabled = input.disabled = native;
-        confirm.disabled = false;
-        reuse.disabled = skip.disabled = false;
+        function label(node, key) {
+          node.dataset.text = key;
+          node.textContent = text(key);
+        }
+        label(panel.querySelector('label'), native ? 'nativeTitle' : 'passwordRequired');
+        label(panel.querySelector('label span'), native ? 'skipAll' : 'reuse');
+        label(show, 'showPassword');
+        show.disabled = native;
+        reuse.checked = confirm.disabled = reuse.disabled = skip.disabled = false;
         setExpanded(panel, true);
-        (native ? link : input).focus();
+        end();
+        (input ?? link).focus();
         function finish(value) {
           signal.removeEventListener('abort', abort);
-          show.onclick = skip.onclick = confirm.onclick = input.onkeydown = null;
-          link.removeAttribute('href');
-          show.disabled = skip.disabled = confirm.disabled = input.disabled = reuse.disabled = true;
-          input.value = '';
+          show.onclick = skip.onclick = confirm.onclick = null;
+          if (input) input.onkeydown = null;
+          release();
           if (signal.aborted) reject(signal.reason);
           else resolve({ value, reuse: reuse.checked, recheck: native && value === null });
         }
@@ -53,8 +76,7 @@ export function passwordPanel(form, signal, text, number) {
         signal.addEventListener('abort', abort, { once: true });
         show.onclick = () => {
           input.type = input.type === 'password' ? 'text' : 'password';
-          show.dataset.text = input.type === 'password' ? 'showPassword' : 'hidePassword';
-          show.textContent = text(show.dataset.text);
+          label(show, input.type === 'password' ? 'showPassword' : 'hidePassword');
         };
         confirm.onclick = () => {
           if (native) finish(null);
@@ -64,7 +86,7 @@ export function passwordPanel(form, signal, text, number) {
             input.focus();
           }
         };
-        input.onkeydown = event => {
+        if (input) input.onkeydown = event => {
           if (event.key === 'Enter' && !event.isComposing) {
             event.preventDefault();
             if (!event.repeat) confirm.click();
@@ -89,7 +111,7 @@ export function renderDetails(panel, text, info) {
   const list = panel.firstElementChild;
   list.replaceChildren();
   panel.dataset.cover = coverStatus || '';
-  panel.closest('form').querySelector('.esj-size').textContent = size < 1024 ? size + ' B' :
+  panel.closest('dialog').querySelector('.esj-size').textContent = size < 1024 ? size + ' B' :
     size < 1048576 ? (size / 1024).toFixed(1) + ' KiB' : (size / 1048576).toFixed(2) + ' MiB';
   function row(key, values, notices = [], hint = false) {
     const value = values.filter(Boolean).join(' · ');

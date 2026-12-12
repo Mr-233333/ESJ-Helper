@@ -1,3 +1,4 @@
+import { chapterRead } from './chapter-network.js';
 import { checkAbort } from '../platform/abort.js';
 import { readResponse, sleep, CHAPTER_TIMEOUT } from '../platform/request.js';
 import { inspectChapter } from './chapter-status.js';
@@ -19,11 +20,10 @@ function chapterError(state, error) {
 export async function fetchChapter(ch, signal, gate) {
   // Only retry request failures. A returned lock, login page, or empty body is decisive.
   for (let i = 0; i < RETRY; i++) {
-    if (gate?.pending) await gate.ready();
     let page, response;
     try {
-      [page, response] = await readResponse(ch.url, { credentials: 'include', signal }, CHAPTER_TIMEOUT,
-        async result => [new DOMParser().parseFromString(await result.text(), 'text/html'), result]);
+      [page, response] = await chapterRead(signal, () => readResponse(ch.url, { credentials: 'include', signal }, CHAPTER_TIMEOUT,
+        async result => [new DOMParser().parseFromString(await result.text(), 'text/html'), result]));
     } catch (error) {
       checkAbort(signal);
       const { state } = inspectChapter(null, { status: error.status, url: error.url });

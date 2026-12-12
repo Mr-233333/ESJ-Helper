@@ -165,7 +165,8 @@ function checkWoff2(data) {
   const v = view(data);
   const n = v.getUint16(12);
   const size = v.getUint32(20);
-  let p = 48, total = 0, os2, length;
+  let p = 48, total = 0;
+  const tables = new Map();
   let sfntSize = 12 + 16 * n;
   function number() {
     let value = 0;
@@ -187,30 +188,32 @@ function checkWoff2(data) {
     const original = number();
     requireFont(original <= limit);
     sfntSize += pad(original);
-    if (index === 6 || name === 'OS/2') {
-      requireFont(!transformed && os2 === undefined);
-      os2 = total;
-      length = original;
+    const key = name ?? ({ 0: 'cmap', 4: 'maxp', 6: 'OS/2' })[index];
+    if (['cmap', 'maxp', 'OS/2'].includes(key)) {
+      requireFont(!transformed && !tables.has(key));
+      tables.set(key, [total, total + original]);
     }
     total += transformed ? number() : original;
   }
-  requireFont(os2 !== undefined && p + size <= data.length && total <= limit && sfntSize <= limit);
+  requireFont(tables.size === 3 && p + size <= data.length && total <= limit && sfntSize <= limit);
   const raw = decodeTables(data.subarray(p, p + size), total);
-  embeddingRights(raw.subarray(os2, os2 + length));
+  embeddingRights(raw.subarray(...tables.get('OS/2')));
+  return { cmap: raw.slice(...tables.get('cmap')), glyphCount: view(raw.subarray(...tables.get('maxp'))).getUint16(4) };
 }
 
 self.onmessage = ({ data: { bytes, optimizeFont } }) => {
   try {
-    let result;
-    if (tag(bytes) === 'wOF2') checkWoff2(bytes);
+    let result, coverage;
+    if (tag(bytes) === 'wOF2') coverage = checkWoff2(bytes);
     else {
       const directory = fontDirectory(bytes);
       const rights = embeddingRights(unpack(directory.get('OS/2')));
+      coverage = { cmap: unpack(directory.get('cmap')).slice(), glyphCount: view(unpack(directory.get('maxp'))).getUint16(4) };
       if (optimizeFont && !rights) {
         try { result = optimize(bytes, directory); } catch { /* retain validated original */ }
       }
     }
-    self.postMessage({ valid: true, result }, result ? [result.buffer] : []);
+    self.postMessage({ valid: true, result, ...coverage }, [coverage.cmap.buffer, ...(result ? [result.buffer] : [])]);
   } catch {
     self.postMessage({ valid: false });
   }

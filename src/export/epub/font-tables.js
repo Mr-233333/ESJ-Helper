@@ -42,3 +42,51 @@ export function embeddingRights(os2) {
   requireFont(!(flags & ~0x108));
   return flags;
 }
+
+// Select a Unicode cmap and test the actual glyph index, including holes
+// within format 4 segments. A loadable font may still map a code to .notdef.
+export function glyphLookup(cmap, glyphCount) {
+  const data = view(cmap);
+  requireFont(data.getUint16(0) === 0 && glyphCount > 1);
+  let best = 0, base, format;
+  for (let i = 0; i < data.getUint16(2); i++) {
+    const p = 4 + i * 8;
+    const platform = data.getUint16(p), encoding = data.getUint16(p + 2);
+    if (platform !== 0 && !(platform === 3 && (encoding === 1 || encoding === 10))) continue;
+    const offset = data.getUint32(p + 4);
+    const kind = data.getUint16(offset);
+    const priority = kind === 12 ? 3 : kind === 4 ? 2 : kind === 13 ? 1 : 0;
+    if (priority > best) { best = priority; base = offset; format = kind; }
+  }
+  requireFont(best);
+  const short = format === 4;
+  const size = short ? data.getUint16(base + 2) : data.getUint32(base + 4);
+  const count = short ? data.getUint16(base + 6) / 2 : data.getUint32(base + 12);
+  requireFont(Number.isInteger(count) && size >= 16 + count * (short ? 8 : 12) && base + size <= cmap.length);
+  const u16 = p => data.getUint16(base + p);
+  const u32 = p => data.getUint32(base + p);
+  return code => {
+    if (short && code > 65535) return false;
+    let lo = 0, hi = count;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const end = short ? u16(14 + mid * 2) : u32(20 + mid * 12);
+      if (end < code) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === count) return false;
+    const start = short ? u16(16 + count * 2 + lo * 2) : u32(16 + lo * 12);
+    if (start > code) return false;
+    let glyph;
+    if (short) {
+      const p = 16 + count * 6 + lo * 2;
+      const offset = u16(p);
+      const address = p + offset + 2 * (code - start);
+      if (offset && address + 2 > size) return false;
+      glyph = offset ? u16(address) : code;
+      if (offset && !glyph) return false;
+      glyph = (glyph + u16(p - 2 * count)) & 65535;
+    } else glyph = u32(24 + lo * 12) + (format === 12 ? code - start : 0);
+    return glyph > 0 && glyph < glyphCount;
+  };
+}
