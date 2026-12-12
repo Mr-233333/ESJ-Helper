@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { inspectChapter } from '../../src/site/chapter-status.js';
 import { metadata } from './build.mjs';
 import { candidateFile, candidatePath, candidateRole } from './candidate.mjs';
 import { installGmRequest, registerImageBridge } from './cover.mjs';
@@ -73,19 +74,22 @@ export async function openPublicPage(page, mirror, key, pageBudget = publicPageB
       }
       if (!document.querySelector('.offcanvas-wrapper') || !document.querySelector('.navbar') ||
           !document.title.includes(title)) return false;
-      if (betaSample && document.querySelector('#oops, #ageGate, .age-gate, form[action*="/my/login"]')) return 'restricted';
+      if (betaSample && kind === 'detail' && document.querySelector('#oops, #ageGate, .age-gate, form[action*="/my/login"]')) return 'restricted';
       if (kind === 'detail') {
         return Boolean(document.querySelector('.book-detail h2') && document.querySelector('.site-footer') &&
           document.querySelector('#chapterList a[href*="' + chapter + '"]')) && 'ok';
       }
       if (!new RegExp(chapterTitle).test(document.title)) return false;
       const body = document.querySelector('.forum-content');
-      if (body?.querySelector('#oops')) return 'chapter-unavailable';
+      if (body || document.readyState !== 'loading') {
+        const { state } = window.__esjInspectChapter(document);
+        if (state !== 'readable') return state !== 'missing' || document.readyState === 'complete' ? state : false;
+      }
       return (body?.textContent.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 100 && 'ok';
     }, { kind: key, title: sample.title, chapter: sample.chapter, chapterTitle: sample.chapterTitle.source, betaSample: sample !== guestBook }, { timeout: remaining(), polling: 100 })
       .then(handle => handle.jsonValue());
     if (observation !== 'ok') return finish({ code: observation, reason: observation === 'challenge'
-      ? 'Challenge or access restriction page returned' : 'ESJ Zone returned an access restriction or unavailable chapter placeholder' });
+      ? 'Challenge or access restriction page returned' : 'Expected public content was unavailable (' + observation + ')' });
     // Export interactions depend on the site's own DOM/jQuery initialization.
     if (key === 'detail' || onReady) {
       awaitingNativeReady = true;
@@ -118,6 +122,7 @@ export async function openCandidateBrowser(root, expectedVersion, { acceptDownlo
     session.setDefaultTimeout(2400);
     const trackCover = acceptDownloads ? await registerImageBridge(session) : undefined;
     await session.addInitScript({ content: '(\n' + preparePage.toString() + '\n)();\n' +
+      'window.__esjInspectChapter = (' + inspectChapter.toString() + ');\n' +
       (trackCover ? '(' + installGmRequest.toString() + ')();\n' : '') + text +
       '\nwindow.__esjSmoke.returned = true;\n//# sourceURL=' + candidateSource });
     return { browser, candidate, session, trackCover };

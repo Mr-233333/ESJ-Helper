@@ -27,7 +27,7 @@ export async function readResponse(url, options, timeout, readBody) {
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const response = await fetch(url, { ...options, signal: controller.signal });
-    if (!response.ok) throw new Error('HTTP ' + response.status);
+    if (!response.ok) throw Object.assign(new Error('HTTP ' + response.status), { status: response.status, url: response.url });
     // 保持计时直到正文读完，响应头抵达后正文也可能停住。
     const result = await readBody(response);
     checkAbort(signal);

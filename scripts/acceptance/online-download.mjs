@@ -28,10 +28,11 @@ export async function probeCompanionChapter(page, budget, chapter = downloadChap
       }
       const html = await response.text();
       const doc = new DOMParser().parseFromString(html, 'text/html');
-      const body = doc.querySelector('.forum-content');
+      const { state, body } = window.__esjInspectChapter(doc, { status: response.status, url: final.href });
+      if (state !== 'readable') return finish({ code: state, reason: 'Expected public chapter was unavailable (' + state + ')' });
       const titleMatches = doc.title.includes(bookTitle) && new RegExp(chapter.title).test(doc.title);
       const letters = body?.textContent.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
-      return titleMatches && !body?.querySelector('#oops') && letters >= 100
+      return titleMatches && letters >= 100
         ? finish({ expectedContent: true, html }) : finish({ reason: 'Expected public chapter title or readable body was unavailable' });
     } catch (error) {
       return finish(error.name === 'TimeoutError' ? { code: 'timeout', reason: 'Public chapter request timed out' }

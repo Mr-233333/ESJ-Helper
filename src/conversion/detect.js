@@ -1,11 +1,14 @@
 import { checkAbort, shareRead } from '../platform/abort.js';
 import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
-import { hasMappedChapter } from '../site/mapped-text.js';
+import { inspectChapter } from '../site/chapter-status.js';
+import { detectMappedText } from '../site/mapped-text.js';
 import { getConversionTables } from './site.js';
 
-function classifyChapterScript(html, tables) {
-  const content = new DOMParser().parseFromString(html, 'text/html').querySelector('.forum-content');
-  if (!content || hasMappedChapter(content)) return 'originalUnknown';
+function classifyChapterScript(html, response, tables) {
+  const { state, body: content } = inspectChapter(new DOMParser().parseFromString(html, 'text/html'), {
+    url: response.url, challenge: response.headers.get('cf-mitigated') === 'challenge'
+  });
+  if (state !== 'readable' || detectMappedText(content) !== 'normal') return 'originalUnknown';
   content.querySelectorAll('script, style, noscript').forEach(node => node.remove());
   return classifyTextScript(content.textContent, tables);
 }
@@ -40,9 +43,8 @@ export async function detectOriginalScript(chapters, runChapterTask, signal) {
       if (new URL(url).origin !== location.origin) return 'originalUnknown';
       if (!chapterScriptSamples.has(url)) {
         chapterScriptSamples.set(url, shareRead(sampleSignal => runChapterTask(async () => {
-          const html = await readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT,
-            response => response.text());
-          return classifyChapterScript(html, tables);
+          return readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT,
+            async response => classifyChapterScript(await response.text(), response, tables));
         }, sampleSignal)));
       }
       return chapterScriptSamples.get(url)(signal).catch(() => {

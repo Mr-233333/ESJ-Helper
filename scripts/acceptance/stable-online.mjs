@@ -234,8 +234,9 @@ async function follow(page, link, path) {
 }
 
 async function assertReading(tab, sentence) {
-  if (await tab.locator('.forum-content #oops').count()) throw new SiteBlocked('Public reading text was restricted');
   await tab.locator('.forum-content').waitFor({ state: 'visible' });
+  const state = await tab.evaluate(() => window.__esjInspectChapter(document).state);
+  if (state !== 'readable') throw new SiteBlocked('Public reading text was unavailable (' + state + ')');
   const targets = '.offcanvas-wrapper :is(#reply, .commentEditor, .comments-section):not(.forum-content *)';
   assert(await tab.locator(targets).count(), 'The reading sample no longer exposes comments or a reply form');
   await tab.locator('html.esj-hide-novel-comments .offcanvas-wrapper.esj-novel-comments').waitFor({ state: 'attached' });

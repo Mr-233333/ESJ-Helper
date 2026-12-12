@@ -1,19 +1,18 @@
 import { checkAbort } from '../platform/abort.js';
 import { createCheckpoint } from '../platform/checkpoint.js';
-import { fetchRaw } from '../site/chapters.js';
-import { hasMappedChapter } from '../site/mapped-text.js';
+import { fetchChapter } from '../site/chapters.js';
+import { detectMappedText } from '../site/mapped-text.js';
 import { downloadFile } from '../platform/download.js';
 import { runPool } from '../platform/task-pool.js';
 
 // 提取纯文本（TXT 用）
-async function parseText(html, convert, signal) {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const el = doc.querySelector('.forum-content');
-  if (!el) return null;
+async function parseText(el, convert, signal) {
   const chunks = [];
   const checkpoint = createCheckpoint(signal);
-  for (const p of el.querySelectorAll('p')) {
-    const clone = p.cloneNode(true);
+  const paragraphs = el.querySelectorAll('p');
+  for (const paragraph of paragraphs.length ? paragraphs : [el]) {
+    const clone = paragraph.cloneNode(true);
+    clone.querySelectorAll('script,style,noscript,template,form,[hidden]').forEach(node => node.remove());
     clone.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
     clone.querySelectorAll('img').forEach(img => img.replaceWith('[图]'));
     const t = clone.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
@@ -22,7 +21,7 @@ async function parseText(html, convert, signal) {
     if (pause) await pause;
   }
   const text = chunks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
-  return convert && !hasMappedChapter(el) ? convert(text) : text;
+  return convert && detectMappedText(el) === 'normal' ? convert(text) : text;
 }
 
 export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask, { signal, onHandoff } = {}) {
@@ -34,9 +33,9 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
   const parts = await runPool(chapters, runChapterTask, async (ch) => {
     const title = convert ? convert(ch.title) : ch.title;
     try {
-      const html = await fetchRaw(ch, signal);
-      const text = await parseText(html, convert, signal);
-      if (text === null) throw new Error('未找到正文');
+      const chapter = await fetchChapter(ch, signal);
+      const text = await parseText(chapter, convert, signal);
+      if (!text) throw new Error('未找到正文');
       return title + '\n\n' + text;
     } catch (e) {
       checkAbort(signal);

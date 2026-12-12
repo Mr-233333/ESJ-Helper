@@ -74,10 +74,12 @@ export function chapterProjections({ chapters, synopsis, beta }) {
     const doc = parser.parseFromString(html, source ? 'text/html' : 'application/xml');
     if (!source && doc.querySelector('parsererror')) throw new Error('Invalid EPUB chapter XHTML');
     const body = doc.querySelector(source ? '.forum-content' : '.chapter');
-    if (!body) throw new Error('The expected chapter body was missing');
-    const mapped = source && (body.closest('.my-encrypted-content, [style*="EncryptedFont" i]') ||
-      body.querySelector('.my-encrypted-content, [style*="EncryptedFont" i]') ||
-      [...doc.querySelectorAll('style')].some(node => /font-family\s*:\s*['"]?EncryptedFont\b/i.test(node.textContent)));
+    if (!body || (source && window.__esjInspectChapter(doc).state !== 'readable')) {
+      throw new Error('The expected chapter body was missing');
+    }
+    // Quality samples cover readable chapters. An unrelated font declaration must not suppress conversion.
+    const protection = '.my-encrypted-content, [style*="EncryptedFont" i]';
+    const mapped = source && Boolean(body.closest(protection) || body.querySelector(protection));
     let txt;
     if (source) {
       txt = [...body.querySelectorAll('p')].map(p => {

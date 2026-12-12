@@ -7,6 +7,7 @@ import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { after, before, test } from 'node:test';
 import { bookPath, download, exportField, fixturePage, golden, launchBrowser, openEpub, openExport, returnToDownloadSettings,
   origin, preferencesKey, settingsHash, showExport } from './browser-fixtures.mjs';
+import { fontSamples, mappedProse, numericStyle } from './fixtures/chapter-fonts.mjs';
 
 let browser;
 before(async () => { browser = await launchBrowser(); });
@@ -83,6 +84,24 @@ test('O06 Detect traditional, simplified, mixed, Japanese and mapped original te
   });
   assert.deepEqual(results, ['originalTraditional', 'originalSimplified', 'originalMixed', 'originalUnknown',
     'originalUnknown', 'originalTraditional', 'originalUnknown']);
+
+  const states = await page.evaluate(async samples => {
+    const { detectMappedText } = await import('/__src/site/mapped-text.js');
+    const parser = new DOMParser();
+    const detect = html => detectMappedText(parser.parseFromString(html, 'text/html').querySelector('.forum-content'));
+    const results = Object.fromEntries(Object.entries(samples).map(([name, html]) => [name, detect(html)]));
+    // Check the fallback parser used when constructable stylesheets are unavailable.
+    const replaceSync = CSSStyleSheet.prototype.replaceSync;
+    CSSStyleSheet.prototype.replaceSync = undefined;
+    try { results.legacy = detect(samples.woff2); }
+    finally { CSSStyleSheet.prototype.replaceSync = replaceSync; }
+    return results;
+  }, fontSamples);
+  assert.deepEqual(states, {
+    ttf: 'mapped', woff: 'mapped', woff2: 'mapped', late: 'normal', unrelated: 'normal',
+    numericTrueType: 'uncertain', corrupted: 'uncertain', remote: 'uncertain', custom: 'normal', numericCustom: 'normal',
+    markerOnly: 'uncertain', notranslate: 'normal', legacy: 'mapped'
+  });
 });
 
 test('O07 Default engine converts both ways and reuses the dictionary after navigation', async t => {
@@ -201,10 +220,11 @@ test('O13 EPUB trims only edge whitespace and preserves indentation, images, rul
   const { page } = await checkout(t);
   await page.goto(origin + bookPath);
   const chapters = await page.evaluate(async () => {
-    const { parseHtml } = await import('/__src/export/epub/chapter.js');
+    const { parseChapterContent } = await import('/__src/export/epub/chapter.js');
     return Promise.all([101, 102, 103].map(async id => {
-      const body = await (await fetch('/forum/9001/' + id + '.html')).text();
-      return parseHtml(body, { n: 0 }, {}, null).html;
+      const html = await (await fetch('/forum/9001/' + id + '.html')).text();
+      const body = new DOMParser().parseFromString(html, 'text/html').querySelector('.forum-content');
+      return parseChapterContent(body, { n: 0 }, {}, null).html;
     }));
   });
   assert.match(chapters[0], /class="chapter"><p>　雲端地圖/);
@@ -218,11 +238,12 @@ test('O14 EPUB converts an idiom across bold and italic without removing their m
   const { page } = await checkout(t);
   await page.goto(origin + bookPath);
   const result = await page.evaluate(async () => {
-    const { parseHtml } = await import('/__src/export/epub/chapter.js');
+    const { parseChapterContent } = await import('/__src/export/epub/chapter.js');
     const { getOpenCCConverter } = await import('/__src/conversion/opencc.js');
     const convert = await getOpenCCConverter('simplified', true);
     const html = await (await fetch('/forum/9001/101.html')).text();
-    return parseHtml(html, { n: 0 }, {}, convert).html;
+    const body = new DOMParser().parseFromString(html, 'text/html').querySelector('.forum-content');
+    return parseChapterContent(body, { n: 0 }, {}, convert).html;
   });
   assert.match(result, /还有<strong>软<\/strong><em>件<\/em>与鼠标。/);
 });
@@ -272,20 +293,48 @@ test('O16 Whole-site conversion leaves original text available for EPUB export',
   assert.match(epub.xml('chapter1.xhtml'), /還有<strong>軟<\/strong><em>體<\/em>與滑鼠。/);
 });
 
-test('O17 Mapped chapter text survives site reading conversion, EPUB and TXT export', async t => {
+test('O17 Mapped and suspicious chapter text survives reading conversion, EPUB and TXT export', async t => {
   const mapped = chapterPath(120);
-  const { page } = await checkout(t, { candidate: true, preferences: { readingScope: 'site', readingScript: 'simplified' } });
+  const late = chapterPath(121);
+  const { page, requests } = await checkout(t, { candidate: true,
+    preferences: { readingScope: 'site', readingScript: 'simplified', readingIdioms: true },
+    respond: async (route, url) => {
+      if (url.pathname === late) return route.fulfill({ contentType: 'text/html; charset=utf-8', body: fontSamples.late }).then(() => true);
+      if (url.pathname === mapped && url.searchParams.has('font')) {
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: fontSamples[url.searchParams.get('font')] }).then(() => true);
+      }
+      if (url.pathname === bookPath && url.searchParams.has('fonts')) {
+        const detail = await readFile(new URL('./fixtures/detail.html', import.meta.url), 'utf8');
+        const body = detail.replace(chapterPath(102), mapped + '?font=woff2')
+          .replace(chapterPath(103), mapped + '?font=corrupted');
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body }).then(() => true);
+      }
+      return false;
+    },
+  });
   await page.goto(origin + mapped);
   await page.waitForFunction(() => document.title === '测试混淆页 - ESJ Zone');
   assert.equal(await page.locator('.entry-navigation').innerText(), '目录');
-  assert.equal(await page.locator('.my-encrypted-content').innerText(), '雲圖軟體與滑鼠');
-  await openExport(page, bookPath + '?mapped=1');
-  await exportField(page, '[name=start]').fill('3');
+  assert.equal(await page.locator('.my-encrypted-content').innerText(), mappedProse);
+
+  await page.goto(origin + late);
+  await page.waitForFunction(() => document.querySelector('.glyphs').textContent === '云图软件与鼠标');
+  await page.evaluate(link => document.head.insertAdjacentHTML('beforeend', link), numericStyle);
+  await page.waitForFunction(text => document.querySelector('.glyphs').textContent === text, mappedProse);
+  assert.equal(await page.locator('.entry-navigation').innerText(), '目录');
+
+  await openExport(page, bookPath + '?fonts=1');
+  await exportField(page, '[name=start]').fill('2');
   await setScript(page, 'simplified', 'opencc', true);
   const txt = await readFile(await download(page, 'txt'), 'utf8');
-  assert.match(txt, /雲圖軟體與滑鼠/);
+  assert.equal(txt.split(mappedProse).length - 1, 2);
   const epub = openEpub(await download(page, 'epub'));
-  assert.match(epub.xml('chapter1.xhtml'), /雲圖軟體與滑鼠/);
+  for (const file of ['chapter1.xhtml', 'chapter2.xhtml']) {
+    assert.ok(epub.xml(file).includes(mappedProse));
+    assert.doesNotMatch(epub.xml(file), /@font-face|data:font/);
+  }
+  assert.ok(!epub.entries.some(file => /\.(?:ttf|woff2?)$/.test(file)));
+  assert.ok(![...requests.keys()].some(url => url.startsWith('https://fonts.invalid')));
 });
 
 test('O18 An unavailable OpenCC CDN leaves original and default exports usable and can recover', async t => {
@@ -500,4 +549,51 @@ test('O26 Incomplete ruby in the EPUB chapter and synopsis stays readable and pa
     { text: '简空（）行介云（云）', breaks: 1, styled: 'blue', emphasis: undefined,
       readings: [[null, [['rp', '（'], ['rt', '云'], ['rp', '）']]]] },
   ]);
+});
+
+
+test('O33 Chapter access distinguishes password locks, login, restrictions, empty pages and request errors', async t => {
+  const locked = await readFile(new URL('./fixtures/chapter-access.html', import.meta.url), 'utf8');
+  const lockPath = chapterPath(102);
+  const { page, requests } = await checkout(t, { candidate: true, respond: async (route, url) =>
+    url.pathname === lockPath && route.fulfill({ contentType: 'text/html; charset=utf-8', body: locked }).then(() => true)
+  });
+  await openExport(page);
+  const states = await page.evaluate(async passwordPage => {
+    const { inspectChapter } = await import('/__src/site/chapter-status.js');
+    const parser = new DOMParser();
+    const chapter = contents => '<div class="forum-content">' + contents + '</div>';
+    const inspect = (html, response) => inspectChapter(parser.parseFromString(html, 'text/html'), response).state;
+    return [
+      inspect(passwordPage, { status: 200 }),
+      inspect(chapter('<p>正常正文</p><input id="pw" type="text"><button>送出</button>')),
+      inspect(chapter('<img data-src="/images/shared.png">')),
+      inspect(chapter('<p>登入畫面</p>'), { status: 200, url: 'https://esjzone.one/my/login' }),
+      inspect('<form action="/my/login"><input type="password"></form>'),
+      inspect(chapter('<div id="oops"><a href="/my/login">請先登入</a></div>')),
+      inspect(chapter('<div id="oops">沒有權限</div>')),
+      inspect(chapter('<p>混入錯誤頁面的文字</p>'), { status: 403 }),
+      inspect('<title>Just a moment...</title>' + chapter('<p>非正文</p>')),
+      inspect('<title>502 Bad Gateway</title>' + chapter('<p>非正文</p>')),
+      inspect('request failed', { status: 503 }),
+      inspect(chapter('<p>　<br></p><script>不是正文</script><style>p {}</style><form>不是正文</form>')),
+      inspect('<p>沒有正文容器</p>')
+    ];
+  }, locked);
+  assert.deepEqual(states, ['locked', 'readable', 'readable', 'login', 'login', 'login', 'restricted', 'restricted',
+    'restricted', 'request-error', 'request-error', 'missing', 'missing']);
+
+  await exportField(page, '[name=start]').fill('2');
+  await exportField(page, 'option[value=original]:not([data-text=originalPending])').waitFor({ state: 'attached' });
+  const samples = requests.get(lockPath) ?? 0;
+  const txt = await readBomTxt(await download(page, 'txt'));
+  assert.match(txt, /\[抓取失败: 章节需要密码 /);
+  assert.match(txt, /這是最後一章/);
+  assert.doesNotMatch(txt, /輸入本章密碼/);
+  const epub = openEpub(await download(page, 'epub'));
+  assert.match(epub.xml('chapter1.xhtml'), /\[抓取失败: 章节需要密码 /);
+  assert.doesNotMatch(epub.xml('chapter1.xhtml'), /輸入本章密碼|<input/);
+  assert.match(epub.xml('chapter2.xhtml'), /這是最後一章/);
+  assert.match(await exportField(page, '.esj-status').textContent(), /1\s*章/);
+  assert.equal(requests.get(lockPath) - samples, 2);
 });

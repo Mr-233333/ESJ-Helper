@@ -1,6 +1,7 @@
 import { getConversionTables } from '../conversion/site.js';
 import { chapterTextRuns, convertTextRun } from '../conversion/text.js';
-import { hasMappedChapter, mappedTextSelector } from './mapped-text.js';
+import { inspectChapter } from './chapter-status.js';
+import { detectMappedText, mappedTextSelector } from './mapped-text.js';
 import { readOriginalPage } from './original-page.js';
 
 const excluded = [
@@ -16,7 +17,8 @@ function pageTextRuns(body, preserveChapter) {
 
 export async function readNativeTextSources(encoding, preserveChapter) {
   const [page, tables] = await Promise.all([readOriginalPage(), getConversionTables()]);
-  preserveChapter ||= hasMappedChapter(page.querySelector('.forum-content'));
+  const { body, state } = inspectChapter(page);
+  preserveChapter ||= Boolean(body && (state !== 'readable' || detectMappedText(body) !== 'normal'));
   const candidates = encoding === '1' ? [tables.simplified] : encoding === '2' ? [tables.traditional] : Object.values(tables);
   const sources = new Map();
   for (const nodes of pageTextRuns(page.body, preserveChapter)) {

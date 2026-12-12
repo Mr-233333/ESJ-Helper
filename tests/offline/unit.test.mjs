@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import test from 'node:test';
 import { readResponse, requestExternalImage } from '../../src/platform/request.js';
-import { fetchRaw } from '../../src/site/chapters.js';
+import { fetchChapter } from '../../src/site/chapters.js';
 import { createElapsedTimer } from '../../src/ui/elapsed-time.js';
 
 test('O01 A response body can time out after headers arrive', async t => {
@@ -26,7 +26,7 @@ test('O01 A response body can time out after headers arrive', async t => {
 test('O02 A chapter retries twice and surfaces the final error', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const fetch = t.mock.method(globalThis, 'fetch', async () => ({ ok: false, status: 503 }));
-  const processed = assert.rejects(fetchRaw({ url: 'https://book.invalid/chapter' }), /HTTP 503/);
+  const processed = assert.rejects(fetchChapter({ url: 'https://book.invalid/chapter' }), /HTTP 503/);
   await nextTurn();
   assert.equal(fetch.mock.callCount(), 1);
   t.mock.timers.tick(1_500);

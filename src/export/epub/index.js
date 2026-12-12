@@ -1,9 +1,9 @@
-import { fetchRaw } from '../../site/chapters.js';
+import { fetchChapter } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
 import { checkAbort } from '../../platform/abort.js';
 import { createCheckpoint } from '../../platform/checkpoint.js';
 import { createTaskPool, runPool } from '../../platform/task-pool.js';
-import { chapterHtml, parseHtml } from './chapter.js';
+import { chapterHtml, parseChapterContent } from './chapter.js';
 import { prepareDescription, prepareSynopsis } from './synopsis.js';
 import { downloadImage, prepareChapterImage, loadBookCover, MIME } from './images.js';
 import { CONTENTS, SYNOPSIS, NAVIGATION, tocXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml, stripInvalidXmlCharacters } from './documents.js';
@@ -48,9 +48,8 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     const episodes = await runPool(chapters, runChapterTask, async (ch) => {
       const title = convert ? convert(ch.title) : ch.title;
       try {
-        const html = await fetchRaw(ch, signal);
-        const parsed = parseHtml(html, imgCounter, imgMap, convert);
-        if (parsed === null) throw new Error('未找到正文');
+        const chapter = await fetchChapter(ch, signal);
+        const parsed = parseChapterContent(chapter, imgCounter, imgMap, convert);
         parsed.images.forEach(im => allImages.push(im));
         return { title, ...parsed };
       } catch (e) {
