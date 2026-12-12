@@ -1,3 +1,4 @@
+import { openccData } from '../../src/platform/data-sources.js';
 import assert from 'node:assert/strict';
 import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ const chapterPath = id => `/forum/9001/${id}.html`;
 const checkout = (t, options) => fixturePage(t, browser, options);
 const timer = page => exportField(page, '[role=timer]');
 const profile = page => page.locator('#esj-helper-settings-page');
-const opencc = 'https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js';
+const opencc = openccData.sources[0];
 
 async function setScript(page, script, engine = 'site', idioms = false) {
   await returnToDownloadSettings(page);
@@ -121,11 +122,11 @@ test('O07 Default engine converts both ways and reuses the dictionary after navi
   assert.equal(requests.get('/assets/js/chinese_convert.js'), 1);
 });
 
-test('O08 Real OpenCC converts both ways and switches regional idioms through the page bridge', async t => {
+test('O08 Real OpenCC converts both ways and switches regional idioms without a page global', async t => {
   const { page, requests } = await checkout(t);
   await page.goto(origin + bookPath);
   const results = await page.evaluate(async () => {
-    window.unsafeWindow = {}; // Force the same page-script bridge used when the sandbox hides OpenCC.
+    window.unsafeWindow = {}; // No access to a page global in an isolated world.
     const { getConverter } = await import('/__src/conversion/converter.js');
     return Promise.all([
       ['traditional', false, '鼠标与软件'],

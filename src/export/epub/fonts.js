@@ -1,3 +1,5 @@
+import { brotliData } from '../../platform/data-sources.js';
+import { getData, dataStatus, retryTime } from '../../platform/data-cache.js';
 import { checkAbort, waitWithSignal } from '../../platform/abort.js';
 import { detectMappedText } from '../../site/mapped-text.js';
 import { embeddingRights, fontDirectory, glyphLookup, limit, requireFont, tag, view } from './font-tables.js';
@@ -61,41 +63,84 @@ function verifyText(body, nodes) {
   for (const item of nodes.values()) requireFont(used.has(item));
 }
 
-export function chapterFonts(mode, signal, counts) {
-  const cache = new Map();
-  const resources = [];
-  let queue = Promise.resolve();
-  let worker, workerUrl, brotli = false;
-  let workerBlocked = false;
+function fontProcessor(signal) {
+  let worker, workerUrl, ready;
   function close() {
     worker?.terminate();
     if (workerUrl) URL.revokeObjectURL(workerUrl);
-    worker = workerUrl = undefined;
+    worker = workerUrl = ready = undefined;
   }
 
+  async function exchange(message, transfer = []) {
+    checkAbort(signal);
+    try {
+      return await bounded(new Promise((resolve, reject) => {
+        worker.onerror = event => { event.preventDefault(); reject(new Error('Font worker')); };
+        worker.onmessage = event => resolve(event.data);
+        worker.postMessage(message, transfer);
+      }), signal);
+    } finally {
+      worker.onerror = worker.onmessage = null;
+    }
+  }
+
+  async function start(woff2) {
+    if (worker && woff2 && !ready) close();
+    if (!worker) {
+      // Keep the URL alive for WebKit until termination.
+      workerUrl = URL.createObjectURL(new Blob([woff2 ? __ESJ_BROTLI__ : '', __ESJ_FONT_WORKER__], { type: 'text/javascript' }));
+      worker = new Worker(workerUrl);
+    }
+    if (!woff2 || ready) return ready;
+    const result = await exchange({ probe: true });
+    if (result.native) return ready = 'native';
+    requireFont(result.native === false);
+    const dictionary = (await getData(brotliData, signal)).slice();
+    requireFont((await exchange({ dictionary }, [dictionary.buffer])).valid);
+    return ready = dataStatus(brotliData);
+  }
+
+  return {
+    close, start,
+    async run(bytes, optimizeFont) {
+      const copy = bytes.slice();
+      return exchange({ bytes: copy, optimizeFont }, [copy.buffer]);
+    }
+  };
+}
+
+export async function checkFontSupport(signal) {
+  const processor = fontProcessor(signal);
+  try { return await processor.start(true); }
+  finally { processor.close(); }
+}
+
+export function chapterFonts(mode, signal, counts) {
+  const cache = new Map();
+  const resources = [];
+  const processor = fontProcessor(signal);
+  let queue = Promise.resolve();
+  let workerBlocked = false, dictionaryRetry = 0;
+
   async function process(bytes, woff2) {
+    // One failed dictionary download must not fan out to every WOFF2 in a book.
+    if (woff2 && Date.now() < dictionaryRetry && dataStatus(brotliData) === 'failed') throw new Error('Dictionary unavailable');
     if (workerBlocked || (!woff2 && mode === 'keep' && (tag(bytes) !== 'wOFF' || globalThis.DecompressionStream))) {
       requireFont(!woff2);
       return checkOriginal(bytes, signal);
     }
-    if (woff2 && !brotli) { close(); brotli = true; }
     try {
-      if (!worker) {
-        // WebKit can resolve a blob URL after the constructor returns.
-        workerUrl = URL.createObjectURL(new Blob([brotli ? __ESJ_BROTLI__ : '', __ESJ_FONT_WORKER__], { type: 'text/javascript' }));
-        worker = new Worker(workerUrl);
-      }
-      return await bounded(new Promise((resolve, reject) => {
-        worker.onerror = event => { event.preventDefault(); reject(new Error()); };
-        worker.onmessage = event => resolve(event.data);
-        const copy = bytes.slice();
-        worker.postMessage({ bytes: copy, optimizeFont: mode === 'optimize' }, [copy.buffer]);
-      }), signal);
-    } catch {
-      close();
-      workerBlocked = true;
+      await processor.start(woff2);
+      return await processor.run(bytes, mode === 'optimize');
+    } catch (error) {
+      processor.close();
       checkAbort(signal);
-      requireFont(!woff2);
+      // A codec failure or a slow font must not disable the next Worker.
+      if (!globalThis.Worker || error.name === 'SecurityError') workerBlocked = true;
+      if (woff2) {
+        dictionaryRetry = retryTime(brotliData);
+        throw error;
+      }
       return checkOriginal(bytes, signal);
     }
   }
@@ -171,7 +216,7 @@ export function chapterFonts(mode, signal, counts) {
   return {
     resources,
     close() {
-      close();
+      processor.close();
       // Packaging needs the original resources, but not the cmap readers.
       for (const item of resources) item.hasGlyph = undefined;
       cache.clear();

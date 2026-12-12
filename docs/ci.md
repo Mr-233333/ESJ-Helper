@@ -37,9 +37,12 @@ gh workflow run stable-acceptance.yml --ref dev -f online_platform=github
 ```sh
 npm ci
 npm ci --prefix tests/offline --ignore-scripts --no-audit --no-fund
+node scripts/acceptance/test-data.mjs
 npm exec --prefix tests/offline -- playwright install --only-shell chromium
 node scripts/acceptance/install-quality-tools.mjs
 ```
+
+离线 Job 在依赖安装阶段运行 [test-data.mjs](../scripts/acceptance/test-data.mjs)，按 SHA-256 复核并按需准备两个上游对象。默认目录为 `~/.cache/esj-data`，也支持 `$XDG_CACHE_HOME/esj-data`。Actions 缓存键包含资源清单摘要。缺失或损坏时先重跑准备命令，准备失败不能宣告离线通过。实际测试拦截外部请求，无需访问 CDN。该缓存只保存公开二进制数据。
 
 需要 Beta 离线检查时再安装 WebKit：
 

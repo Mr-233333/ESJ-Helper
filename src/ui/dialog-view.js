@@ -120,8 +120,8 @@ export function createDialogView(actions) {
       .esj-details svg { color:#718079; }
       .esj-details span:last-of-type { color:#242424; }
       .esj-details span:last-of-type, .esj-details small { text-align:right; }
-      .esj-details small { grid-column:2/-1; color:#677580; font-size:13px; }
-      .esj-details small.esj-warning { color:#a25b26; margin-top:-2px; }
+      .esj-details small { grid-column:2/-1; margin-top:-2px; color:#677580; font-size:13px; }
+      .esj-details small.esj-warning { color:#a25b26; }
       .esj-body { position:relative; display:flow-root; }
       .esj-body[data-moving] { overflow:hidden; }
       .esj-body[data-moving] .esj-motion, .esj-options.esj-motion, .esj-status-row .esj-motion { transition:none; }

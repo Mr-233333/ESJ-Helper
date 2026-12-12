@@ -1,3 +1,4 @@
+import { exportBusy } from '../platform/data-idle.js';
 import { createDownloadMotion } from './download-motion.js';
 import { passwordPanel, renderDetails } from './download-details.js';
 import { createPasswordGate } from '../site/password.js';
@@ -335,7 +336,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     if (!latestProgress) return;
     const { done, total, name } = latestProgress;
     if (task?.waiting) {
-      setStatus(() => text('waitingPassword', done, total));
+      setStatus(() => text(task.waiting, done, total));
       progressMotion.update(0, 0, 'waitingPassword');
       track.removeAttribute('aria-valuemax');
       track.removeAttribute('aria-valuenow');
@@ -421,6 +422,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
 
     const current = { controller: new AbortController(), delivered: false };
     task = current;
+    exportBusy(true, scriptOption.value !== 'original' && engineOptions.value === 'opencc');
     const { signal } = current.controller;
     const txt = event.submitter?.value === 'txt';
     const interfaceLanguage = locale;
@@ -552,6 +554,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       document.removeEventListener('visibilitychange', syncProgressMotion);
       timer.stop();
       task = undefined;
+      exportBusy(false);
       finishMotion();
       returnDownload.focus({ preventScroll: true });
     }

@@ -1,3 +1,4 @@
+import { openccData } from '../../src/platform/data-sources.js';
 import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -54,7 +55,7 @@ export function observeRelevantRequests(page, records, chapterPaths = fixedPaths
     const from = request.redirectedFrom();
     const previous = from && requests.get(from);
     const fixedChapter = mirrorOf(url.hostname) && chapterPaths.has(url.pathname);
-    const opencc = url.hostname === 'cdn.jsdelivr.net' && /^\/npm\/opencc-js@[^/]+\/dist\/umd\/full\.js$/.test(url.pathname);
+    const opencc = openccData.sources.includes(url.href);
     if (!previous && !fixedChapter && !opencc) return;
     const record = { target: previous?.target ?? (opencc ? 'OpenCC' : url.pathname), url: publicAddress(url) };
     requests.set(request, record);

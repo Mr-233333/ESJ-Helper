@@ -2,7 +2,7 @@ import { mountSettingsFooter } from './ui/settings.js';
 import { mountSettingsPage, mountSettingsPageStyles, prepareSettingsRoute } from './ui/settings-page.js';
 import { mountSettingsNavigation, mountSettingsNavigationStyles } from './ui/settings-navigation.js';
 import { mountDownloadDialog } from './ui/dialog.js';
-import { loadOpenCC } from './conversion/opencc.js';
+import { prepareIdleData } from './platform/data-idle.js';
 import { createUpdateChecker } from './updates.js';
 import { connectSiteLanguage, restoreSiteLanguage } from './site/language.js';
 import { chapterBookPath, chapterNavigationSelector, isNovelChapterLink, mountOnlineReading } from './site/reading.js';
@@ -90,9 +90,6 @@ function start(finishSettingsRoute) {
     if (isDetail) earlyTargets.push(['.book-detail .sp-buttons', actions => {
       downloadActions = actions;
       mountDownloadDialog(actions, siteReady, reading.hasSiteConversion);
-      void initialPreferences.then(({ exportMode, engine, script }) => {
-        if (exportMode === 'override' && engine === 'opencc' && script !== 'original') void loadOpenCC().catch(() => {});
-      });
     }]);
     watchMountTargets(body, earlyTargets);
 
@@ -104,6 +101,8 @@ function start(finishSettingsRoute) {
       if (trigger?.nextElementSibling) downloadActions.append(trigger);
 
       reading.start();
+      if (document.readyState === 'complete') prepareIdleData();
+      else window.addEventListener('load', prepareIdleData, { once: true });
     });
   });
 }

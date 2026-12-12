@@ -1,3 +1,4 @@
+import { nativeBrotli, nativeDecode, sample, checkSample } from '../../platform/brotli.js';
 import { unzlibSync, zlibSync } from 'fflate';
 import { view, tag, limit, requireFont, fontDirectory, embeddingRights } from './font-tables.js';
 
@@ -161,7 +162,7 @@ function optimize(data, directory) {
 
 // WOFF2 table directory (UIntBase128). OS/2 is untransformed. Never
 // reconstruct transformed glyphs or change the WOFF2 payload.
-function checkWoff2(data) {
+async function checkWoff2(data) {
   const v = view(data);
   const n = v.getUint16(12);
   const size = v.getUint32(20);
@@ -196,15 +197,28 @@ function checkWoff2(data) {
     total += transformed ? number() : original;
   }
   requireFont(tables.size === 3 && p + size <= data.length && total <= limit && sfntSize <= limit);
-  const raw = decodeTables(data.subarray(p, p + size), total);
+  const input = data.subarray(p, p + size);
+  const raw = native ? await nativeDecode(input, total) : self.decodeTables(input, total);
   embeddingRights(raw.subarray(...tables.get('OS/2')));
   return { cmap: raw.slice(...tables.get('cmap')), glyphCount: view(raw.subarray(...tables.get('maxp'))).getUint16(4) };
 }
 
-self.onmessage = ({ data: { bytes, optimizeFont } }) => {
+let native = false;
+self.onmessage = async ({ data: { bytes, optimizeFont, probe, dictionary } }) => {
   try {
+    if (probe) {
+      native = await nativeBrotli();
+      self.postMessage({ native });
+      return;
+    }
+    if (dictionary) {
+      requireFont(dictionary instanceof Uint8Array && dictionary.length === 122784);
+      self.installDictionary(dictionary);
+      self.postMessage({ valid: checkSample(self.decodeTables(sample, 10)) });
+      return;
+    }
     let result, coverage;
-    if (tag(bytes) === 'wOF2') coverage = checkWoff2(bytes);
+    if (tag(bytes) === 'wOF2') coverage = await checkWoff2(bytes);
     else {
       const directory = fontDirectory(bytes);
       const rights = embeddingRights(unpack(directory.get('OS/2')));

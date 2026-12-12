@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Script } from 'node:vm';
+import { openccData, brotliData, verifyData, readBinary } from '../../src/platform/data-sources.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { metadata } from './build.mjs';
 import { accessIssue, guestBook, mirrorOf, mirrorUrl, publicAddress, retryDelayMs, siteRequestBudgetMs, guestHost, withGuestSite } from './mirrors.mjs';
@@ -46,7 +46,7 @@ async function probeAttempt(url, validate) {
   try {
     const response = await fetch(url, {
       credentials: 'omit',
-      redirect: isSite ? 'manual' : 'follow',
+      redirect: isSite ? 'manual' : typeof validate === 'function' ? 'follow' : 'error',
       signal: AbortSignal.timeout(isSite ? siteRequestBudgetMs : 15_000),
     });
     details.httpStatus = response.status;
@@ -56,6 +56,10 @@ async function probeAttempt(url, validate) {
     if (issue) {
       await response.body?.cancel().catch(() => {});
       return blocked(issue.code, issue.reason);
+    }
+    if (typeof validate !== 'function') {
+      await verifyData(validate, await readBinary(response, url, validate.size));
+      return { ...details, expectedContent: true, pageType: validate.format };
     }
     const body = await limitedText(response);
     const title = /<title[^>]*>([^<]*)/i.exec(body)?.[1];
@@ -131,11 +135,6 @@ function chapter(body, url) {
 export async function checkNetwork(root, check, { site = true, services = true } = {}) {
   const detail = (body, url) => sitePage(body, url, guestBook.detail) &&
     /id=["']chapterList["']/.test(body) && body.includes(guestBook.title) && body.includes(guestBook.chapter);
-  const cdn = (body, url, headers) => {
-    if (url.hostname !== 'cdn.jsdelivr.net' || !/javascript/.test(headers.get('content-type') ?? '') ||
-        !body.includes('OpenCC=') || !body.includes('ConverterFactory')) return false;
-    try { new Script(body); return true; } catch { return false; }
-  };
   const release = (body, url) => {
     if (url.hostname !== 'update.sleazyfork.org') return false;
     try {
@@ -147,8 +146,7 @@ export async function checkNetwork(root, check, { site = true, services = true }
 
   const endpoints = [
     ...(site ? [['N01', 'ESJ Zone guest or book homepage', () => mirrorUrl(guestHost, '/'), homepage, false]] : []),
-    ...(services ? [['N04', 'OpenCC CDN', () => sourceUrl(root, 'src/conversion/opencc.js', 'OPENCC_URL'), cdn],
-    ['N05', 'Sleazy Fork update metadata', () => sourceUrl(root, 'src/updates.js', 'RELEASE_META_URL'), release]] : []),
+    ...(services ? [['N05', 'Sleazy Fork update metadata', () => sourceUrl(root, 'src/updates.js', 'RELEASE_META_URL'), release]] : []),
   ];
   const samples = site && withGuestSite(async mirror => {
     const [book, episode] = await Promise.all([
@@ -159,6 +157,13 @@ export async function checkNetwork(root, check, { site = true, services = true }
   });
 
   await Promise.all([
+    ...(services ? [check('N04', 'Pinned OpenCC Wheel and Brotli dictionary', async () => {
+      const resources = await Promise.all([openccData, brotliData].map(spec => probe(spec.sources[0], spec)));
+      const failed = resources.find(resource => resource.status !== 'PASS');
+      return { ...failed, status: failed ? 'BLOCKED' : 'PASS', details: {
+        ...resources[0].details, resources: resources.map(resource => resource.details)
+      } };
+    })] : []),
     ...endpoints.map(([id, name, url, validate, required]) => check(id, name, () => probe(url(), validate), required)),
     ...(site ? [...[['N03', 'Public guest book detail', 'detail'], ['N06', 'Public guest chapter text', 'chapter']]
       .map(([id, name, key]) => check(id, name, async () => {

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
-const prereleaseVersions = { '--alpha': '2.6.2-alpha.4', '--beta': '2.6.1-beta.2' };
+const prereleaseVersions = { '--alpha': '2.6.2-alpha.5', '--beta': '2.6.1-beta.2' };
 const prereleaseVersion = args.length === 1 && Object.hasOwn(prereleaseVersions, args[0]) ? prereleaseVersions[args[0]] : null;
 if (args.length && !prereleaseVersion) throw new Error('Usage: node scripts/build.mjs [--alpha|--beta]');
 
@@ -38,18 +38,48 @@ for (const notice of combinedNotices) {
   }
 }
 
+async function pinned(name, version, file, sha) {
+  const base = new URL('../node_modules/' + name + '/', import.meta.url);
+  const source = await readFile(new URL(file, base), 'utf8');
+  if (JSON.parse(await readFile(new URL('package.json', base))).version !== version ||
+    createHash('sha256').update(source).digest('hex') !== sha) throw new Error('Review upstream ' + name + ' changes');
+  return source;
+}
+const mit = await pinned('opencc-js', '1.4.2', 'LICENSE', '960f7fc16d8baa126802316a7df9078a383af4fb6bc60033adb28e85c08d5e5e');
+for (const notice of [combinedNotices[0], repoLicense]) {
+  if (!notice.includes(mit.split('\n')[2]) || !notice.includes('opencc-data 1.4.2') ||
+      !notice.replace(/\s+/g, ' ').includes(mit.slice(mit.indexOf('Permission is hereby')).replace(/\s+/g, ' ').trim())) {
+    throw new Error('Missing OpenCC license');
+  }
+}
+await pinned('brotli', '1.3.3', 'dec/dictionary.js', 'f7bd7462acad204047edc609009dfeb28239f14fe6f06ca42661f1d751382946');
+const dictionaryAdapter = {
+  name: 'external-standard-dictionary',
+  setup(builder) {
+    builder.onResolve({ filter: /^\.\/dictionary-data$/ }, ({ importer }) => {
+      if (importer.replaceAll('\\', '/').endsWith('/brotli/dec/dictionary.js')) return { path: 'dictionary', namespace: 'esj' };
+    });
+    builder.onLoad({ filter: /.*/, namespace: 'esj' }, () => ({ contents: 'exports.init = () => undefined' }));
+  }
+};
+
 async function workerSource(module) {
   const result = await build({
+    plugins: [dictionaryAdapter], metafile: true,
     absWorkingDir: root, entryPoints: ['src/export/epub/' + module + '.js'],
     bundle: true, platform: 'browser', format: 'iife', target: 'es2020', minify: true, write: false
   });
   const source = result.outputFiles[0].text;
+  const inputs = Object.keys(result.metafile.inputs);
+  if (module === 'font-brotli' && (!inputs.includes('esj:dictionary') ||
+      inputs.some(path => /dictionary[.-](bin|data|browser)/.test(path)))) throw new Error('Brotli adapter mismatch');
+  console.log(module, result.outputFiles[0].contents.length, 'bytes');
   new Script(source);
   return JSON.stringify(source);
 }
 const apache = repoLicense.match(/```\s*(Apache License[\s\S]+?END OF TERMS AND CONDITIONS)\s*```/)?.[1];
 if (!apache?.includes('END OF TERMS AND CONDITIONS')) throw new Error('Missing Apache-2.0 license');
-header += '\n/* Brotli decoder — Apache License 2.0\n' + apache + '\n*/';
+header += '\n/* Brotli decoder and dictionary, OpenCC data — Apache License 2.0\n' + apache + '\n*/';
 const result = await build({
   absWorkingDir: root,
   entryPoints: ['src/main.js'],
@@ -76,6 +106,13 @@ if (result.outputFiles.length !== 1 || result.metafile.outputs[outfile].imports.
   throw new Error('Expected a single, standalone userscript');
 }
 const script = result.outputFiles[0];
+const components = result.metafile.outputs[outfile].inputs;
+if (!Object.keys(components).some(path => path.endsWith('opencc-js/dist/esm-lib/core.js')) ||
+    Object.keys(components).some(path => /opencc-js.*(full|preset|dict)\//.test(path)) ||
+    /W5\/fcQLn5gKf2XUbAiQ1XULX|opencc-js@[^ ]+\/full\.js/.test(script.text)) throw new Error('Unexpected bundled data or code');
+for (const [path, info] of Object.entries(components)) {
+  if (/opencc|wheel|data-|brotli|fonts\.js/.test(path)) console.log(path, info.bytesInOutput, 'bytes');
+}
 if (!script.text.startsWith(header + '\n')) throw new Error('Userscript header changed during bundling');
 new Script(script.text, { filename: outfile });
 // Userscripts 4.x injects granted scripts with Function('{...apis}', code).

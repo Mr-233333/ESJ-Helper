@@ -32,7 +32,7 @@ export async function checkOffline(root, check) {
 }
 
 async function runOfflineCases(root, check, measurements) {
-  const files = ['unit.test.mjs', 'browser.test.mjs', 'packing.test.mjs', 'download-task.test.mjs', 'special.test.mjs'].map(file => join(root, 'tests', 'offline', file));
+  const files = ['unit.test.mjs', 'browser.test.mjs', 'packing.test.mjs', 'download-task.test.mjs', 'special.test.mjs', 'data.test.mjs'].map(file => join(root, 'tests', 'offline', file));
   const ids = new Set();
   await check('O99', 'All expected offline cases ran exactly once without skips', async () => {
     const infrastructureErrors = [];

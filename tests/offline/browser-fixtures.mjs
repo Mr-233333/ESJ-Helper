@@ -7,8 +7,9 @@ import { candidatePath } from '../../scripts/acceptance/candidate.mjs';
 
 const repo = new URL('../../', import.meta.url);
 const fixtures = new URL('./fixtures/', import.meta.url);
-const openccAsset = new URL('./node_modules/opencc-js/dist/umd/full.js', import.meta.url);
-const openccUrl = 'https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js';
+import { openccData, brotliData } from '../../src/platform/data-sources.js';
+import { offlineBytes } from '../../scripts/acceptance/test-data.mjs';
+
 export const origin = 'https://esjzone.one';
 export const bookPath = '/detail/9001.html';
 export const settingsHash = '#esj-helper-settings-view';
@@ -45,7 +46,6 @@ export async function fixturePage(t, browser, {
     assert.deepEqual(unexpected, [], 'Unexpected requests were blocked by the fixture router');
     assert.deepEqual(errors, [], 'Browser emitted an uncaught error');
   });
-  const opencc = await readFile(openccAsset);
   context.setDefaultTimeout(2500);
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -60,9 +60,14 @@ export async function fixturePage(t, browser, {
       if (url.origin !== origin) return route.abort('failed');
       return route.fulfill({ status: 503, body: 'Synthetic unavailable response' });
     }
-    if (key === openccUrl) {
-      return route.fulfill({ contentType: 'application/javascript', headers: { 'access-control-allow-origin': '*' }, body: opencc });
+    const spec = [openccData, brotliData].find(item => item.sources.includes(key));
+    if (spec) {
+      return route.fulfill({ contentType: 'application/octet-stream', headers: { 'access-control-allow-origin': '*' },
+        body: await offlineBytes(spec) });
     }
+    const mod = { '/__deps/core': 'opencc-js/dist/esm-lib/core.js', '/__deps/fflate': 'fflate/esm/browser.js' }[key];
+    if (mod) return route.fulfill({ contentType: 'application/javascript', headers: { 'access-control-allow-origin': '*' },
+      body: await readFile(new URL('./node_modules/' + mod, import.meta.url)) });
     if (key === 'https://art.invalid/fail.png') return route.abort('failed');
     if (key === 'https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js') {
       return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, body: '// @version 2.5.4\n' });
@@ -76,8 +81,9 @@ export async function fixturePage(t, browser, {
       }
       if (/^\/__src\/(?:[\w-]+\/)*[\w-]+\.js$/.test(pathname)) {
         return route.fulfill({
-          contentType: 'application/javascript',
-          body: await readFile(new URL(pathname.slice('/__src/'.length), new URL('src/', repo))),
+          contentType: 'application/javascript', headers: { 'access-control-allow-origin': '*' },
+          body: (await readFile(new URL(pathname.slice('/__src/'.length), new URL('src/', repo)), 'utf8'))
+            .replace("'fflate'", "'/__deps/fflate'").replace("'opencc-js/core'", "'/__deps/core'"),
         });
       }
       if (routes.has(pathname)) {

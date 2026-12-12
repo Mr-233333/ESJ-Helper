@@ -151,12 +151,13 @@ const respond = async (route, body) => {
 
 test('O35 Password queue pauses dispatch, verifies reuse once, recovers and counts overlapping mapped chapters', async t => {
   let checking = false;
-  const submitted = [], requested = [], authorized = new Set();
+  const phases = [], submitted = [], requested = [], authorized = new Set();
   const page = await setup(t, [formLock, formLock, text, text], { chapterConcurrency: 2 }, async (route, index) => {
     if (!checking) return;
     const request = route.request();
     if (request.method() === 'POST') {
       const value = new URLSearchParams(request.postData()).get('pw');
+      phases.push(await exportField(page, '.esj-status').textContent());
       submitted.push(index);
       if (value === String(index)) authorized.add(index);
       return respond(route, value === String(index) ? (index ? text : mapped('ttf')) : formLock);
@@ -191,6 +192,7 @@ test('O35 Password queue pauses dispatch, verifies reuse once, recovers and coun
   await exportField(page, '[data-confirm]').evaluate(button => { button.click(); button.click(); });
   await waitFor(page, '.esj-password small:has-text("合成章 ' + (2 - first) + '")');
   assert.deepEqual(submitted, [first, first, 1 - first]);
+  assert.match(await exportField(page, '.esj-status').textContent(), /等待章[節节]密[碼码]/);
   assert.equal(await password.inputValue(), '');
   await password.fill(String(1 - first));
   await password.press('Enter');
@@ -206,8 +208,12 @@ test('O35 Password queue pauses dispatch, verifies reuse once, recovers and coun
     element => element.scrollWidth <= element.clientWidth + 1)));
   assert.equal(await password.count(), 0);
   assert.equal(await exportField(page, '[data-result=conversion] small').evaluate(el =>
-    getComputedStyle(el).marginTop), '0px');
+    getComputedStyle(el).marginTop), '-2px');
   assert.equal(submitted.length, 4);
+  assert.equal(phases.length, 4);
+  for (const phase of phases) assert.match(phase, /正在解[鎖锁]章[節节] · [01] \/ 4/);
+  assert.deepEqual(phases.slice(0, 2).map(s => s.at(-5)), ['0', '0']);
+  assert.ok(phases[2].at(-5) <= phases[3].at(-5));
   assert.deepEqual(requested.sort(), [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 3]);
 });
 
@@ -309,6 +315,7 @@ test('O37 Font preferences migrate, keep, skip, reset and safely fall back when 
   await exportField(page, '[name=start]').fill('3');
   await download(page, 'txt');
   assert.equal(await exportField(page, '[data-result]').count(), 2);
+  assert.equal(await exportField(page, '[data-result=locks]').count(), 0);
   assert.equal(await result(page, 'conversion'), '文字轉換不轉換');
   await page.evaluate(() => {
     document.querySelector('.trans.active').classList.remove('active');
@@ -341,7 +348,7 @@ test('O38 Independent rereads reject shared-context crossovers in TXT and EPUB, 
         return respond(route, content[context]);
       }
       if (index === 1 && !interfered) {
-        await waitFor(page, '.esj-status:has-text("等待")');
+        await waitFor(page, '.esj-status-row:has(.esj-status:text-matches("正在下[載载]章")) [role=progressbar]:not([aria-valuenow])');
         assert.equal(await exportField(page, '#esj-secret').count(), 0, 'prompt before in-flight GET finished');
       }
       context = index;
@@ -482,25 +489,29 @@ async function returnToDownloadSettingsAfterResult(page) {
 }
 
 test('O40 Per-binding glyph coverage rejects missing mappings even after byte reuse, preserves harmless markers', async t => {
+  const damaged = Buffer.from(shapes.woff2, 'base64');
+  damaged.fill(255, 90, 164);
   const marker = value => chapter('<p class="my-encrypted-content">' + value + '</p>');
   const entries = [mapped('ttf'), ...['ttf', 'woff', 'cff', 'woff2'].map(key =>
     mapped(key).replace('雲圖惡', '雲<b>缺</b>')), marker('\ue001'), marker('照常顯示'),
-    mapped('ttf').replace('span{', 'em{').replace('<p>', '<p class="my-encrypted-content">')];
+    mapped('ttf').replace('span{', 'em{').replace('<p>', '<p class="my-encrypted-content">'),
+    mapped('woff2').replace(shapes.woff2, damaged.toString('base64')), mapped('woff2')];
   const page = await setup(t, entries);
   const epub = openEpub(await download(page, 'epub'));
   assert.match(epub.xml('chapter1.xhtml'), /雲圖惡/);
   assert.match(epub.xml('chapter7.xhtml'), /照常顯示/);
-  for (const n of [2, 3, 4, 5, 6, 8]) {
+  assert.match(epub.xml('chapter10.xhtml'), /雲圖惡/);
+  for (const n of [2, 3, 4, 5, 6, 8, 9]) {
     const xml = epub.xml('chapter' + n + '.xhtml');
     assert.match(xml, /字体不可用/);
     assert.doesNotMatch(xml, /雲|缺|\ue001/);
   }
-  assert.equal(epub.entries.filter(n => n.includes('/fonts/')).length, 1);
-  assert.match(await result(page, 'chapters'), /成功 2 章.*6 章/);
+  assert.equal(epub.entries.filter(n => n.includes('/fonts/')).length, 2);
+  assert.match(await result(page, 'chapters'), /成功 3 章.*7 章/);
   const txt = await readBomTxt(await download(page, 'txt'));
   assert.doesNotMatch(txt.split('合成章 1').at(-1), /雲|\ue001/);
   assert.match(txt, /照常顯示/);
-  assert.match(await result(page, 'chapters'), /成功 1 章.*7 章/);
+  assert.match(await result(page, 'chapters'), /成功 1 章.*9 章/);
 });
 
 // Sample the real layout at controlled animation times rather than sleeping.

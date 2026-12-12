@@ -1,5 +1,5 @@
 import { classifyTextScript } from '../conversion/detect.js';
-import { getOpenCCConverter, loadOpenCC } from '../conversion/opencc.js';
+import { getOpenCCConverter } from '../conversion/opencc.js';
 import { getConversionTables } from '../conversion/site.js';
 import { chapterTextRuns, convertChapterText } from '../conversion/text.js';
 import { defaultPreferences, observePreferenceChanges, readPreferences } from '../preferences.js';
@@ -63,6 +63,25 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
   let changes = [];
   let titleKey;
   let titleTask;
+  let warm;
+
+  function converter() {
+    const { readingScript, readingIdioms } = preferences;
+    const key = readingScript + ':' + readingIdioms;
+    if (warm?.key !== key) {
+      const controller = new AbortController();
+      const task = getOpenCCConverter(readingScript, readingIdioms, controller.signal);
+      warm?.controller.abort();
+      warm = { key, controller, task };
+      task.catch(() => { if (warm?.task === task) warm = undefined; });
+    }
+    return warm.task;
+  }
+
+  function stopWarming() {
+    warm?.controller.abort();
+    warm = undefined;
+  }
 
   function restoreText() {
     for (const { node, before, after } of changes) {
@@ -95,7 +114,7 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
     const key = `${readingScript}:${readingIdioms}`;
     if (titleKey === key) return;
     titleKey = key;
-    const task = titleTask = getOpenCCConverter(readingScript, readingIdioms);
+    const task = titleTask = converter();
     task.then(convert => {
       if (task === titleTask) pageTitle.setConverter(convert);
     }, () => {
@@ -106,9 +125,9 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
   }
 
   function prewarmChapter() {
-    if (siteReady || !chapterConfirmed || preferences.readingScope !== 'chapter' || preferences.readingMode !== 'override') return;
+    if (siteReady || !chapterConfirmed || preferences.readingScope !== 'chapter') return;
     const { state, body: chapter } = inspectChapter(document);
-    if (state === 'readable' && detectMappedText(chapter) === 'normal') void loadOpenCC().catch(() => {});
+    if (state === 'readable' && detectMappedText(chapter) === 'normal') void converter();
   }
 
   async function updateReading() {
@@ -126,7 +145,7 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
       if (readingScope === 'site') {
         const liveIsOriginal = encoding === '0';
         const [convert, original] = await Promise.all([
-          titleTask ?? getOpenCCConverter(readingScript, readingIdioms),
+          titleTask ?? converter(),
           liveIsOriginal ? undefined : readNativeTextSources(encoding, protectedBody)
         ]);
         if (request !== revision) return;
@@ -137,15 +156,16 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
         const chapter = body;
         let original, convert;
         if (readingMode === 'auto') {
+          const ready = converter();
           let tables;
           [original, tables] = await Promise.all([getOriginalBody(), getConversionTables().catch(() => undefined)]);
           if (request !== revision || !tables || detectMappedText(original) !== 'normal' || detectMappedText(chapter) !== 'normal') return;
           const detected = classifyTextScript(original.textContent, tables);
           if (detected !== 'originalSimplified' && detected !== 'originalTraditional') return;
           const originalScript = detected === 'originalSimplified' ? 'simplified' : 'traditional';
-          if (originalScript !== readingScript) convert = await getOpenCCConverter(readingScript, readingIdioms);
+          if (originalScript !== readingScript) convert = await ready;
         } else {
-          [original, convert] = await Promise.all([getOriginalBody(), getOpenCCConverter(readingScript, readingIdioms)]);
+          [original, convert] = await Promise.all([getOriginalBody(), converter()]);
         }
         if (request !== revision || !chapter.isConnected || detectMappedText(original) !== 'normal' || detectMappedText(chapter) !== 'normal') return;
         changes = prepareTextChanges(chapter, original, convert);
@@ -159,6 +179,8 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
   }
 
   function applyPreferences(next) {
+    if (next.readingScope === 'default' || next.readingScript !== preferences.readingScript ||
+        next.readingIdioms !== preferences.readingIdioms || next.readingScope !== preferences.readingScope) stopWarming();
     preferences = next;
     setReadingScope?.(preferences.readingScope);
     updateTitle();
@@ -208,6 +230,15 @@ export function mountOnlineReading(pageTitle, setReadingScope, initialPreference
   observePreferenceChanges(next => {
     preferencesRevision++;
     applyPreferences(next);
+  });
+  window.addEventListener('pagehide', () => {
+    stopWarming();
+    revision++;
+    readingKey = titleTask = titleKey = undefined;
+  });
+  window.addEventListener('online', () => {
+    updateTitle();
+    refreshStructure();
   });
   window.addEventListener('pageshow', event => {
     if (event.persisted) void refreshPreferences();

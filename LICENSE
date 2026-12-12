@@ -48,7 +48,12 @@ THE SOFTWARE.
 Third-party dependency: opencc-js 1.4.2
 ----------------------------------------
 
-ESJ Helper loads this separately licensed dependency through jsDelivr.
+ESJ Helper bundles the MIT conversion core only. The opencc-data 1.4.2
+Wheel (https://pypi.org/project/opencc-data/1.4.2/) is read as data under
+Apache-2.0. The Google Brotli standard dictionary is also fetched as data:
+https://github.com/google/brotli/blob/db24a98aed38a16de78cc05ca15cdd8dc2a0d92d/c/common/dictionary.bin
+The build replaces the brotli.js dictionary loader with a deferred binding.
+The Apache-2.0 terms below apply to both data sources and the Brotli decoder.
 The ESJ Helper license above applies to the maintainer's contributions.
 
 Project: https://github.com/nk2028/opencc-js

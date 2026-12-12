@@ -138,6 +138,11 @@ function inspectArtifact(path, version, fields, esbuild) {
     Object.values(standalone.metafile.outputs).every(output => output.imports.length === 0),
   'Built userscript contains external module references');
 
+  assert(code.includes('opencc_data/data/') && code.includes('CJK_Compatibility_Ideographs') &&
+    code.includes('dictionary.bin') && code.includes('installDictionary') && code.includes('decodeTables') &&
+    code.includes('The nk2028 Project') && !code.includes('W5/fcQLn5gKf2XUbAiQ1XULX') &&
+    !code.includes('/dist/umd/full.js') && !code.includes('esj-opencc-convert'), 'Unexpected data dependency bundle');
+
   const gear = /<p class="version">ESJ Helper V\$\{([$\w]+)\}<\/p>/.exec(code);
   const settings = /data-label="installed"><\/span> <strong>V\$\{([$\w]+)\}<\/strong>/.exec(code);
   assert(gear && settings && gear[1] === settings[1], 'Expected one shared version binding in the gear and settings templates');

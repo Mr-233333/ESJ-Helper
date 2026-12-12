@@ -1,0 +1,380 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import { brotliDecompressSync } from 'node:zlib';
+import { zipSync } from 'fflate';
+import { offlineBytes } from '../../scripts/acceptance/test-data.mjs';
+import { openccData, brotliData, readBinary, verifyData } from '../../src/platform/data-sources.js';
+import { indexWheel, wheelConverter } from '../../src/conversion/wheel.js';
+import { bookPath, fixturePage, launchBrowser, origin, settingsHash } from './browser-fixtures.mjs';
+
+let browser;
+before(async () => { browser = await launchBrowser(); });
+after(async () => { await browser?.close(); });
+
+test('O42 Three equal separators, bilingual settings and hidden export preferences retain values', async t => {
+  const { page } = await fixturePage(t, browser, { candidate: true });
+  await page.goto(origin + bookPath + settingsHash);
+  const root = page.locator('#esj-helper-settings-page');
+  const group = root.locator('[data-option-group]');
+  const mode = key => root.locator('[name=exportMode][value=' + key + ']').check();
+  await root.locator('[name=fontMode]:enabled').first().waitFor();
+  for (const width of [1100, 320]) {
+    await page.setViewportSize({ width, height: 780 });
+    const lines = await root.locator('.esj-embed-options').evaluateAll(groups => groups.map(node => {
+      const css = getComputedStyle(node);
+      const bottom = node.getBoundingClientRect().bottom;
+      return [bottom - node.lastElementChild.getBoundingClientRect().bottom - 1,
+        node.nextElementSibling.querySelector('legend').getBoundingClientRect().top - bottom,
+        css.borderBottomWidth, css.borderBottomColor];
+    }));
+    assert.deepEqual(lines, Array(3).fill([16, 12, '1px', 'rgb(225, 231, 236)']));
+  }
+  const hidden = async () => {
+    assert.equal(await group.evaluate(node => {
+      const field = node.querySelector('select');
+      field.focus();
+      return node.disabled && node.hidden && !node.getClientRects().length && !field.matches(':focus');
+    }), true);
+  };
+  await hidden();
+  await mode('auto');
+  await group.locator('[name=script]').selectOption('traditional');
+  await group.locator('[name=engine]').selectOption('opencc');
+  await group.locator('[name=idioms]').check();
+  await mode('default');
+  await hidden();
+  await page.reload();
+  await root.locator('[name=fontMode]:enabled').first().waitFor();
+  await hidden();
+  await mode('override');
+  assert.equal(await group.locator('[name=script]').inputValue(), 'traditional');
+  assert.equal(await group.locator('[name=engine]').inputValue(), 'opencc');
+  assert.ok(await group.locator('[name=idioms]').isChecked());
+  for (const [label, option, pref, update] of [['混淆章節處理', '壓縮字型', '轉換偏好', '檢查更新'],
+    ['混淆章节处理', '压缩字体', '转换偏好', '检查更新']]) {
+    if (option === '压缩字体') await page.evaluate(() => {
+      document.querySelector('.trans.active').classList.remove('active');
+      document.querySelector('.trans[data-encode="1"]').classList.add('active');
+    });
+    await root.getByText(label, { exact: true }).waitFor();
+    assert.equal(await root.locator('[data-label=optimizeMode]').textContent(), option);
+    assert.equal(await root.locator('[data-label=exportPreferences]').textContent(), pref);
+    assert.equal(await root.locator('#esj-updates-heading').textContent(), '更多');
+    assert.equal(await root.locator('[data-check-updates]').textContent(), update);
+    assert.equal(await root.locator('#esj-font-note,[aria-describedby*=esj-font-note]').count(), 0);
+    for (const name of ['keep', 'skip', 'optimize']) {
+      await root.locator('[name=fontMode][value=' + name + ']').check();
+      assert.match(await root.locator('#esj-font-hint').textContent(), /[^。.]$/);
+    }
+  }
+  await root.locator('[data-reset-preferences]').click();
+  await root.locator('dialog button[value=reset]').click();
+  await hidden();
+});
+
+test('O43 Pinned Wheel matches npm sources and full.js across all four conversion chains', async () => {
+  const bytes = await offlineBytes(openccData);
+  const entries = [...indexWheel(bytes)].sort(([a], [b]) => a < b ? -1 : 1);
+  let size = 0;
+  const words = [];
+  assert.equal(entries.length, 16);
+  for (const [name, extract] of entries) {
+    const expected = await readFile(new URL('./node_modules/opencc-data/data/' + name.slice('opencc_data/data/'.length), import.meta.url));
+    assert.ok(expected.equals(extract()), name);
+    size += expected.length;
+    if (name.endsWith('.txt')) for (const line of expected.toString().split('\n')) {
+      if (!line.trim() || line.trim().startsWith('#')) continue;
+      const [key, values] = line.trim().split('\t');
+      if (key.length > 1 || key !== values.split(' ')[0]) words.push(key);
+    }
+  }
+  assert.equal(size, 1181726);
+  const script = await readFile(new URL('./node_modules/opencc-js/dist/umd/full.js', import.meta.url));
+  assert.equal(createHash('sha384').update(script).digest('base64'), 'cKTJQkVHLwFA1XQATuNYZWw3nqczFzkXaVXvA0RLP8DmLDj33hR0ec2v4BNkJeFN');
+  const full = createRequire(import.meta.url)('opencc-js');
+  const build = wheelConverter(bytes);
+  const cases = ['滑鼠、鼠标、鼠標；自行车、腳踏車和自行車', '软件、軟體、軟件、伺服器、服务器',
+    '头发和發展：乾杯、幹活、干燥', '汉字かなカナ ABC 😊：神福、神福', '皇后在后台理发后，打开硬盘看视频',
+    '「髮型」&標題　乾隆　著名', '\n\t', '', ...words,
+    ...Array.from({ length: 1000 }, (_, i) => words[i * 41] + words[(i * 71) % words.length] + '、中日混合 ABC🙂')];
+  assert.equal(cases.length * 4, 250068);
+  for (const [from, to] of [['cn', 'tw'], ['cn', 'twp'], ['tw', 'cn'], ['twp', 'cn']]) {
+    const reference = full.Converter({ from, to }), convert = await build({ from, to });
+    for (const input of cases) assert.equal(convert(input), reference(input));
+  }
+});
+
+test('O44 Hash gate, exact paths, ZIP bounds, decompression caps and decoded stream limits', async () => {
+  const wheel = await offlineBytes(openccData);
+  const damaged = Buffer.from(wheel);
+  damaged[123] ^= 1;
+  await assert.rejects(verifyData(openccData, damaged), /hash/);
+  await assert.rejects(verifyData(openccData, Buffer.alloc(1572865)), /size/);
+  const files = Object.fromEntries([...indexWheel(wheel)].map(([name, extract]) => [name, extract()]));
+  const [one, two] = Object.keys(files);
+  const zip = items => Buffer.from(zipSync(items, { level: 0 }));
+  assert.equal(indexWheel(zip({ ...files, '../extra.py': new Uint8Array(32) })).size, 16);
+  assert.throws(() => indexWheel(zip({ ...files, [one]: new Uint8Array(1310721) })));
+  assert.throws(() => indexWheel(zip({ ...files, [one]: new Uint8Array(1200000), [two]: new Uint8Array(500000) })));
+  const missing = { ...files };
+  delete missing[one];
+  assert.throws(() => indexWheel(zip(missing)));
+  const duplicate = zip({ ...files, ['x' + one.slice(1)]: files[one] });
+  for (let i = duplicate.indexOf('x' + one.slice(1)); i >= 0; i = duplicate.indexOf('x' + one.slice(1))) duplicate[i] = one.charCodeAt(0);
+  assert.throws(() => indexWheel(duplicate));
+  for (const mutation of ['offset', 'zip64', 'method', 'length']) {
+    const buf = Buffer.from(wheel);
+    let p = buf.readUInt32LE(buf.length - 6);
+    while (buf.toString('utf8', p + 46, p + 46 + buf.readUInt16LE(p + 28)) !== one) p += 46 + buf.readUInt16LE(p + 28);
+    const local = buf.readUInt32LE(p + 42);
+    if (mutation === 'offset') buf.writeUInt32LE(buf.length, p + 42);
+    if (mutation === 'zip64') buf.writeUInt16LE(65535, buf.length - 12);
+    if (mutation === 'method') { buf.writeUInt16LE(12, p + 10); buf.writeUInt16LE(12, local + 8); }
+    if (mutation === 'length') { buf.writeUInt32LE(8, p + 24); buf.writeUInt32LE(8, local + 22); }
+    assert.throws(() => indexWheel(buf).get(one)(), mutation);
+  }
+  const url = openccData.sources[0];
+  const response = (sizes, final = url) => ({ status: 200, url: final, body: new ReadableStream({
+    start(controller) { for (const n of sizes) controller.enqueue(new Uint8Array(n)); controller.close(); }
+  }) });
+  assert.equal((await readBinary(response([1, 2]), url, 3)).length, 3);
+  await assert.rejects(readBinary(response([1, 3]), url, 3), /overflow/);
+  await assert.rejects(readBinary(response([2]), url, 3), /truncated/);
+  await assert.rejects(readBinary(response([3], url + '?other'), url, 3), /unavailable/);
+});
+
+test('O45 Verified per-origin storage, warm offline reuse, corruption, eviction and quota fallback', async t => {
+  const { page, requests } = await fixturePage(t, browser, { async respond(route, url) {
+    if (!['www.esjzone.one', 'www.esjzone.cc'].includes(url.hostname)) return;
+    await route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>cache</title>' });
+    return true;
+  } });
+  const read = version => page.evaluate(async version => {
+    const { getData, dataStatus } = await import('https://esjzone.one/__src/platform/data-cache.js');
+    const { openccData } = await import('https://esjzone.one/__src/platform/data-sources.js');
+    const spec = version ? { ...openccData, version } : openccData;
+    const a = new AbortController();
+    const first = getData(spec, a.signal).catch(() => 'cancelled');
+    const next = getData(spec);
+    a.abort();
+    const data = await next;
+    return [await first, data.length, data === await getData(spec), dataStatus(spec)];
+  }, version);
+  const hits = () => requests.get(openccData.sources[0]);
+  const cached = ['cancelled', 553157, true, 'cached'];
+  await page.goto(origin + bookPath);
+  assert.deepEqual(await read(), cached);
+  await page.reload();
+  assert.deepEqual(await read(), cached);
+  assert.equal(hits(), 1);
+  for (const action of ['damage', 'evict']) {
+    await page.evaluate(action => new Promise((resolve, reject) => {
+      const connection = indexedDB.open('esj-public-data');
+      connection.onsuccess = () => {
+        const tx = connection.result.transaction('data', 'readwrite');
+        const store = tx.objectStore('data');
+        tx.oncomplete = () => { connection.result.close(); resolve(); };
+        tx.onabort = reject;
+        if (action === 'evict') store.clear();
+        else store.getAllKeys().onsuccess = ({ target }) => store.put(new Uint8Array(553157), target.result[0]);
+      };
+    }), action);
+    await page.reload();
+    assert.deepEqual(await read(), cached);
+  }
+  assert.equal(hits(), 3);
+  assert.deepEqual(await read('future'), cached);
+  assert.equal(hits(), 4);
+  for (const failure of ['write', 'open']) {
+    await page.reload();
+    await page.evaluate(failure => {
+      if (failure === 'write') IDBObjectStore.prototype.put = () => { throw new DOMException('quota', 'QuotaExceededError'); };
+      else Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Private mode'); } });
+    }, failure);
+    assert.deepEqual(await read(failure), ['cancelled', 553157, true, 'memory']);
+  }
+  assert.equal(hits(), 6);
+  for (const host of ['www.esjzone.one', 'www.esjzone.cc', 'www.esjzone.one']) {
+    await page.goto('https://' + host + bookPath);
+    assert.deepEqual(await read(), cached);
+  }
+  assert.equal(hits(), 8);
+  assert.ok(await page.evaluate(() => Object.keys(localStorage).every(k => localStorage[k].length < 1024)));
+});
+
+test('O46 Anonymous, bounded fetch and GM failover, promotion, winning hash, cancellation and deadline', async t => {
+  const { page } = await fixturePage(t, browser);
+  await page.goto(origin + bookPath);
+  const results = await page.evaluate(async () => {
+    const { getData, retryTime } = await import('/__src/platform/data-cache.js');
+    const { openccData } = await import('/__src/platform/data-sources.js');
+    const wheel = await (await fetch(openccData.sources[0])).arrayBuffer();
+    const events = [];
+    Object.defineProperty(window, 'indexedDB', { value: undefined });
+    Object.defineProperty(navigator, 'locks', { value: undefined });
+    window.fetch = async (url, opts) => {
+      if (opts.credentials !== 'omit' || opts.referrerPolicy !== 'no-referrer' || opts.redirect !== 'error') throw Error('privacy');
+      events.push('fetch');
+      return { status: 200, url, body: new Blob([new Uint8Array(wheel.byteLength)]).stream() };
+    };
+    window.GM_xmlhttpRequest = undefined;
+    const spec = { ...openccData, version: 'race' };
+    await getData(spec).catch(() => events.push('bad-hash'));
+    const delayed = retryTime(spec) > Date.now();
+    window.GM = { xmlHttpRequest(options) {
+      if (!options.anonymous || options.headers.Referer !== '' || options.redirect !== 'error') throw Error('GM privacy');
+      const id = spec.sources.indexOf(options.url);
+      events.push('gm' + id);
+      if (id === 1) {
+        queueMicrotask(() => options.onload({ status: 200, finalUrl: options.url, response: new ArrayBuffer(2) }));
+        return { abort() {} };
+      }
+      return Object.assign(Promise.resolve({ status: 200, finalUrl: options.url, response: wheel }), { abort() {} });
+    } };
+    await getData(spec);
+    const state = JSON.parse(localStorage[Object.keys(localStorage).find(k => k.includes(':race:'))]);
+    const ctrl = new AbortController();
+    const shared = { ...spec, version: 'pending' };
+    let started;
+    const seen = new Promise(r => { started = r; });
+    window.fetch = (url, opts) => new Promise((_, reject) => {
+      started();
+      opts.signal.addEventListener('abort', () => { events.push('aborted'); reject(Error()); });
+    });
+    window.GM_xmlhttpRequest = options => {
+      events.push('callback');
+      queueMicrotask(() => options.onload({ status: 200, finalUrl: options.url, response: wheel }));
+      return { abort() {} };
+    };
+    const idle = getData(shared, ctrl.signal, true);
+    await seen;
+    const active = getData(shared);
+    const same = await active === await idle;
+    const set = window.setTimeout;
+    window.setTimeout = (fn, ms) => {
+      if (ms === 12000) { events.push('deadline'); return set(fn, 5); }
+      return set(fn, ms);
+    };
+    await getData({ ...spec, version: 'timeout' }).catch(() => events.push('rejected'));
+    window.setTimeout = set;
+    return { events, delayed, same, state };
+  });
+  assert.deepEqual(results, { events: ['fetch', 'bad-hash', 'fetch', 'gm1', 'gm2', 'callback', 'aborted',
+    'deadline', 'aborted', 'rejected'], delayed: true, same: true, state: { source: 2 } });
+});
+
+test('O47 Idle prefetch respects activity, visibility, retry across reload and active override', async t => {
+  const failures = [openccData.sources[0]];
+  const { page, requests } = await fixturePage(t, browser, { failures });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', { value: true });
+    window.requestIdleCallback = fn => { window.idle = fn; return 1; };
+    window.cancelIdleCallback = () => { window.idle = undefined; };
+    window.GM_xmlhttpRequest = undefined;
+    const schedule = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 2500 ? 1 : ms, ...args);
+  });
+  await page.goto(origin + bookPath);
+  const init = () => page.evaluate(async () => {
+    const { prepareIdleData, exportBusy } = await import('/__src/platform/data-idle.js');
+    const { getData, retryTime } = await import('/__src/platform/data-cache.js');
+    const { openccData } = await import('/__src/platform/data-sources.js');
+    window.foreground = () => getData(openccData).then(bytes => bytes.length);
+    window.busy = exportBusy;
+    window.retry = () => retryTime(openccData);
+    prepareIdleData();
+  });
+  await init();
+  await page.waitForFunction(() => !!window.idle);
+  await page.evaluate(async () => {
+    const callback = window.idle;
+    window.busy(true);
+    await callback();
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    window.busy(false);
+    await callback();
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+    const now = Date.now();
+    Date.now = () => now + 2000;
+  });
+  assert.ok(!requests.has(openccData.sources[0]));
+  await page.waitForFunction(() => !!window.idle);
+  await page.evaluate(() => window.idle());
+  const time = await page.evaluate(() => window.retry());
+  assert.ok(time > Date.now());
+  await page.reload();
+  await init();
+  assert.equal(await page.evaluate(() => window.retry()), time);
+  await page.waitForFunction(() => !!window.idle);
+  await page.evaluate(() => window.idle());
+  assert.equal(requests.get(openccData.sources[0]), 1);
+  failures.length = 0;
+  assert.equal(await page.evaluate(() => window.foreground()), openccData.size);
+  assert.equal(await page.evaluate(() => window.retry()), 0);
+  assert.equal(requests.get(openccData.sources[0]), 2);
+});
+
+test('O48 Worker diagnostic proves native or JS decoding, verifies fallback and survives unavailable data', async t => {
+  const legacy = createRequire(import.meta.url)('brotli/dec/dictionary.bin.js');
+  assert.deepEqual(brotliDecompressSync(Buffer.from(legacy, 'base64')), await offlineBytes(brotliData));
+  const failures = [];
+  const { page, requests } = await fixturePage(t, browser, { candidate: true, failures });
+  await page.goto(origin + bookPath);
+  const diagnose = async () => {
+    const button = page.locator('#esj-helper-settings #diagnostics');
+    await button.click();
+    await page.locator('#esj-helper-settings #diagnostics:enabled').waitFor({ timeout: 6500 });
+    const message = await page.locator('#esj-helper-settings .result span').textContent();
+    assert.match(message, /OpenCC 依賴庫 · 快取已驗證/);
+    return message;
+  };
+  const native = await page.evaluate(async () => {
+    const { nativeBrotli, nativeDecode, sample } = await import('/__src/platform/brotli.js');
+    if (!await nativeBrotli()) return false;
+    try { await nativeDecode(sample, 9); } catch { return true; }
+    throw Error('Output limit not enforced');
+  });
+  if (native) {
+    assert.match(await diagnose(), /字型處理依賴庫 · 原生可用/);
+    assert.equal(requests.get(brotliData.sources[0]), undefined);
+  }
+  // Disable only the Worker capability. A successful main-thread probe is insufficient.
+  await page.evaluate(() => {
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = blob => create(new Blob(['self.DecompressionStream = undefined;\n', blob], { type: blob.type }));
+  });
+  failures.push(...brotliData.sources);
+  assert.match(await diagnose(), /字型處理依賴庫 · 載入失敗/);
+  failures.length = 0;
+  assert.match(await diagnose(), /字型處理依賴庫 · 快取已驗證/);
+  assert.equal(requests.get(brotliData.sources[0]), 2);
+  await page.evaluate(() => { window.Worker = undefined; });
+  assert.match(await diagnose(), /字型處理依賴庫 · 載入失敗/);
+  assert.equal(requests.get(brotliData.sources[0]), 2);
+});
+
+test('O49 Auto, override and site reading share the verified resource across fresh documents', async t => {
+  const chapter = (await readFile(new URL('./fixtures/chapter-101.html', import.meta.url), 'utf8'))
+    .replace('<body>', '<body><div class="customizer"><div class="customizer-body"><div class="customizer-text-switch"><button class="trans active" data-encode="0">原</button></div></div></div>');
+  for (const [readingScope, readingMode] of [['chapter', 'auto'], ['chapter', 'override'], ['site', 'override']]) {
+    const { page, requests } = await fixturePage(t, browser, { candidate: true, async respond(route, url) {
+      if (readingMode === 'auto' || url.pathname !== '/forum/9001/101.html') return;
+      await route.fulfill({ contentType: 'text/html;charset=utf-8', body: chapter });
+      return true;
+    }, preferences: {
+      readingScope, readingMode, readingScript: 'simplified', readingIdioms: true
+    } });
+    for (let i = 0; i < 2; i++) {
+      await page.goto(origin + '/forum/9001/101.html?turn=' + i);
+      await page.waitForFunction(() => document.querySelector('.forum-content').textContent.includes('软件与鼠标'));
+      assert.equal(await page.title(), readingScope === 'site' ? '第一章：云端 - ESJ Zone' : '第一章：雲端 - ESJ Zone');
+      assert.equal(requests.get(openccData.sources[0]), 1);
+      assert.equal(await page.evaluate(() => typeof window.OpenCC), 'undefined');
+      assert.equal(requests.get('/forum/9001/101.html'), (readingMode === 'auto' ? 2 : 1) * (i + 1));
+    }
+  }
+});

@@ -116,7 +116,9 @@ export function createPasswordGate(signal, prompt, waiting, counts) {
           try { if (passwordForm(lock, ch.url)) kind = 'form'; } catch { /* malformed action */ }
         }
       }
-      const choice = remembered && kind !== 'manual' && !document.hidden
+      const automatic = remembered && kind !== 'manual' && !document.hidden;
+      if (!automatic) waiting('waitingPassword');
+      const choice = automatic
         ? { value: remembered, reuse: true }
         : await prompt(ch, error, kind === 'manual');
       checkAbort(signal);
@@ -127,6 +129,7 @@ export function createPasswordGate(signal, prompt, waiting, counts) {
         }
         break;
       }
+      waiting('unlockingChapter');
       const result = await authorize(ch.url, kind, choice.value, signal);
       checkAbort(signal);
       if (result.body) {
@@ -145,7 +148,7 @@ export function createPasswordGate(signal, prompt, waiting, counts) {
 
   return {
     unlock(ch, lock) {
-      if (++pending === 1) waiting(true);
+      if (++pending === 1) waiting('chapterProgress');
       return withChapterContext(signal, () => resolve(ch, lock)).finally(() => {
         if (!--pending) waiting(false);
       });

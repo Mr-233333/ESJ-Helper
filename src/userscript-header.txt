@@ -30,8 +30,10 @@
  * ESJ Helper is a modified version of ESJ Zone Novel Exporter (TXT/EPUB) v2.0.1.
  * Original script by kaimenzzz: https://greasyfork.org/scripts/592759
  * Generative AI assisted the fork's development, testing, and documentation.
- * OpenCC conversion uses opencc-js by the nk2028 Project (MIT), including
- * OpenCC dictionary data (Apache-2.0). https://github.com/nk2028/opencc-js
+ * Bundled opencc-js 1.4.2 core (MIT). https://github.com/nk2028/opencc-js
+ * External data only (Apache-2.0): opencc-data 1.4.2 from PyPI and
+ * https://github.com/google/brotli/blob/db24a98aed38a16de78cc05ca15cdd8dc2a0d92d/c/common/dictionary.bin
+ * Build change: brotli.js dictionary loading is deferred until verification.
  *
  * Copyright (c) 2026 Mr_233333 (ESJ Helper contributions)
  * As of version 2.2.7, the maintainer's copyrightable contributions are
@@ -52,6 +54,7 @@
  *
  * Copyright (c) 2026 kaimenzzz (original script)
  * Copyright (c) 2026 Arjun Barrett (fflate)
+ * Copyright (c) 2020-2021 The nk2028 Project (opencc-js core)
  * Copyright (c) 2014 Jameson Little (base64-js)
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy

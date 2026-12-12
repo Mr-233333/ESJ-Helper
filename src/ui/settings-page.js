@@ -66,7 +66,7 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-settings-panels { max-width: 830px; }
     #${settingsPageId} .esj-settings-card + .esj-settings-card { margin-top: 16px; }
     #${settingsPageId} .card-body { padding: 1rem 1.25rem; }
-    #${settingsPageId} .esj-settings-card fieldset { min-width: 0; }
+    #${settingsPageId} .esj-settings-card fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
     #${settingsPageId} .esj-setting-options:disabled { color: #677580; }
     #${settingsPageId} .esj-setting-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
@@ -86,8 +86,8 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
-    #${settingsPageId} .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
-    #${settingsPageId} :is(.esj-export-choices, .esj-reading-choices) legend { width: auto; margin-bottom: 6px; font-size: 1rem; font-weight: 600; }
+    #${settingsPageId} .esj-settings-card .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
+    #${settingsPageId} :is(.esj-export-choices, .esj-reading-choices) legend { width: auto; padding: 0; margin: 0 0 6px; font-size: 1rem; font-weight: 600; }
     #${settingsPageId} .esj-reading-details { margin-top: 12px; }
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
@@ -102,6 +102,7 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-setting-modes input:disabled:checked { border-color: #75838e; background-color: #75838e; }
     #${settingsPageId} .esj-setting-modes input:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
     #${settingsPageId} .esj-setting-hint { margin: 6px 0 12px; color: #677580; font-size: .875rem; }
+    #${settingsPageId} #esj-font-hint { margin-bottom: 0; }
     #${settingsPageId} .esj-setting-hint:empty { display: none; }
     #${settingsPageId} [data-update-result] { margin-bottom: 0; }
     #${settingsPageId} [data-update-link] { margin-inline-start: .5em; }

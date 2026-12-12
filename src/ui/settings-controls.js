@@ -6,14 +6,13 @@ import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js
 
 const labels = {
   ...translations,
-  fontHandling: ['混淆字型處理', '混淆字体处理'],
-  optimizeMode: ['最佳化字型', '优化字体'],
+  fontHandling: ['混淆章節處理', '混淆章节处理'],
+  optimizeMode: ['壓縮字型', '压缩字体'],
   keepMode: ['保留原字型', '保留原字体'],
   skipMode: ['跳過章節', '跳过章节'],
-  optimizeHint: ['縮小混淆字型的體積，無法最佳化時保留原字型。', '减小混淆字体的体积，无法优化时保留原字体。'],
-  keepHint: ['嵌入原始字型，不進行字型最佳化。', '嵌入原始字体，不进行字体优化。'],
-  skipHint: ['不匯出混淆章節，在完成頁記錄跳過數量。', '不导出混淆章节，在完成页记录跳过数量。'],
-  fontNote: ['僅 EPUB 支援嵌入混淆字型，TXT 將跳過無法正確輸出的混淆章節。', '仅 EPUB 支持嵌入混淆字体，TXT 将跳过无法正确输出的混淆章节。'],
+  optimizeHint: ['縮小混淆字型體積，無法壓縮時保留原字型', '减小混淆字体体积，无法压缩时保留原字体'],
+  keepHint: ['嵌入原始字型，不進行字型壓縮', '嵌入原始字体，不进行字体压缩'],
+  skipHint: ['不匯出混淆章節，在完成頁記錄跳過數量', '不导出混淆章节，在完成页记录跳过数量'],
   exportSection: ['下載匯出', '下载导出'],
   embedSynopsis: ['嵌入簡介頁', '嵌入简介页'],
   synopsisHint: ['在 EPUB 中加入保留原排版的簡介頁', '在 EPUB 中加入保留原排版的简介页'],
@@ -23,7 +22,7 @@ const labels = {
   tagsHint: ['將網站的作品標籤寫入 EPUB 中繼資料', '将网站的作品标签写入 EPUB 元数据'],
   compressEpub: ['EPUB 無損壓縮', 'EPUB 无损压缩'],
   compressHint: ['在不降低內容品質的情況下縮小檔案體積', '在不降低内容质量的情况下减小文件体积'],
-  exportPreferences: ['匯出偏好', '导出偏好'],
+  exportPreferences: ['轉換偏好', '转换偏好'],
   defaultMode: ['預設', '默认'],
   overrideMode: ['覆寫', '覆盖'],
   autoMode: ['自動偵測', '自动检测'],
@@ -50,6 +49,7 @@ const labels = {
   chapterConcurrencyHint: ['匯出 TXT 或 EPUB 時同時下載的章節數', '导出 TXT 或 EPUB 时同时下载的章节数'],
   imageConcurrency: ['圖片並發數', '图片并发数'],
   imageConcurrencyHint: ['匯出 EPUB 時同時下載的封面及插圖數', '导出 EPUB 时同时下载的封面和插图数'],
+  more: ['更多', '更多'],
   updateSection: ['檢查更新', '检查更新'],
   resetPreferences: ['恢復預設設定', '恢复默认设置'],
   resetWarning: ['這將清除所有站點的 ESJ Helper 自訂偏好，並恢復預設設定', '这将清除所有站点的 ESJ Helper 自定义偏好，并恢复默认设置'],
@@ -100,18 +100,16 @@ export function mountSettingsControls(container, updates) {
                 <input name="compressEpub" class="esj-setting-switch" type="checkbox" role="switch">
               </label>
             </div>
-            <fieldset class="esj-export-choices" aria-describedby="esj-font-hint esj-font-note">
+            <fieldset class="esj-export-choices esj-embed-options" aria-describedby="esj-font-hint">
               <legend data-label="fontHandling"></legend>
               <div class="esj-setting-modes">${modeOptions('fontMode', ['optimize', 'keep', 'skip'])}</div>
               <p class="esj-setting-hint" id="esj-font-hint"></p>
-              <p class="esj-setting-hint" id="esj-font-note" data-label="fontNote"></p>
             </fieldset>
-            <hr>
             <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
               <legend data-label="exportPreferences"></legend>
               <div class="esj-setting-modes">${modeOptions('exportMode')}</div>
               <p class="esj-setting-hint" id="esj-export-mode-hint"></p>
-              <fieldset class="esj-setting-options" aria-label="" data-option-group>
+              <fieldset class="esj-setting-options" aria-label="" data-option-group hidden>
                 <label class="esj-setting-row">
                   <span data-label="exportLanguage"></span>
                   <select class="form-control" name="script">
@@ -200,7 +198,7 @@ export function mountSettingsControls(container, updates) {
       </div>
     </section>
     <section class="card esj-settings-card" aria-labelledby="esj-updates-heading">
-      <div class="card-header"><h2 class="h6" id="esj-updates-heading" data-label="updateSection"></h2></div>
+      <div class="card-header"><h2 class="h6" id="esj-updates-heading" data-label="more"></h2></div>
       <div class="card-body">
         <div class="esj-setting-row">
           <span><span data-label="installed"></span> <strong>V${SCRIPT_VERSION}</strong></span>
@@ -257,7 +255,7 @@ export function mountSettingsControls(container, updates) {
 
   function refreshOptions() {
     const original = script.value === 'original';
-    options.disabled = exportMode.value === 'default';
+    options.hidden = options.disabled = exportMode.value === 'default';
     engine.disabled = original;
     idioms.closest('[data-idioms-row]').hidden = engine.value !== 'opencc' || original;
     form.querySelector('#esj-font-hint').textContent = labels[fontMode.value + 'Hint'][languageIndex];

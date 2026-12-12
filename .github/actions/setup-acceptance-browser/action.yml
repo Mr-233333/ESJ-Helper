@@ -22,6 +22,17 @@ runs:
       shell: bash
       run: npm ci --prefix tests/offline --ignore-scripts --no-audit --no-fund
     - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      if: github.job == 'offline'
+      with:
+        path: ~/.cache/esj-data
+        key: esj-data-${{ hashFiles('src/platform/data-sources.js') }}
+    - name: Prepare verified data for offline regression
+      if: github.job == 'offline'
+      shell: bash
+      run: |
+        if [ "${{ inputs.candidate }}" = alpha ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
+        node scripts/acceptance/test-data.mjs
+    - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
       with:
         path: ~/.cache/ms-playwright
         key: esj-${{ inputs.webkit == 'true' && 'chromium-webkit' || 'chromium-shell' }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/offline/package-lock.json') }}

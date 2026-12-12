@@ -48,6 +48,7 @@ export const translations = {
   cover: ['正在處理封面…', '正在处理封面…'],
   packing: ['正在打包 EPUB…', '正在打包 EPUB…'],
   packingProgress: ['正在打包 EPUB（{0} / {1}）', '正在打包 EPUB（{0} / {1}）'],
+  unlockingChapter: ['正在解鎖章節 · {0} / {1}', '正在解锁章节 · {0} / {1}'],
   waitingPassword: ['等待章節密碼 · {0} / {1}', '等待章节密码 · {0} / {1}'],
   nativeTitle: ['請在網站解鎖章節', '请在网站解锁章节'],
   nativeUnlock: ['開啟章節，解鎖後返回並點選「確認」', '打开章节，解锁后返回并点击「确认」'],
@@ -81,7 +82,7 @@ export const translations = {
   unlocked: ['解鎖 {0} 章', '解锁 {0} 章'],
   skipped: ['跳過 {0} 章', '跳过 {0} 章'],
   kept: ['保留 {0} 章', '保留 {0} 章'],
-  optimized: ['最佳化 {0} 章', '优化 {0} 章'],
+  optimized: ['壓縮 {0} 章', '压缩 {0} 章'],
   badFont: ['字型不可用 {0} 章', '字体不可用 {0} 章'],
   exportError: ['匯出失敗：{0}', '导出失败：{0}']
 };

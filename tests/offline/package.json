@@ -4,6 +4,7 @@
   "type": "module",
   "devDependencies": {
     "fflate": "0.8.3",
+    "opencc-data": "1.4.2",
     "opencc-js": "1.4.2",
     "playwright": "1.65.2"
   }
