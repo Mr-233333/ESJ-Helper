@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { CHAPTER_TIMEOUT, SAMPLE_TIMEOUT } from '../../src/platform/request.js';
 import { betaOnlineIds, betaSamples } from './beta-online-cases.mjs';
 import { assertCandidateMount, collectErrors, dialogSelector, openCandidateBrowser, openPublicPage } from './browser-session.mjs';
 import { declaredVersions, git } from './build.mjs';
@@ -104,7 +105,9 @@ async function expectedConverter(page, options) {
 async function originalContentsTraditional(dialog) {
   const completed = dialog.locator('option[value=original]:is([data-text=originalTraditional],' +
     '[data-text=originalSimplified],[data-text=originalUnknown],[data-text=originalMixed])');
-  await completed.waitFor({ state: 'attached' });
+  // Preview may fetch the site table before sampling the selected chapter.
+  // Allow for both request budgets and the debounced UI update.
+  await completed.waitFor({ state: 'attached', timeout: CHAPTER_TIMEOUT + SAMPLE_TIMEOUT + 1000 });
   const detected = await completed.getAttribute('data-text');
   if (detected === 'originalTraditional' || detected === 'originalSimplified') return detected === 'originalTraditional';
   assert(['originalUnknown', 'originalMixed'].includes(detected), 'Original language detection did not finish');

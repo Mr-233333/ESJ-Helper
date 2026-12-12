@@ -47,6 +47,8 @@ Playwright 的 Linux Chromium/WebKit 覆盖浏览器引擎。Safari Userscripts�
 | BG02 | 从零开始创造魔法 · `1795967436`／`627682` | BE03 TXT 默认引擎转繁，BE04 EPUB OpenCC 转繁加惯用语 |
 | BG03 | 〈Infinite Connect〉MMO裡的溫暖屍體 · `1589853571`／`84462` | BE05 EPUB OpenCC 转简，BE06 EPUB 原文 |
 
+原文 EPUB 导出前须等待所选章节的简繁检测结束。该步骤可能依次读取站内字表和章节样本，等待上限为两次请求的超时之和加 1 秒（当前共 27 秒）。检测完成后立即继续，超时仍判为失败。仅在检测结果为未知或混合时按界面语言核对目录。
+
 按 [Alpha 文件质量](alpha.md#文件质量)验收 TXT 与 EPUB，增加真实插图来源、章节标题、换行和有意义的 Ruby／RT／RP 结构检查。Beta 的原文对照会剔除应降级的无效 Ruby 标记，同时核对其文字和换行。日文假名与混写保护也在离线 O25 验证。每份 EPUB 均须通过 EPUBCheck，保持零 Fatal、零 Error、零 Warning。
 
 既有实测可查阅 [Beta.2 发布验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48510429359)，该候选的核心项和六组真实导出均通过。另一条平台路径可追溯到 [CircleCI 调度汇总](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48508051884)，对应当时从同一提交重建的 Beta.1 候选。
