@@ -29,7 +29,7 @@
 
 ## 🧭 安裝與使用
 
-透過 GitHub 可[安裝 Beta 2.6.1-beta.1](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.6.1-beta.1/ESJ-Helper.beta.user.js)。
+透過 GitHub 可[安裝 Beta 2.6.1-beta.2](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.6.1-beta.2/ESJ-Helper.beta.user.js)。
 
 1. 從 [Sleazy Fork](https://sleazyfork.org/zh-TW/scripts/606727) 安裝腳本，並在瀏覽器登入 ESJ Zone。
 2. 開啟 `esjzone.one` 或 `esjzone.cc`（支援含或不含 `www`）上的小說詳細頁面，點選書籍操作列中的 **下載**。
