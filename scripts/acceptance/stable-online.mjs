@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { accessIssue, guestBook, guestHost } from './mirrors.mjs';
-import { exportFile, observeRelevantRequests, probeCompanionChapter, readFixedCatalog, selectRange } from './online-download.mjs';
+import { exportFile, observeRelevantRequests, probeCompanionChapter, readFixedCatalog, resumeDownloadSettings, selectRange } from './online-download.mjs';
 import { inspectOnlineQuality, readQualitySources } from './file-quality.mjs';
 import { conclusion } from './report-contract.mjs';
 import { stableChapters, stableOnlineCases } from './stable-cases.mjs';
@@ -80,7 +80,23 @@ export async function stableJourney(root, context, { page, dialog, reference, di
     if (settings.format === 'epub' && conclusion(quality) === 'PASS') {
       assert.equal(quality.find(row => row.id === 'Q03').details.coverStatus, 'included', 'Stable EPUB did not include its real cover');
       assert(quality.find(row => row.id === 'Q04').details.illustrations.length, 'Stable EPUB did not verify a real illustration');
-      assert(await dialog.locator('button[value=txt]').isEnabled(), 'First format did not recover after the second export');
+    }
+    if (conclusion(quality) === 'PASS') {
+      await resumeDownloadSettings(dialog, { requireReturn: true });
+      for (const format of ['txt', 'epub']) {
+        const button = dialog.locator(`button[value=${format}]`);
+        await button.waitFor({ state: 'visible' });
+        assert(await button.isEnabled(), `${format.toUpperCase()} did not recover after ${settings.format.toUpperCase()}`);
+      }
+      assert.equal(await dialog.locator('[name=start]').inputValue(), String(range.start), 'Start chapter was lost on return');
+      assert.equal(await dialog.locator('[name=end]').inputValue(), String(range.end), 'End chapter was lost on return');
+      assert.equal(await dialog.locator('[name=script]').inputValue(), settings.script, 'Language was lost on return');
+      if (settings.engine) assert(await dialog.locator(`[name=engine][value=${settings.engine}]`).isChecked(), 'Conversion engine was lost on return');
+      if (settings.engine === 'opencc') {
+        assert.equal(await dialog.locator('[name=idioms]').isChecked(), settings.idioms, 'Regional idioms setting was lost on return');
+      }
+      assert(await dialog.locator('[role=timer]').isHidden(), 'Elapsed timer did not clear on return');
+      entry.details.restoredSettings = true;
     }
     return { status: conclusion(quality), reason: quality.filter(row => row.status !== 'PASS')
       .map(row => row.id + ' ' + row.reason).join(' · ') || undefined };
@@ -90,7 +106,6 @@ export async function stableJourney(root, context, { page, dialog, reference, di
     ? exportRange(entry, 0, { format: 'txt', script: 'original', idioms: false }) : skip('SL01 did not pass'));
   const second = await run('SL03', async entry => {
     if (preflight.status !== 'PASS' || first.status !== 'PASS') return skip('SL01 and SL02 must pass before the second export');
-    assert(await dialog.locator('button[value=epub]').isEnabled(), 'Export dialog did not recover after TXT');
     return exportRange(entry, 1, { format: 'epub', script: 'simplified', engine: 'opencc', idioms: true });
   });
 

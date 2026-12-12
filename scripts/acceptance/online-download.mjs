@@ -112,9 +112,11 @@ export async function readFixedCatalog(page, chapters = downloadChapters) {
   return { positions, titles, catalogLength: catalog.length };
 }
 
-async function resumeDownloadSettings(dialog) {
-  const back = dialog.locator('.esj-progress-area[data-expanded] [data-return-download]');
-  if (await back.isVisible()) await back.click();
+export async function resumeDownloadSettings(dialog, { requireReturn = false } = {}) {
+  const result = dialog.locator('.esj-progress-area[data-expanded]');
+  const back = result.locator('[data-return-download]');
+  if (requireReturn || await back.isVisible()) await back.click();
+  await result.waitFor({ state: 'hidden' });
   await dialog.locator('form:not([data-original-pending]) fieldset:not([disabled])').waitFor();
 }
 
