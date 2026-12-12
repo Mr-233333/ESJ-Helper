@@ -1,4 +1,4 @@
-# 2.6.2-alpha.5 数据依赖与阅读对照
+# 2.6.2-alpha.6 数据依赖与阅读对照
 
 ## 资源与边界
 
@@ -16,13 +16,35 @@
 - Worker 用已知样本实测原生 Brotli。不可用时通过构建别名替换原字典初始化器，向 Worker 转移已验证字典的副本并验证输出。原生与 JS 解码都限制输出。无法安全验证 WOFF2 时记录缺章，保留其他章节及 TTF、WOFF1 的安全回退。同一任务内字典失败遵守退避。齿轮「诊断」实际转换固定短语并调用独立的字体 Worker，区分原生、持久缓存、内存及失败。
 - Alpha.4 为 283,523 B，Alpha.5 为 229,821 B（224.4 KiB，减少 18.94%）。Worker 解码器从约 92.6 KB 降为 22,036 B。新核心 3,732 B，Wheel 适配 2,451 B，数据来源、缓存与空闲调度共 6,807 B。这些为 esbuild 模块统计，内嵌 Worker 另有字符串转义开销。
 
-## 可重复对照
+## Alpha.6 简转繁派生缓存
+
+通过原始资源加载器取得已校验 Wheel 后，只有简转繁会查询本地 C2。原始资源缺失且断源时沿用原有失败处理。繁转简不查询 C2，关闭阅读转换时空闲预取只准备原始资源。诊断仍实测转换和字体处理能力。
+
+- 复用 `esj-public-data` v1 的 `data`，保留原始键。派生键为 `esj:derived:opencc:s2tw:c2-v1:<引擎版本>:<Wheel SHA-256>`。每个站点源只有一份当前记录，s2tw 与 s2twp 共用。无需新增网络源、权限或退避记录。
+- [固定清单](../src/conversion/s2-cache.js)依次拼接七个 TXT 和两个 JSON 的原字节，合计 1,089,022 B，SHA-256 为 `6f5ba2e68f870f04d791b55c5270c456f8a2665c9a0dd982249f4093bac88015`。先校验类型、精确长度及固定摘要，再按边界切片并严格解码。命中仍需解析和建树。
+- [公共存储](../src/platform/public-store.js)的原始资源事务预算维持 600 ms。C2 前台打开、读取和事务完成共用 60 ms，校验与解析另计，不等待写锁。超时或无法访问存储时，本页继续使用 Wheel，未命中和损坏也直接回退。超时不会删除记录。
+- 当前转换器成功后复用已解包字节，空闲时补齐缺项、校验并原子写入。隐藏、导出、离页或消费者退出时让路。支持 Web Locks 时只尝试立即占用写锁，竞争失败即跳过。只有写入时才按专用前缀检查旧格式和旧版本键。配额失败或事务中止不影响转换，不把未提交的结果记作持久化成功。
+- 更新依赖或格式时按 [CI 环境](ci.md#本地环境)准备数据，再运行 `node --test --test-name-pattern='O43 ' tests/offline/data.test.mjs`。O43 从锁定 Wheel 重新计算两个模式实际消费的路径并集、各文件长度与拼接摘要，同时比较 npm 文件和 UMD 转换结果。O50–O52 使用临时配置和受控时序，正式候选身份及各项结果以该提交的 Alpha CI 汇总为准。
+
+### 性能证据与复测
+
+实施文档引用的 Doge C2 原型中，简转繁跨文档 P50 从 73.7 降至 49.3 ms，加惯用语从 72.9 降至 54.9 ms。冷启动未见明确改善，P95 改善不稳定。上述数据仅供设计参考，Alpha.6 的功能回归不能证明实际提速或减少闪动。WebKit、Via、iPadOS Userscripts 和桌面脚本管理器仍需实测。
+
+可选对照使用实际两版脚本，将资源地址指向本机，冷读之后等待后台写入提交再测新文档和换章。JSON 中 `verifiedC2` 标出派生包校验路径，`c2Hash` 记录摘要耗时。附加 `--smoke` 只跑一轮惯用语模式，不跑重启和长矩阵。该入口不在常规 CI 耗时判定中。
+
+```sh
+git show 21a4a5350edb7001733cfbec204090765b4ee567:ESJ-Helper.alpha.user.js > /tmp/alpha5.user.js
+node tests/offline/reading-benchmark.mjs /tmp/alpha5.user.js ESJ-Helper.alpha.user.js
+```
+
+## 历史 Alpha.4 与 Alpha.5 对照
 
 按 [CI 本地环境](ci.md#本地环境)准备依赖，再从仓库根目录执行。脚本只使用本机回环服务。保留 Alpha.4 的固定 SRI 校验，分别把两版资源地址指向本地服务，无外网请求或额外延迟。旧版仅作本地基准。
 
 ```sh
 git show d6c88315087aa28948c90e7dcb2bb877113a0e00:ESJ-Helper.alpha.user.js > /tmp/alpha4.user.js
-node tests/offline/reading-benchmark.mjs /tmp/alpha4.user.js
+git show 21a4a5350edb7001733cfbec204090765b4ee567:ESJ-Helper.alpha.user.js > /tmp/alpha5.user.js
+node tests/offline/reading-benchmark.mjs /tmp/alpha4.user.js /tmp/alpha5.user.js
 ```
 
 Linux Chromium 159.0.8154.6，100 段合成正文，站点原文、仅正文覆盖。每组交替三轮，分别使用新上下文、同地址新文档及下一章。两版资源均允许 HTTP 缓存，未拦截浏览器网络。下表为正文节点就绪至末段文字变化的毫秒中位数（最小–最大）。关闭转换时终点为 load。热缓存与换章的外部词库传输量均为零。

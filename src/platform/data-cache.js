@@ -1,5 +1,6 @@
 import { checkAbort, waitWithSignal } from './abort.js';
-import { downloadData, verifyData } from './data-sources.js';
+import { putVerified, readVerified, removeRecord } from './public-store.js';
+import { downloadData } from './data-sources.js';
 
 const keyOf = spec => ['esj', spec.id, spec.version, spec.format, spec.sha].join(':');
 const memory = new Map();
@@ -18,40 +19,6 @@ function save(key, state) {
   } catch { localOnly.set(key, state); }
 }
 
-// Bound blocked upgrades and stalled private-mode transactions. A missing or
-// unwritable store must never prevent use of a verified in-memory resource.
-function storage(key, op, bytes) {
-  return new Promise(resolve => {
-    let db, tx, ended;
-    function finish(result) {
-      ended = true;
-      clearTimeout(timer);
-      db?.close();
-      resolve(result);
-    }
-    const timer = setTimeout(() => {
-      try { tx?.abort(); } catch { /* Already closed. */ }
-      finish();
-    }, 600);
-    try {
-      const request = indexedDB.open('esj-public-data', 1);
-      request.onerror = request.onblocked = () => finish();
-      request.onupgradeneeded = () => request.result.createObjectStore('data');
-      request.onsuccess = () => {
-        db = request.result;
-        if (ended) return db.close();
-        try {
-          tx = db.transaction('data', op === 'get' ? 'readonly' : 'readwrite');
-          const store = tx.objectStore('data');
-          const result = op === 'put' ? store.put(bytes, key) : store[op](key);
-          tx.oncomplete = () => finish(result.result);
-          tx.onabort = () => finish();
-        } catch { finish(); }
-      };
-    } catch { finish(); }
-  });
-}
-
 export function dataStatus(spec) {
   const key = keyOf(spec);
   return memory.get(key)?.status ?? (pending.has(key) ? 'loading' : metadata(key).failures ? 'failed' : 'empty');
@@ -64,21 +31,18 @@ export function retryTime(spec) {
 
 async function obtain(spec, key, job) {
   const { signal } = job.controller;
-  const stored = await storage(key, 'get');
-  checkAbort(signal);
-  if (stored !== undefined) {
-    try {
-      const bytes = await verifyData(spec, stored);
-      const state = metadata(key);
-      if (!signal.aborted && state.failures) save(key, { source: state.source });
-      return { bytes, status: 'cached' };
-    } catch { await storage(key, 'delete'); }
+  const stored = await readVerified(key, spec, signal);
+  if (stored.status === 'hit') {
+    const state = metadata(key);
+    if (state.failures) save(key, { source: state.source });
+    return { bytes: stored.bytes, status: 'cached' };
   }
+  if (stored.status === 'corrupt') await removeRecord(key, signal);
   checkAbort(signal);
   const { bytes, source } = await downloadData(spec, metadata(key).source, job);
   checkAbort(signal);
   save(key, { source });
-  return { bytes, status: await storage(key, 'put', bytes) === key ? 'cached' : 'memory' };
+  return { bytes, status: await putVerified(key, bytes, signal) ? 'cached' : 'memory' };
 }
 
 async function load(spec, key, job) {

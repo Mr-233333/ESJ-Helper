@@ -9,6 +9,7 @@ import { offlineBytes } from '../../scripts/acceptance/test-data.mjs';
 import { openccData } from '../../src/platform/data-sources.js';
 
 const [baseline, candidate = 'ESJ-Helper.alpha.user.js'] = process.argv.slice(2);
+const smoke = process.argv.includes('--smoke');
 const full = await readFile(new URL('./node_modules/opencc-js/dist/umd/full.js', import.meta.url));
 const wheel = await offlineBytes(openccData);
 const js = new Map([
@@ -45,10 +46,10 @@ const server = createServer((req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = 'http://127.0.0.1:' + server.address().port;
-const scripts = [
-  (await readFile(baseline, 'utf8')).replace('https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js', base + '/full.js'),
-  (await readFile(candidate, 'utf8')).replace('https://files.pythonhosted.org/', base + '/')
-];
+const scripts = await Promise.all([baseline, candidate].map(async path => (await readFile(path, 'utf8'))
+  .replace('https://cdn.jsdelivr.net/npm/opencc-js@1.4.2/dist/umd/full.js', base + '/full.js')
+  .replace('https://files.pythonhosted.org/', base + '/')));
+const comparingWheel = scripts[0].includes('opencc_data-1.4.2');
 const options = { args: ['--enable-precise-memory-info', '--disable-background-networking',
   '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] };
 function measure({ preferences, first }) {
@@ -59,8 +60,15 @@ function measure({ preferences, first }) {
   const digest = crypto.subtle.digest.bind(crypto.subtle);
   crypto.subtle.digest = async (...args) => {
     const start = now(), result = await digest(...args);
+    if (args[1].byteLength === 1089022) stats.c2Hash = now() - start;
     stats.hash += now() - start;
     return result;
+  };
+  const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (...args) {
+    const query = put.apply(this, args);
+    if (args[1]?.startsWith('esj:derived:')) this.transaction.addEventListener('complete', () => { window.written = true; });
+    return query;
   };
   const get = IDBObjectStore.prototype.get;
   IDBObjectStore.prototype.get = function (...args) {
@@ -107,11 +115,11 @@ async function compute({ modern, settings, text }) {
   window.unpack = window.parse = 0;
   let builder = window.OpenCC?.Converter, index = 0;
   if (modern) {
-    const { wheelConverter } = await import('/wheel.js');
+    const { wheelConverter, indexWheel } = await import('/wheel.js');
     const response = await fetch(performance.getEntriesByType('resource').find(e => e.name.endsWith('.whl')).name);
     const bytes = new Uint8Array(await response.arrayBuffer());
     const start = now();
-    builder = wheelConverter(bytes);
+    builder = wheelConverter(indexWheel(bytes));
     index = now() - start;
   }
   const begin = now(), convert = await builder(settings);
@@ -122,7 +130,8 @@ async function compute({ modern, settings, text }) {
 }
 const results = [];
 async function visit(context, version, mode, turns) {
-  const modern = !!version;
+  const modern = scripts[version].includes('opencc_data-1.4.2');
+  const derived = scripts[version].includes('esj:derived:opencc:');
   direction = mode < 2 ? 0 : 1;
   const tw = mode % 2 ? 'twp' : 'tw', disabled = mode === 4;
   const settings = direction ? { from: 'cn', to: tw } : { from: tw, to: 'cn' };
@@ -137,7 +146,12 @@ async function visit(context, version, mode, turns) {
     const row = await page.evaluate(() => window.stats);
     if (disabled || !['cold', 'seed'].includes(turn)) assert.equal(row.transferred, 0, JSON.stringify(row));
     else assert.ok(row.transferred > 0);
-    if (turn === 'cold' && !disabled) Object.assign(row, await page.evaluate(compute,
+    if (derived && direction && !disabled) {
+      // Exclude the background write from the cold reading measurement.
+      if (turn === 'cold' || turn === 'seed') await page.waitForFunction(() => window.written, null, { timeout: 10000 });
+      else row.verifiedC2 = row.c2Hash !== undefined;
+    }
+    if (!comparingWheel && turn === 'cold' && !disabled) Object.assign(row, await page.evaluate(compute,
       { modern, settings, text: sample[direction].repeat(300) }));
     results.push({ mode, version, turn, ...row });
   }
@@ -146,18 +160,18 @@ async function visit(context, version, mode, turns) {
 const browser = await chromium.launch(options);
 const dir = await mkdtemp(join(tmpdir(), 'esj-reading-'));
 try {
-  for (let trial = 0; trial < 3; trial++) {
-    for (let mode = 0; mode < 5; mode++) for (const version of [trial % 2, 1 - trial % 2]) {
+  for (let trial = 0; trial < (smoke ? 1 : 3); trial++) {
+    for (const mode of smoke ? [3] : comparingWheel ? [2, 3] : [0, 1, 2, 3, 4]) for (const version of [trial % 2, 1 - trial % 2]) {
       const context = await browser.newContext();
       await visit(context, version, mode, ['cold', 'hot', 'next']);
       await context.close();
     }
   }
   // New profile and process, then relaunch it with both data endpoints unavailable.
-  for (const version of [0, 1]) for (const turn of ['seed', 'restart']) {
+  for (const version of smoke ? [] : [0, 1]) for (const turn of ['seed', 'restart']) {
     unavailable = turn === 'restart';
     const context = await chromium.launchPersistentContext(join(dir, String(version)), options);
-    try { await visit(context, version, 1, [turn]); } finally { await context.close(); }
+    try { await visit(context, version, comparingWheel ? 3 : 1, [turn]); } finally { await context.close(); }
   }
   console.log(JSON.stringify({ browser: browser.version(), results }));
 } finally {

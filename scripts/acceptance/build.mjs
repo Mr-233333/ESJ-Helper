@@ -139,6 +139,7 @@ function inspectArtifact(path, version, fields, esbuild) {
   'Built userscript contains external module references');
 
   assert(code.includes('opencc_data/data/') && code.includes('CJK_Compatibility_Ideographs') &&
+    code.includes('esj:derived:opencc:s2tw:') && code.includes('6f5ba2e68f870f04d791b55c5270c456f8a2665c9a0dd982249f4093bac88015') &&
     code.includes('dictionary.bin') && code.includes('installDictionary') && code.includes('decodeTables') &&
     code.includes('The nk2028 Project') && !code.includes('W5/fcQLn5gKf2XUbAiQ1XULX') &&
     !code.includes('/dist/umd/full.js') && !code.includes('esj-opencc-convert'), 'Unexpected data dependency bundle');

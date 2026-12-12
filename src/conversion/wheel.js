@@ -65,8 +65,7 @@ function dictionary(source) {
   return words;
 }
 
-export function wheelConverter(bytes) {
-  const files = indexWheel(bytes);
+export function wheelConverter(files) {
   const parsed = new Map();
   function group(node, segmentation = false) {
     if (!segmentation && node.may_output_tofu) return [];

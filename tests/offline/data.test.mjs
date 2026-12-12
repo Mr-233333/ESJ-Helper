@@ -7,6 +7,7 @@ import { brotliDecompressSync } from 'node:zlib';
 import { zipSync } from 'fflate';
 import { offlineBytes } from '../../scripts/acceptance/test-data.mjs';
 import { openccData, brotliData, readBinary, verifyData } from '../../src/platform/data-sources.js';
+import { c2, assembleC2, installC2 } from '../../src/conversion/s2-cache.js';
 import { indexWheel, wheelConverter } from '../../src/conversion/wheel.js';
 import { bookPath, fixturePage, launchBrowser, origin, settingsHash } from './browser-fixtures.mjs';
 
@@ -95,7 +96,20 @@ test('O43 Pinned Wheel matches npm sources and full.js across all four conversio
   const script = await readFile(new URL('./node_modules/opencc-js/dist/umd/full.js', import.meta.url));
   assert.equal(createHash('sha384').update(script).digest('base64'), 'cKTJQkVHLwFA1XQATuNYZWw3nqczFzkXaVXvA0RLP8DmLDj33hR0ec2v4BNkJeFN');
   const full = createRequire(import.meta.url)('opencc-js');
-  const build = wheelConverter(bytes);
+  const files = indexWheel(bytes);
+  const build = wheelConverter(files);
+  const fromCache = indexWheel(bytes);
+  const packed = await assembleC2(files);
+  assert.equal(packed.length, 1089022);
+  assert.equal(createHash('sha256').update(packed).digest('hex'),
+    '6f5ba2e68f870f04d791b55c5270c456f8a2665c9a0dd982249f4093bac88015');
+  assert.equal(c2.key, 'esj:derived:opencc:s2tw:c2-v1:1.4.2:' + openccData.sha);
+  const pkg = JSON.parse(await readFile(new URL('../../node_modules/opencc-js/package.json', import.meta.url)));
+  assert.equal(pkg.version, openccData.version);
+  installC2(fromCache, packed);
+  const cached = wheelConverter(fromCache);
+  const used = new Set();
+  for (const [path, extract] of files) files.set(path, () => { used.add(path); return extract(); });
   const cases = ['滑鼠、鼠标、鼠標；自行车、腳踏車和自行車', '软件、軟體、軟件、伺服器、服务器',
     '头发和發展：乾杯、幹活、干燥', '汉字かなカナ ABC 😊：神福、神福', '皇后在后台理发后，打开硬盘看视频',
     '「髮型」&標題　乾隆　著名', '\n\t', '', ...words,
@@ -103,7 +117,17 @@ test('O43 Pinned Wheel matches npm sources and full.js across all four conversio
   assert.equal(cases.length * 4, 250068);
   for (const [from, to] of [['cn', 'tw'], ['cn', 'twp'], ['tw', 'cn'], ['twp', 'cn']]) {
     const reference = full.Converter({ from, to }), convert = await build({ from, to });
-    for (const input of cases) assert.equal(convert(input), reference(input));
+    const hot = await cached({ from, to });
+    for (const input of cases) {
+      const expected = reference(input);
+      assert.equal(convert(input), expected);
+      assert.equal(hot(input), expected);
+    }
+    if (to === 'twp') {
+      const manifest = [...used].sort().map(path => [path, files.get(path)().length]);
+      assert.deepEqual(manifest, c2.entries);
+      assert.equal(manifest.length, 9);
+    }
   }
 });
 

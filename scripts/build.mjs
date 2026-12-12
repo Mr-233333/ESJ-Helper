@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
-const prereleaseVersions = { '--alpha': '2.6.2-alpha.5', '--beta': '2.6.1-beta.2' };
+const prereleaseVersions = { '--alpha': '2.6.2-alpha.6', '--beta': '2.6.1-beta.2' };
 const prereleaseVersion = args.length === 1 && Object.hasOwn(prereleaseVersions, args[0]) ? prereleaseVersions[args[0]] : null;
 if (args.length && !prereleaseVersion) throw new Error('Usage: node scripts/build.mjs [--alpha|--beta]');
 
@@ -111,7 +111,7 @@ if (!Object.keys(components).some(path => path.endsWith('opencc-js/dist/esm-lib/
     Object.keys(components).some(path => /opencc-js.*(full|preset|dict)\//.test(path)) ||
     /W5\/fcQLn5gKf2XUbAiQ1XULX|opencc-js@[^ ]+\/full\.js/.test(script.text)) throw new Error('Unexpected bundled data or code');
 for (const [path, info] of Object.entries(components)) {
-  if (/opencc|wheel|data-|brotli|fonts\.js/.test(path)) console.log(path, info.bytesInOutput, 'bytes');
+  if (/opencc|wheel|data-|s2-cache|public-store|brotli|fonts\.js/.test(path)) console.log(path, info.bytesInOutput, 'bytes');
 }
 if (!script.text.startsWith(header + '\n')) throw new Error('Userscript header changed during bundling');
 new Script(script.text, { filename: outfile });
