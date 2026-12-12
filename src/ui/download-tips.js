@@ -36,7 +36,23 @@ export const downloadTips = [
 
 // Half the width of the 14px icon plus its 6px gap.
 const inset = 10;
-const travelEase = 'cubic-bezier(.42, 0, .32, 1)';
+const travelEase = 'ease-in-out';
+
+function clearanceTime(distance, duration) {
+  // Allow 3.75px of the 6px final gap to remain as travel at the swap.
+  const progress = 1 - 3.75 / distance;
+  if (progress <= 0) return 0;
+  // Invert ease-in-out's y component, then find the corresponding time (x).
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 12; i++) {
+    const t = (low + high) / 2;
+    if (t * t * (3 - 2 * t) < progress) low = t;
+    else high = t;
+  }
+  const t = high;
+  return Math.ceil(duration * (3 * t * (1 - t) * (.42 * (1 - t) + .58 * t) + t ** 3));
+}
 
 export function createDownloadTips(row, readLocale) {
   const label = row.querySelector('.esj-tip-text');
@@ -121,16 +137,29 @@ export function createDownloadTips(row, readLocale) {
     try {
       measure.textContent = message(next);
       const destination = -inset - measure.getBoundingClientRect().width / 2;
-      const leads = destination < position;
-      // On wider tips, reach clearance before revealing the new text. Leave
-      // at least 2px of the final 6px gap throughout the handoff.
-      const clearance = Math.min(position, destination + 4);
-      await Promise.all([fade(1, 0, 90, leads ? 80 : 0), leads && glide(clearance, 170)]);
+      const delta = destination - position;
+      const distance = Math.abs(delta);
+      const moving = distance >= 1;
+      const leads = moving && delta < 0;
+      const duration = Math.min(290, 160 + 3.6 * distance);
+      const lead = leads ? glide(destination, duration) : undefined;
+      const fadeOut = 90;
+      const delay = leads ? Math.max(0, clearanceTime(distance, duration) - fadeOut) : 0;
+      await fade(1, 0, fadeOut, delay);
       if (rotation !== turn) return;
+
       const target = showMessage(next);
-      // The visible label's width is authoritative if the layout changed.
-      if (position > target + 4) placeStar(target + 4);
-      await Promise.all([fade(0, 1, 120), glide(target, leads ? 120 : 290)]);
+      // A layout change during the fade can invalidate the hidden measurement.
+      if (Math.abs(target - destination) > .05) {
+        render();
+        return;
+      }
+      if (!moving && distance) placeStar(target);
+      if (leads && label.getBoundingClientRect().left - star.getBoundingClientRect().right < 2) {
+        await lead;
+        if (rotation !== turn) return;
+      }
+      await Promise.all([fade(0, 1, 120), leads ? lead : moving && glide(target, duration)]);
     } finally {
       if (rotation === turn) {
         cancelRotation();

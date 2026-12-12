@@ -294,10 +294,11 @@ function assertProgressMotion(samples) {
   near(samples.cadence[1], samples.cadence[0]);
 }
 
-async function sampleTipTurns(row, { interrupt = false } = {}) {
-  return row.evaluate(async (node, interrupt) => {
+async function sampleTipTurns(row, { interrupt = false, distances = [null] } = {}) {
+  return row.evaluate(async (node, { interrupt, distances }) => {
     const label = node.querySelector('.esj-tip-text');
     const star = node.querySelector('svg');
+    const measure = node.querySelector('.esj-tip-measure');
     const shimmer = label.getAnimations().find(animation => animation.animationName === 'esj-tip-shimmer');
     shimmer.pause();
     await shimmer.ready;
@@ -321,28 +322,41 @@ async function sampleTipTurns(row, { interrupt = false } = {}) {
       };
     }
 
-    async function playPhase() {
-      const effects = [...label.getAnimations().filter(effect => effect !== shimmer), ...star.getAnimations()];
-      const ends = effects.map(effect => Math.round(effect.effect.getComputedTiming().endTime));
-      for (const effect of effects) effect.pause();
-      await Promise.all(effects.map(effect => effect.ready));
+    async function playTurn() {
+      const active = new Map();
       const frames = [];
-      for (let ms = 0; ms <= Math.max(...ends); ms += 10) {
-        effects.forEach((effect, index) => { effect.currentTime = Math.min(ms, ends[index]); });
-        frames.push(sample());
+      const motion = [];
+      let time = 0;
+      while (time <= 1000) {
+        const added = [...label.getAnimations().filter(effect => effect !== shimmer), ...star.getAnimations()]
+          .filter(effect => !active.has(effect));
+        for (const effect of added) {
+          effect.pause();
+          const end = time + effect.effect.getComputedTiming().endTime;
+          active.set(effect, { start: time, end });
+          if (effect.effect.target === star) motion.push({ start: time, end });
+        }
+        if (!active.size) break;
+        if (added.length) await Promise.all(added.map(effect => effect.ready));
+        for (const [effect, { start }] of active) effect.currentTime = time - start;
+        frames.push({ time, ...sample() });
+        const finished = [...active].filter(([, { end }]) => end <= time);
+        if (finished.length) {
+          for (const [effect] of finished) {
+            effect.finish();
+            active.delete(effect);
+          }
+          await Promise.all(finished.map(([effect]) => effect.finished));
+          // The fade's handoff and animation commits run in microtasks.
+          await Promise.resolve();
+          await Promise.resolve();
+          frames.push({ time, ...sample() });
+          continue;
+        }
+        time = Math.min(time + 5, ...[...active.values()].map(({ end }) => end));
       }
-      // Finish the text fade first while the star is still on the old side.
-      const leading = ends.includes(170) && effects.length === 2;
-      if (leading) effects[1].currentTime = 30;
-      effects[0].finish();
-      await effects[0].finished;
-      await Promise.resolve();
-      const stillOld = !leading || label.textContent === frames[0].text;
-      for (const effect of effects.slice(1)) effect.finish();
-      await Promise.all(effects.slice(1).map(effect => effect.finished));
-      await Promise.resolve();
-      await Promise.resolve();
-      return { frames, ends, stillOld };
+      if (time > 1000) throw new Error('The tip animation did not settle');
+      return { frames, motion };
     }
 
     function requestTurn(value) {
@@ -352,14 +366,26 @@ async function sampleTipTurns(row, { interrupt = false } = {}) {
       }
     }
 
+
     try {
-      const turns = [];
-      for (const next of [.9999, 0]) {
-        const start = sample();
-        requestTurn(next);
-        const exit = await playPhase();
-        const enter = await playPhase();
-        turns.push({ start, exit, enter, end: sample() });
+      const groups = [];
+      const shortWidth = label.getBoundingClientRect().width;
+      for (const distance of distances) {
+        // Clip the same long label at controlled widths while preserving real
+        // browser text measurement and the actual download tip layout.
+        if (distance !== null) {
+          label.style.maxWidth = measure.style.maxWidth = `${shortWidth + 2 * distance}px`;
+        } else {
+          label.style.maxWidth = measure.style.maxWidth = '';
+        }
+        const turns = [];
+        for (const next of [.9999, 0]) {
+          const start = sample();
+          requestTurn(next);
+          const { frames, motion } = await playTurn();
+          turns.push({ start, frames, motion, end: sample() });
+        }
+        groups.push({ distance, turns });
       }
       let interrupted;
       if (interrupt) {
@@ -371,41 +397,64 @@ async function sampleTipTurns(row, { interrupt = false } = {}) {
         delete document.hidden;
         document.dispatchEvent(new Event('visibilitychange'));
       }
-      return { turns, interrupted };
+      return { groups, interrupted };
     } finally {
+      label.style.maxWidth = measure.style.maxWidth = '';
       Math.random = random;
       if (label.getAnimations().includes(shimmer)) shimmer.play();
     }
-  }, interrupt);
+  }, { interrupt, distances });
 }
 
-function assertTipTurns({ turns }, minimumMovement = 1) {
-  assert.deepEqual(turns.map(turn => turn.exit.ends), [[170, 170], [90]]);
-  assert.deepEqual(turns.map(turn => turn.enter.ends), [[120, 120], [120, 290]]);
-  assert.equal(turns[0].end.text, downloadTips.at(-1)[0] + '…');
-  assert.equal(turns[1].end.text, turns[0].start.text);
-  for (const [index, { start, exit, enter, end }] of turns.entries()) {
-    assert.equal(exit.stillOld, true, 'New text must wait for measured clearance');
-    assert.ok(Math.abs(end.x - start.x) > minimumMovement);
-    assert.ok(Math.abs(end.gap - 6) < .05 && Math.abs(end.center) < .05);
-    assert.equal(end.textVisible, 1);
-    assert.ok(exit.frames.some(frame => frame.textVisible > 0 && frame.textVisible < 1));
-    assert.ok(enter.frames.some(frame => frame.textVisible > 0 && frame.textVisible < 1));
-    const direction = index === 0 ? -1 : 1;
-    const glide = index === 0 ? exit.frames : enter.frames;
-    const middle = Math.floor(glide.length / 2);
-    const movement = at => Math.abs(glide[at].x - glide[at - 1].x);
-    assert.ok(movement(middle) > movement(1) && movement(middle) > movement(glide.length - 1),
-      'The star should visibly accelerate and decelerate');
-    let previous = start.x;
-    for (const frame of [...exit.frames, ...enter.frames, end]) {
-      assert.ok(frame.visible && frame.contained && frame.gap >= -.05);
-      assert.ok((frame.x - previous) * direction >= -.05 && (end.x - frame.x) * direction >= -.05,
-        'The star must approach the target without a reversal or overshoot');
-      assert.equal(frame.height, start.height, 'Tip changes must keep the row height');
-      assert.equal(frame.shimmer, true);
-      assert.equal(frame.starBackground, 'none');
-      previous = frame.x;
+function assertTipTurns({ groups }, language = 0) {
+  for (const { distance, turns } of groups) {
+    assert.equal(turns[0].end.text, downloadTips.at(-1)[language] + '…');
+    assert.equal(turns[1].end.text, turns[0].start.text);
+    for (const [index, { start, frames, motion, end }] of turns.entries()) {
+      const movement = Math.abs(end.x - start.x);
+      if (distance !== null) assert.ok(Math.abs(movement - distance) < .06);
+      else assert.ok(movement > 1);
+      assert.equal(motion.length, movement >= 1 ? 1 : 0,
+        `One uninterrupted glide for ${movement.toFixed(2)}px, phases: ${JSON.stringify(motion)}`);
+      assert.ok(Math.abs(end.gap - 6) < .05 && Math.abs(end.center) < .05);
+      assert.equal(end.textVisible, 1);
+      const old = frames.filter(frame => frame.text === start.text);
+      const next = frames.filter(frame => frame.text === end.text);
+      assert.ok(old.some(frame => frame.textVisible > 0 && frame.textVisible < 1));
+      assert.ok(next.some(frame => frame.textVisible > 0 && frame.textVisible < 1));
+      assert.ok(next[0].time - old.at(-1).time <= 5, 'Safe clearance must precede the handoff without a blank hold');
+      const direction = index === 0 ? -1 : 1;
+      if (motion.length) {
+        const [glide] = motion;
+        assert.ok(index === 0 ? glide.start === 0 : glide.start >= old.at(-1).time);
+        const duration = glide.end - glide.start;
+        const steps = frames.slice(1).flatMap((frame, i) => {
+          const previous = frames[i];
+          const elapsed = frame.time - previous.time;
+          if (elapsed < 4 || previous.time < glide.start || frame.time > glide.end) return [];
+          return [{ phase: ((previous.time + frame.time) / 2 - glide.start) / duration,
+            speed: (frame.x - previous.x) * direction / elapsed }];
+        });
+        const central = steps.filter(({ phase }) => phase >= .2 && phase <= .8);
+        assert.ok(central.length > 1 && central.every(({ speed }) => speed > movement / 700),
+          'A glide must keep moving through the middle');
+        const peak = Math.max(...central.map(({ speed }) => speed));
+        assert.ok(steps[0].speed < peak && steps.at(-1).speed < peak, 'The glide must ease in and out');
+      }
+
+      let previous = { ...start, time: 0 };
+      for (const frame of [...frames, { ...end, time: frames.at(-1).time }]) {
+        assert.ok(frame.visible && frame.contained);
+        if (frame.textVisible > 0) assert.ok(frame.gap >= 1.94, 'Visible text must keep a safe gap');
+        const increment = (frame.x - previous.x) * direction;
+        assert.ok(increment >= -.05 && (end.x - frame.x) * direction >= -.05,
+          'The star must approach the target without a reversal or overshoot');
+        if (movement >= 1 && frame.time === previous.time) assert.ok(increment < .06, 'No position jump on text swap or commit');
+        assert.equal(frame.height, start.height, 'Tip changes must keep the row height');
+        assert.equal(frame.shimmer, true);
+        assert.equal(frame.starBackground, 'none');
+        previous = frame;
+      }
     }
   }
 }
@@ -488,13 +537,30 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   });
   await page.clock.runFor(128);
   assert.notEqual(await capsule.getAttribute('style'), hiddenStyle);
-  const normal = await sampleTipTurns(tipRow);
+  const normal = await sampleTipTurns(tipRow, { distances: [6, 0, .5, 2, 4, 10, 18, null] });
   assertTipTurns(normal);
   await page.setViewportSize({ width: 235, height: 840 });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const narrow = await sampleTipTurns(tipRow, { interrupt: true });
   assertTipTurns(narrow);
   assert.deepEqual(narrow.interrupted, [3, 0]);
+  // Resize while effects are still pending. The observed layout must settle
+  // with the visible old or new text and release both swap effects.
+  await tipRow.evaluate(node => {
+    const label = node.querySelector('.esj-tip-text');
+    for (let index = 0; index < 2; index++) {
+      label.dispatchEvent(new AnimationEvent('animationiteration', { animationName: 'esj-tip-shimmer' }));
+    }
+    node.style.width = `${node.getBoundingClientRect().width - 38}px`;
+  });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(await tipRow.evaluate(node => {
+    const text = node.querySelector('.esj-tip-text').getBoundingClientRect();
+    const star = node.querySelector('svg').getBoundingClientRect();
+    return [node.getAnimations({ subtree: true }).length, Math.round(text.left - star.right)];
+  }), [1, 6]);
+  await tipRow.evaluate(node => { node.style.width = ''; });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const first = await tip.textContent();
   const tipIndex = downloadTips.findIndex(pair => pair[0] + '…' === first);
   assert.ok(tipIndex >= 0);
@@ -513,6 +579,7 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
       Math.round(label.getBoundingClientRect().left - star.getBoundingClientRect().right)];
   }), [1, 6]);
   assert.equal(await tip.evaluate(node => getComputedStyle(node).animationDuration), '3s');
+  assertTipTurns(await sampleTipTurns(tipRow, { distances: [4, null] }), 1);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await exportField(page, '.esj-tip[data-animating]').waitFor({ state: 'detached' });
   const reducedStyle = await capsule.getAttribute('style');
