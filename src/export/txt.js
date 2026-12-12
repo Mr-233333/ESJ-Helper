@@ -21,10 +21,10 @@ async function parseText(el, convert, signal) {
     if (pause) await pause;
   }
   const text = chunks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
-  return convert && detectMappedText(el) === 'normal' ? convert(text) : text;
+  return convert ? convert(text) : text;
 }
 
-export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask, { signal, onHandoff } = {}) {
+export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts } = {}) {
   const head = [book.title,
     ...(book.author ? ['作者：' + book.author] : []),
     '共 ' + realCount + ' 章' + (pinnedCount ? '，附录 ' + pinnedCount + ' 个（图片/公告）' : ''),
@@ -33,8 +33,14 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
   const parts = await runPool(chapters, runChapterTask, async (ch) => {
     const title = convert ? convert(ch.title) : ch.title;
     try {
-      const chapter = await fetchChapter(ch, signal);
-      const text = await parseText(chapter, convert, signal);
+      const chapter = await fetchChapter(ch, signal, gate);
+      const bindings = new Map();
+      const state = detectMappedText(chapter, bindings);
+      if (state === 'mapped' || (state === 'uncertain' && bindings.size)) {
+        if (counts) counts.fontSkipped++;
+        throw new Error('TXT 无法嵌入混淆字体');
+      }
+      const text = await parseText(chapter, state === 'normal' ? convert : null, signal);
       if (!text) throw new Error('未找到正文');
       return title + '\n\n' + text;
     } catch (e) {

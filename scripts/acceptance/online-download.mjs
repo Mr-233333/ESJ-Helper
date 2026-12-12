@@ -184,12 +184,16 @@ function monitorExport(dialog, format) {
       }
       state.elapsed = timer.hidden ? null : timer.textContent;
       state.completed = new RegExp('^' + format.toUpperCase() + ' 已[匯导]出').test(message);
-      state.chaptersFailed = /有\s*\d+\s*章下[載载]失[敗败]/.test(message);
+      const details = node.querySelector('.esj-details[data-expanded]');
+      state.chaptersFailed = Boolean(details?.querySelector('[data-result=chapters] .esj-warning'));
+      if (!busy) state.completed &&= Boolean(details?.querySelector('[data-result=chapters]') &&
+        details.querySelector('[data-result=conversion]') && node.querySelector('.esj-size')?.textContent);
       state.openccError = /(?:無法載入|无法加载) OpenCC/.test(message);
       state.error = status.hasAttribute('data-error');
-      state.coverStatus = message.includes('已嵌入封面') ? 'included' :
-        /封面下[載载]失[敗败]/.test(message) ? 'download-failed' :
-          /[詳详]情[頁页]未找到封面/.test(message) ? 'not-offered' : undefined;
+      const art = details?.querySelector('[data-result=artwork]')?.textContent ?? '';
+      state.coverStatus = /封面 1 [張张]/.test(art) ? 'included' :
+        /封面失[敗败]/.test(art) ? 'download-failed' :
+          details?.dataset.cover === 'coverMissing' ? 'not-offered' : undefined;
       if (!busy) state.durationMs ??= Math.round(performance.now() - startedAt);
       state.terminal = !busy;
     }

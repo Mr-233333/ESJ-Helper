@@ -1,0 +1,122 @@
+import { setExpanded } from './dialog-view.js';
+import { checkAbort } from '../platform/abort.js';
+
+export function passwordPanel(form, signal, text, number) {
+  const panel = form.querySelector('.esj-password');
+  const [input, reuse] = panel.querySelectorAll('input');
+  const [show, skip, confirm] = panel.querySelectorAll('button');
+  const link = panel.querySelector('a');
+  const message = panel.querySelector('[role=alert]');
+  const cancel = form.querySelector('[data-cancel-download]');
+  function hide() {
+    if (panel.contains(form.getRootNode().activeElement)) cancel.focus({ preventScroll: true });
+    setExpanded(panel, false);
+    link.removeAttribute('href');
+    input.value = '';
+    input.type = 'password';
+    reuse.checked = false;
+    show.dataset.text = 'showPassword';
+    show.textContent = text(show.dataset.text);
+  }
+  signal.addEventListener('abort', hide, { once: true });
+  return {
+    hide,
+    prompt(ch, error, native) {
+      return new Promise((resolve, reject) => {
+        checkAbort(signal);
+        hide();
+        panel.querySelector('small').textContent = text('lockTitle', number(ch), ch.title);
+        message.textContent = error ? text(error) : '';
+        link.hidden = !native;
+        if (native) link.href = ch.url;
+        input.parentElement.hidden = native;
+        for (const label of panel.querySelectorAll('label[data-text], label span[data-text]')) {
+          const title = label.localName === 'label';
+          label.dataset.text = title ? (native ? 'nativeTitle' : 'passwordRequired') : (native ? 'skipAll' : 'reuse');
+          label.textContent = text(label.dataset.text);
+        }
+        show.disabled = input.disabled = native;
+        confirm.disabled = false;
+        reuse.disabled = skip.disabled = false;
+        setExpanded(panel, true);
+        (native ? link : input).focus();
+        function finish(value) {
+          signal.removeEventListener('abort', abort);
+          show.onclick = skip.onclick = confirm.onclick = input.onkeydown = null;
+          link.removeAttribute('href');
+          show.disabled = skip.disabled = confirm.disabled = input.disabled = reuse.disabled = true;
+          input.value = '';
+          if (signal.aborted) reject(signal.reason);
+          else resolve({ value, reuse: reuse.checked, recheck: native && value === null });
+        }
+        function abort() { finish(); }
+        signal.addEventListener('abort', abort, { once: true });
+        show.onclick = () => {
+          input.type = input.type === 'password' ? 'text' : 'password';
+          show.dataset.text = input.type === 'password' ? 'showPassword' : 'hidePassword';
+          show.textContent = text(show.dataset.text);
+        };
+        confirm.onclick = () => {
+          if (native) finish(null);
+          else if (input.value) finish(input.value);
+          else {
+            message.textContent = text('passwordRequired');
+            input.focus();
+          }
+        };
+        input.onkeydown = event => {
+          if (event.key === 'Enter' && !event.isComposing) {
+            event.preventDefault();
+            if (!event.repeat) confirm.click();
+          }
+        };
+        skip.onclick = () => finish();
+      });
+    }
+  };
+}
+
+const icons = {
+  chapters: 'M8 4Q5 2 1 3v10q4-1 7 1 3-2 7-1V3Q11 2 8 4v10',
+  conversion: 'M1 3h8M5 1v2M7 3q0 5-6 8M3 5l4 5M8 15l3.5-9 3.5 9M9 12h5',
+  artwork: 'M1 2h14v12H1zM1 11l4-4 4 4 3-3 3 3M11 5h.5',
+  locks: 'M3 7h10v8H3zM5 7V4a3 3 0 0 1 6 0M8 10v2',
+  fonts: 'M2 6V2h12v4M8 2v12M5 14h6'
+};
+
+export function renderDetails(panel, text, info) {
+  const { size, total, script, engine, idioms, counts, failedChapters, images, coverStatus, failedImages } = info;
+  const list = panel.firstElementChild;
+  list.replaceChildren();
+  panel.dataset.cover = coverStatus || '';
+  panel.closest('form').querySelector('.esj-size').textContent = size < 1024 ? size + ' B' :
+    size < 1048576 ? (size / 1024).toFixed(1) + ' KiB' : (size / 1048576).toFixed(2) + ' MiB';
+  function row(key, values, notices = [], hint = false) {
+    const value = values.filter(Boolean).join(' · ');
+    const notice = notices.filter(Boolean).join(' · ');
+    if (!value && !notice) return;
+    const line = document.createElement('div');
+    line.dataset.result = key;
+    line.innerHTML = `<svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[key]}"/></svg><span></span><span></span>`;
+    line.children[1].textContent = text(key);
+    line.lastChild.textContent = value;
+    if (notice) {
+      const note = document.createElement('small');
+      if (!hint) note.className = 'esj-warning';
+      note.textContent = notice;
+      line.append(note);
+    }
+    list.append(line);
+  }
+  const count = (key, n) => n && text(key, n);
+  row('chapters', [count('succeeded', total - failedChapters)], [count('missing', failedChapters)]);
+  const opencc = script !== 'original' && engine === 'opencc';
+  row('conversion', [text(script), script !== 'original' && (opencc ? 'OpenCC' : text('siteEngine'))],
+    [opencc && idioms && text('idiomsOn')], true);
+  row('artwork', [coverStatus === 'coverIncluded' && text('oneCover'), count('illustrations', images)],
+    [coverStatus === 'coverFailed' && text('badCover'), count('badImages', failedImages)]);
+  row('locks', [count('unlocked', counts.unlocked)], [count('skipped', counts.lockSkipped)]);
+  row('fonts', [count('optimized', counts.optimized), count('kept', counts.kept)],
+    [count('skipped', counts.fontSkipped), count('badFont', counts.invalid)]);
+  setExpanded(panel, true);
+}

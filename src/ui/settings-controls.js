@@ -6,6 +6,14 @@ import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js
 
 const labels = {
   ...translations,
+  fontHandling: ['混淆字型處理', '混淆字体处理'],
+  optimizeMode: ['最佳化字型', '优化字体'],
+  keepMode: ['保留原字型', '保留原字体'],
+  skipMode: ['跳過章節', '跳过章节'],
+  optimizeHint: ['縮小混淆字型的體積，無法最佳化時保留原字型。', '减小混淆字体的体积，无法优化时保留原字体。'],
+  keepHint: ['嵌入原始字型，不進行字型最佳化。', '嵌入原始字体，不进行字体优化。'],
+  skipHint: ['不匯出混淆章節，在完成頁記錄跳過數量。', '不导出混淆章节，在完成页记录跳过数量。'],
+  fontNote: ['僅 EPUB 支援嵌入混淆字型，TXT 將跳過無法正確輸出的混淆章節。', '仅 EPUB 支持嵌入混淆字体，TXT 将跳过无法正确输出的混淆章节。'],
   exportSection: ['下載匯出', '下载导出'],
   embedSynopsis: ['嵌入簡介頁', '嵌入简介页'],
   synopsisHint: ['在 EPUB 中加入保留原排版的簡介頁', '在 EPUB 中加入保留原排版的简介页'],
@@ -92,6 +100,13 @@ export function mountSettingsControls(container, updates) {
                 <input name="compressEpub" class="esj-setting-switch" type="checkbox" role="switch">
               </label>
             </div>
+            <fieldset class="esj-export-choices" aria-describedby="esj-font-hint esj-font-note">
+              <legend data-label="fontHandling"></legend>
+              <div class="esj-setting-modes">${modeOptions('fontMode', ['optimize', 'keep', 'skip'])}</div>
+              <p class="esj-setting-hint" id="esj-font-hint"></p>
+              <p class="esj-setting-hint" id="esj-font-note" data-label="fontNote"></p>
+            </fieldset>
+            <hr>
             <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
               <legend data-label="exportPreferences"></legend>
               <div class="esj-setting-modes">${modeOptions('exportMode')}</div>
@@ -213,7 +228,7 @@ export function mountSettingsControls(container, updates) {
     </dialog>`;
 
   const form = container.querySelector('#esj-export-preferences');
-  const { embedSynopsis, embedContents, embedTags, compressEpub, exportMode, script, engine, idioms } = form.elements;
+  const { embedSynopsis, embedContents, embedTags, compressEpub, fontMode, exportMode, script, engine, idioms } = form.elements;
   const readingForm = container.querySelector('#esj-reading-preferences');
   const { hideComments, hideSocialIcons, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
   const networkForm = container.querySelector('#esj-network-preferences');
@@ -245,6 +260,7 @@ export function mountSettingsControls(container, updates) {
     options.disabled = exportMode.value === 'default';
     engine.disabled = original;
     idioms.closest('[data-idioms-row]').hidden = engine.value !== 'opencc' || original;
+    form.querySelector('#esj-font-hint').textContent = labels[fontMode.value + 'Hint'][languageIndex];
     modeHint.textContent = labels[exportMode.value + 'Hint'][languageIndex];
     readingModes.hidden = readingScope.value !== 'chapter';
     readingOptions.hidden = readingScope.value === 'default';
@@ -277,6 +293,7 @@ export function mountSettingsControls(container, updates) {
       embedContents: embedContents.checked,
       embedTags: embedTags.checked,
       compressEpub: compressEpub.checked,
+      fontMode: fontMode.value,
       exportMode: exportMode.value,
       script: script.value,
       engine: engine.value,
@@ -317,6 +334,7 @@ export function mountSettingsControls(container, updates) {
     embedContents.checked = preferences.embedContents;
     embedTags.checked = preferences.embedTags;
     compressEpub.checked = preferences.compressEpub;
+    fontMode.value = preferences.fontMode;
     exportMode.value = preferences.exportMode;
     script.value = preferences.script;
     engine.value = preferences.engine;

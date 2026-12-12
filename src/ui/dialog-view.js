@@ -97,6 +97,31 @@ export function createDialogView(actions) {
       }
       .esj-preview { margin-top: 2px; }
       .esj-preview:empty, .esj-status:empty { display: none; }
+      .esj-password, .esj-details { font-size: 14px; overflow-wrap: anywhere; }
+      .esj-password small { display:block; color:#677580; margin-bottom:8px; }
+      .esj-password .esj-progress-actions { margin-bottom:10px; }
+      .esj-password .esj-choice input { flex:0 0 16px; }
+      .esj-password-actions button { flex:1; }
+      .esj-password button[data-confirm] { background:#4f755d; color:white; border-color:#4f755d; }
+      .esj-password [role=alert] { font-size:13px; color:#a43131; }
+      .esj-outcome { display:flex; align-items:baseline; gap:8px; justify-content:space-between; }
+      .esj-outcome[data-result-state] { align-items:center; margin:0 0 14px; color:#465f50; }
+      .esj-outcome[data-result-state] .esj-status { color:inherit; font-size:16px; font-weight:600; margin:0; flex:1; }
+      .esj-outcome[data-result-state="partial"] { color:#946529; }
+      .esj-outcome:not([data-result-state]) svg { display:none; }
+      .esj-outcome svg { flex:0 0 18px; }
+      .esj-details > div { box-shadow:inset 0 1px #e8e8e8, inset 0 -1px #e8e8e8; }
+      .esj-details[data-expanded] { margin-bottom:6px; }
+      .esj-size { white-space:nowrap; font-size:13px; color:#677580; }
+      .esj-details [data-result] {
+        display:grid; grid-template-columns:16px auto minmax(0,1fr); align-items:center;
+        gap:5px 8px; margin:16px 0; color:#5b5b5b;
+      }
+      .esj-details svg { color:#718079; }
+      .esj-details span:last-of-type { color:#242424; }
+      .esj-details span:last-of-type, .esj-details small { text-align:right; }
+      .esj-details small { grid-column:2/-1; color:#677580; font-size:13px; }
+      .esj-details small.esj-warning { color:#a25b26; }
       .esj-status-row { margin-top: 10px; }
       .esj-meta input:disabled { opacity: .68; }
       .esj-motion {
@@ -246,7 +271,27 @@ export function createDialogView(actions) {
           </div></div>
         </fieldset>
         <div class="esj-status-row">
-          <p class="esj-status" id="esj-export-status" role="status" aria-live="polite"></p>
+          <div class="esj-motion esj-password" inert aria-hidden="true"><div>
+            <label for="esj-secret" class="esj-label" data-text="passwordRequired"></label>
+            <small></small>
+            <a data-visit target="_blank" rel="noopener noreferrer" data-text="nativeUnlock"></a>
+            <div class="esj-progress-actions">
+              <input id="esj-secret" data-aria="password" type="password" autocomplete="off" autocapitalize="none" spellcheck="false">
+              <button type="button" style="flex:none" data-text="showPassword"></button>
+            </div>
+            <div role="alert"></div>
+            <label class="esj-choice"><input type="checkbox"><span data-text="reuse"></span></label>
+            <div class="esj-progress-actions esj-password-actions">
+              <button type="button" data-skip data-text="skip"></button>
+              <button type="button" data-confirm data-text="confirm"></button>
+            </div>
+          </div></div>
+          <div class="esj-outcome">
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path/></svg>
+            <p class="esj-status" id="esj-export-status" role="status" aria-live="polite"></p>
+            <span class="esj-size"></span>
+          </div>
+          <div class="esj-motion esj-details" inert aria-hidden="true"><div></div></div>
           <div class="esj-motion esj-progress-area" inert aria-hidden="true"><div>
             <div class="esj-progress-box">
               <div class="esj-motion esj-track-motion" inert aria-hidden="true"><div>

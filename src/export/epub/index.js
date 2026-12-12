@@ -1,3 +1,4 @@
+import { chapterFonts } from './fonts.js';
 import { fetchChapter } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
 import { checkAbort } from '../../platform/abort.js';
@@ -24,8 +25,9 @@ function resolveImages({ html, images }, imageAssets) {
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, compress = true, signal, onHandoff
+  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, compress = true, signal, onHandoff, gate, counts = {}, fontMode = 'optimize'
 }) {
+  const fonts = chapterFonts(fontMode, signal, counts);
   const runImageTask = createTaskPool(() => imageConcurrency);
   const coverPromise = runImageTask(() => loadBookCover(signal), signal);
   // Cover requests start alongside chapters. Attach a rejection handler even if
@@ -34,6 +36,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
   try {
     return await writeEpub();
   } finally {
+    fonts.close();
     await coverPromise.catch(() => {});
   }
 
@@ -48,10 +51,11 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     const episodes = await runPool(chapters, runChapterTask, async (ch) => {
       const title = convert ? convert(ch.title) : ch.title;
       try {
-        const chapter = await fetchChapter(ch, signal);
-        const parsed = parseChapterContent(chapter, imgCounter, imgMap, convert);
+        const chapter = await fetchChapter(ch, signal, gate);
+        const prepared = await fonts.prepare(chapter, convert);
+        const parsed = parseChapterContent(chapter, imgCounter, imgMap, prepared.convert);
         parsed.images.forEach(im => allImages.push(im));
-        return { title, ...parsed };
+        return { title, ...parsed, css: prepared.css };
       } catch (e) {
         checkAbort(signal);
         failedChapters++;
@@ -60,6 +64,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
       }
     }, setProgress, signal);
 
+    fonts.close();
     // 2) 下载所有插图（去重）
     const uniqueImages = [];
     const seen = new Set();
@@ -96,6 +101,10 @@ export async function exportEpub(chapters, book, convert, setProgress, {
       zip.add('OEBPS/' + COVER_PAGE.href, utf8.encode(coverXhtml(book.title)));
     }
 
+    for (const font of fonts.resources) {
+      zip.add('OEBPS/' + font.href, font.data, { type: font.type });
+      delete font.data;
+    }
     // 图片
     imgItems.forEach(im => zip.add('OEBPS/' + im.href, im.data, { type: im.type }));
     imgItems.forEach(im => { delete im.data; });
@@ -104,7 +113,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     const chapterItems = [];
     for (const [i, ep] of episodes.entries()) {
       const fname = 'chapter' + (i + 1) + '.xhtml';
-      zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.title, resolveImages(ep, imageAssets))));
+      zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.title, resolveImages(ep, imageAssets), ep.css)));
       chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
       episodes[i] = null;
       const pause = checkpoint();
@@ -122,6 +131,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
     documents.push(...chapterItems);
     const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
+    resources.push(...fonts.resources);
     const navigation = buildEpubNavigation(documents, convert);
     // 侧栏导航单独存档，「目录」入口指向阅读顺序中的普通页面。
     if (embedContents) zip.add('OEBPS/' + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));

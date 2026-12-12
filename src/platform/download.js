@@ -14,7 +14,7 @@ export function downloadFile(filename, blob, { signal, onHandoff } = {}) {
     document.body.appendChild(a);
     checkAbort(signal);
     // No asynchronous work between locking cancellation and handing off to the browser.
-    onHandoff?.();
+    onHandoff?.(blob.size);
     a.click();
   } catch (error) {
     cleanup();

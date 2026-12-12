@@ -16,9 +16,10 @@ function chapterError(state, error) {
   return Object.assign(error ?? new Error('章节请求失败'), { state: 'request-error' });
 }
 
-export async function fetchChapter(ch, signal) {
+export async function fetchChapter(ch, signal, gate) {
   // Only retry request failures. A returned lock, login page, or empty body is decisive.
   for (let i = 0; i < RETRY; i++) {
+    if (gate?.pending) await gate.ready();
     let page, response;
     try {
       [page, response] = await readResponse(ch.url, { credentials: 'include', signal }, CHAPTER_TIMEOUT,
@@ -33,9 +34,13 @@ export async function fetchChapter(ch, signal) {
     const { state, body } = inspectChapter(page, {
       status: response.status, url: response.url, challenge: response.headers?.get('cf-mitigated') === 'challenge'
     });
-    if (state !== 'readable') throw chapterError(state);
+    if (state !== 'readable' && state !== 'locked') throw chapterError(state);
     if (response.url && new URL(response.url).pathname !== new URL(ch.url, location.href).pathname) {
       throw chapterError('missing');
+    }
+    if (state === 'locked') {
+      if (!gate || response.url !== ch.url) throw chapterError(state);
+      return gate.unlock(ch, body);
     }
     return body;
   }

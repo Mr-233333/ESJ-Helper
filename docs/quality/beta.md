@@ -1,6 +1,6 @@
 # Beta 验收
 
-Beta 有 **90 项核心检查**，包括 [Alpha](alpha.md) 的 76 项、5 项离线扩展、3 项游客预检和 6 项在线导出。每个在线样本还有 1 项界面辅助检查，合计 3 项必测，单独记录。N01 沿用 Alpha 的非阻断标志。用例编号分别来自[离线清单](../../scripts/acceptance/beta-offline-cases.mjs)和[在线清单](../../scripts/acceptance/beta-online-cases.mjs)。
+Beta 有 **94 项核心检查**，包括 [Alpha](alpha.md) 的 80 项、5 项离线扩展、3 项游客预检和 6 项在线导出。每个在线样本还有 1 项界面辅助检查，合计 3 项必测，单独记录。N01 沿用 Alpha 的非阻断标志。用例编号分别来自[离线清单](../../scripts/acceptance/beta-offline-cases.mjs)和[在线清单](../../scripts/acceptance/beta-online-cases.mjs)。
 
 ## 候选产物
 

@@ -94,7 +94,7 @@ function relatedFont(family, faces, marked) {
     (numericFamily.test(family) && faces.get(family)?.some(face => face.isDataCss));
 }
 
-export function detectMappedText(chapter) {
+export function detectMappedText(chapter, bindings) {
   if (!chapter) return 'normal';
   const owner = chapter.ownerDocument;
   const marked = Boolean(chapter.closest(marker) || chapter.querySelector(marker));
@@ -122,8 +122,23 @@ export function detectMappedText(chapter) {
     });
   }
   const bound = new Set();
+  function bind(family, node) {
+    bound.add(family);
+    if (!bindings) return;
+    let item = bindings.get(family);
+    if (!item) bindings.set(family, item = { nodes: new Set(), sources: [] });
+    item.nodes.add(chapter.contains(node) ? node : chapter);
+  }
   for (const { selector, family } of rules) {
-    if (relatedFont(family, faces, marked) && bindsChapter(chapter, selector)) bound.add(family);
+    if (relatedFont(family, faces, marked) && bindsChapter(chapter, selector)) {
+      if (!bindings) bound.add(family);
+      else {
+        if (chapter.closest(selector)) bind(family, chapter);
+        for (const node of chapter.querySelectorAll(selector)) {
+          if (!node.matches('style,script,link') && node.textContent.trim()) bind(family, node);
+        }
+      }
+    }
   }
   if (faces.size || hints) {
     const candidates = [chapter, ...chapter.querySelectorAll('[style]')];
@@ -131,7 +146,7 @@ export function detectMappedText(chapter) {
     for (const node of candidates) {
       const family = familyName(node.style?.fontFamily);
       if (family && relatedFont(family, faces, marked) && !node.matches('style,script') && /[^\s\u200b]/u.test(node.textContent)) {
-        bound.add(family);
+        bind(family, node);
       }
     }
     // Rendered pages can bind the face through rules in an already loaded site stylesheet.
@@ -145,10 +160,11 @@ export function detectMappedText(chapter) {
         if (seen.has(parent) || parent.matches('style,script') || !node.data.trim()) continue;
         seen.add(parent);
         const family = familyName(view.getComputedStyle(parent).fontFamily);
-        if (family && relatedFont(family, faces, marked)) bound.add(family);
+        if (family && relatedFont(family, faces, marked)) bind(family, parent);
       }
     }
   }
+  let mapped = false;
   let uncertain = marked;
   for (const family of bound) {
     if (family === encryptedFamily) uncertain = true;
@@ -156,14 +172,18 @@ export function detectMappedText(chapter) {
       let usable = false;
       for (const [, url] of (src ?? '').matchAll(/url\(\s*['"]?([^'"()]+?)['"]?\s*\)/gi)) {
         const format = fontFormat(url);
-        if (format && (marked || family === encryptedFamily || (isDataCss && format === 'woff2-cff'))) return 'mapped';
+        if (format && (marked || family === encryptedFamily || (isDataCss && format === 'woff2-cff'))) {
+          if (!bindings) return 'mapped';
+          mapped = true;
+        }
+        if (format && bindings) bindings.get(family).sources.push(url);
         if (isDataCss && format === 'woff2') uncertain = true;
         usable ||= Boolean(format);
       }
       if (!usable && isDataCss) uncertain = true;
     }
   }
-  return uncertain ? 'uncertain' : 'normal';
+  return mapped ? 'mapped' : uncertain ? 'uncertain' : 'normal';
 }
 
 export function observeChapterFonts(chapter, refresh) {

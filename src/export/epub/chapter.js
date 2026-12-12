@@ -1,5 +1,4 @@
 import { convertChapterText } from '../../conversion/text.js';
-import { detectMappedText } from '../../site/mapped-text.js';
 import { stripInvalidXmlCharacters } from './documents.js';
 
 const XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
@@ -129,8 +128,7 @@ function trimChapterEnd(container) {
 
 // 提取正文 HTML 并为插图分配包内资源编号。
 export function parseChapterContent(body, imgCounter, imgMap, convert) {
-  const transform = convert && detectMappedText(body) === 'normal' ? convert : null;
-  return prepareContent(body, imgCounter, imgMap, transform, { trimStart: true });
+  return prepareContent(body, imgCounter, imgMap, convert, { trimStart: true });
 }
 
 export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageStyle = false, trimStart = false } = {}) {

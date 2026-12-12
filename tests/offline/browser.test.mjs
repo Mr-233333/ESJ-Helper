@@ -293,7 +293,7 @@ test('O16 Whole-site conversion leaves original text available for EPUB export',
   assert.match(epub.xml('chapter1.xhtml'), /還有<strong>軟<\/strong><em>體<\/em>與滑鼠。/);
 });
 
-test('O17 Mapped and suspicious chapter text survives reading conversion, EPUB and TXT export', async t => {
+test('O17 Reading protects mappings and unusable font resources produce explicit export gaps', async t => {
   const mapped = chapterPath(120);
   const late = chapterPath(121);
   const { page, requests } = await checkout(t, { candidate: true,
@@ -327,10 +327,12 @@ test('O17 Mapped and suspicious chapter text survives reading conversion, EPUB a
   await exportField(page, '[name=start]').fill('2');
   await setScript(page, 'simplified', 'opencc', true);
   const txt = await readFile(await download(page, 'txt'), 'utf8');
-  assert.equal(txt.split(mappedProse).length - 1, 2);
+  assert.equal(txt.split('TXT 无法嵌入混淆字体').length - 1, 2);
+  assert.doesNotMatch(txt, /雲圖軟體|云图软件/);
   const epub = openEpub(await download(page, 'epub'));
   for (const file of ['chapter1.xhtml', 'chapter2.xhtml']) {
-    assert.ok(epub.xml(file).includes(mappedProse));
+    assert.match(epub.xml(file), /字体不可用/);
+    assert.doesNotMatch(epub.xml(file), /雲圖軟體|云图软件/);
     assert.doesNotMatch(epub.xml(file), /@font-face|data:font/);
   }
   assert.ok(!epub.entries.some(file => /\.(?:ttf|woff2?)$/.test(file)));
@@ -366,7 +368,7 @@ test('O19 A failed chapter becomes a placeholder and later EPUB chapters still d
   const epub = openEpub(await download(page, 'epub'));
   assert.match(epub.xml('chapter1.xhtml'), /\[抓取失败: HTTP 503 https:\/\/esjzone\.one\/forum\/9001\/102\.html\]/);
   assert.match(epub.xml('chapter2.xhtml'), /这是最后一章/);
-  assert.match(await exportField(page, '.esj-status').textContent(), /1\s*章/);
+  assert.match(await exportField(page, '[data-result=chapters] .esj-warning').textContent(), /缺失 1 章/);
   assert.ok(requests.get(failed) >= 3);
 });
 
@@ -586,14 +588,19 @@ test('O33 Chapter access distinguishes password locks, login, restrictions, empt
   await exportField(page, '[name=start]').fill('2');
   await exportField(page, 'option[value=original]:not([data-text=originalPending])').waitFor({ state: 'attached' });
   const samples = requests.get(lockPath) ?? 0;
-  const txt = await readBomTxt(await download(page, 'txt'));
+  async function skipLock(format) {
+    const file = download(page, format);
+    await exportField(page, '[data-skip]').click();
+    return file;
+  }
+  const txt = await readBomTxt(await skipLock('txt'));
   assert.match(txt, /\[抓取失败: 章节需要密码 /);
   assert.match(txt, /這是最後一章/);
   assert.doesNotMatch(txt, /輸入本章密碼/);
-  const epub = openEpub(await download(page, 'epub'));
+  const epub = openEpub(await skipLock('epub'));
   assert.match(epub.xml('chapter1.xhtml'), /\[抓取失败: 章节需要密码 /);
   assert.doesNotMatch(epub.xml('chapter1.xhtml'), /輸入本章密碼|<input/);
   assert.match(epub.xml('chapter2.xhtml'), /這是最後一章/);
-  assert.match(await exportField(page, '.esj-status').textContent(), /1\s*章/);
+  assert.match(await exportField(page, '[data-result=chapters] .esj-warning').textContent(), /缺失 1 章/);
   assert.equal(requests.get(lockPath) - samples, 2);
 });

@@ -35,11 +35,11 @@ export function containerXml() {
 </container>`;
 }
 
-export function chapterXhtml(title, bodyHtml) {
+export function chapterXhtml(title, bodyHtml, fontCss = '') {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
 <head><title>${escapeXml(title)}</title>
-<style type="text/css">.chapter img { max-width: 100%; max-height: 90vh; width: auto; height: auto; }</style>
+<style type="text/css">${fontCss}.chapter img { max-width: 100%; max-height: 90vh; width: auto; height: auto; }</style>
 </head>
 <body>
 <h1>${escapeXml(title)}</h1>

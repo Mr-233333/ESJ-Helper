@@ -1,3 +1,5 @@
+import { passwordPanel, renderDetails } from './download-details.js';
+import { createPasswordGate } from '../site/password.js';
 import { createDownloadProgress } from './download-progress.js';
 import { createDownloadTips } from './download-tips.js';
 import { checkAbort } from '../platform/abort.js';
@@ -40,6 +42,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   let originalBlocked;
   let helperConverted;
   const options = form.querySelector('.esj-options');
+  const details = form.querySelector('.esj-details');
+  let outcome;
   const progressArea = form.querySelector('.esj-progress-area');
   const track = form.querySelector('.esj-progress-track');
   const progressMotion = createDownloadProgress(track.firstElementChild);
@@ -78,6 +82,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     for (const label of dialog.querySelectorAll('[data-aria]')) label.setAttribute('aria-label', text(label.dataset.aria));
     authorInput.placeholder = text(authorInput.dataset.placeholder);
     tips.render();
+    if (outcome) renderDetails(details, text, outcome);
     if (dialog.open) {
       updateRangeHint();
       status.textContent = statusMessage();
@@ -326,6 +331,13 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     progressFrame = undefined;
     if (!latestProgress) return;
     const { done, total, name } = latestProgress;
+    if (task?.waiting) {
+      setStatus(() => text('waitingPassword', done, total));
+      progressMotion.update(0, 0, 'waitingPassword');
+      track.removeAttribute('aria-valuemax');
+      track.removeAttribute('aria-valuenow');
+      return;
+    }
     setStatus(() => text(name, done, total));
     progressMotion.update(done, total, name);
     if (total) {
@@ -349,6 +361,10 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   }
 
   function showSettings() {
+    outcome = undefined;
+    status.parentElement.removeAttribute('data-result-state');
+    setExpanded(details, false);
+    form.querySelector('.esj-size').textContent = '';
     setExpanded(options, true);
     setExpanded(progressArea, false);
     moreSettings.removeAttribute('tabindex');
@@ -412,7 +428,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         progressFrame = requestAnimationFrame(applyProgress);
       }
     };
-    const onHandoff = () => {
+    const onHandoff = size => {
+      current.size = size;
       current.delivered = true;
       cancelDownload.disabled = true;
     };
@@ -470,8 +487,17 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         ? Promise.resolve(detected ?? detectRangeScript(range, signal)).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
         : exportBook.language;
       if (typeof contentsLanguage !== 'string') void contentsLanguage.catch(() => {});
+      const counts = { unlocked: 0, lockSkipped: 0, optimized: 0, kept: 0, fontSkipped: 0, invalid: 0 };
+      const panel = passwordPanel(form, signal, text, ch => catalog.chapters.indexOf(ch) + 1 || selection.indexOf(ch) + 1);
+      const gate = createPasswordGate(signal, panel.prompt, waiting => {
+        if (signal.aborted) return;
+        current.waiting = waiting;
+        if (!waiting) panel.hide();
+        cancelAnimationFrame(progressFrame);
+        applyProgress();
+      }, counts);
       const info = txt
-        ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask, { signal, onHandoff })
+        ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts })
         : await exportEpub(selection, { ...exportBook, source: bookInfo.source }, convert, setProgress, {
           contentsLanguage,
           embedContents: preferences.embedContents,
@@ -481,15 +507,17 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
           tags: preferences.embedTags ? bookInfo.tags : [],
           runChapterTask,
           imageConcurrency: preferences.imageConcurrency,
-          signal, onHandoff
+          signal, onHandoff, gate, counts, fontMode: preferences.fontMode
         });
       checkAbort(signal);
-      setStatus(() => [
-        txt ? text('doneTxt') : text('doneEpub', info.images),
-        !txt && text(info.coverStatus),
-        info.failedChapters && text('failedChapters', info.failedChapters),
-        info.failedImages && text('failedImages', info.failedImages)
-      ].filter(Boolean).join(' '));
+      outcome = { ...info, counts, total: selection.length, script, engine: engineOptions.value,
+        idioms: idiomsOption.checked, size: current.size };
+      const incomplete = info.failedChapters || info.failedImages || info.coverStatus === 'coverFailed';
+      status.parentElement.dataset.resultState = incomplete ? 'partial' : 'complete';
+      status.parentElement.querySelector('path').setAttribute('d', incomplete
+        ? 'M9 1.5 17 16H1ZM9 7v4m0 2v.3' : 'M16.5 9a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M5.5 9l2.5 2.5 4.5-5');
+      setStatus(() => text(incomplete ? 'incomplete' : 'done', txt ? 'TXT' : 'EPUB'));
+      renderDetails(details, text, outcome);
     } catch (error) {
       if (signal.aborted) setStatus(() => text('cancelledDownload'));
       else setStatus(() => text('exportError', error.message), true);
