@@ -125,16 +125,20 @@ export function createDialogView(actions) {
       }
       .esj-progress-actions [data-cancel-download] { border-color: #c75151; color: #c75151; }
       .esj-tip {
-        display: flex; justify-content: center; align-items: center; gap: 6px;
+        position: relative; display: grid; justify-items: center; align-items: center;
         margin: 0; padding-top: 8px; text-align: center; color: #586e60; font-size: 13px;
         visibility: hidden;
-        transition: opacity 180ms ease;
       }
       .esj-tip[data-showing] { visibility: inherit; }
-      .esj-tip[data-fading] { opacity: 0; }
-      .esj-tip svg { flex: none; }
+      .esj-tip svg { position: absolute; left: 50%; inset-block: 8px 0; margin-block: auto; }
+      .esj-tip-text, .esj-tip-measure {
+        width: max-content; max-width: max(0px, calc(100% - 40px)); white-space: nowrap;
+        overflow: hidden; text-overflow: ellipsis;
+      }
+      .esj-tip-text { transform: translateX(10px); }
+      .esj-tip-measure { position: absolute; visibility: hidden; pointer-events: none; }
       @supports ((background-clip: text) or (-webkit-background-clip: text)) {
-        .esj-tip[data-animating] span {
+        .esj-tip[data-animating] .esj-tip-text {
           background-image: linear-gradient(90deg, #586e60 34%, #91a798 50%, #586e60 66%);
           background-size: 300% 100%; background-repeat: no-repeat;
           -webkit-background-clip: text; background-clip: text; color: transparent;
@@ -146,9 +150,9 @@ export function createDialogView(actions) {
         to { background-position: 0% 0; }
       }
       @media (prefers-reduced-motion: reduce) {
-        .esj-motion, .esj-motion[data-expanded], .esj-tip { transition: none; }
-        .esj-tip[data-animating] span { animation: none !important; }
-        .esj-tip[data-animating] span { color: inherit; }
+        .esj-motion, .esj-motion[data-expanded] { transition: none; }
+        .esj-tip[data-animating] .esj-tip-text { animation: none !important; }
+        .esj-tip[data-animating] .esj-tip-text { color: inherit; }
       }
       .esj-status[data-error] { color: #a43131; }
       .esj-elapsed {
@@ -258,7 +262,7 @@ export function createDialogView(actions) {
               <div class="esj-motion esj-tip-motion" inert aria-hidden="true"><div>
               <p class="esj-tip" aria-hidden="true">
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7 0 8.7 5.3 14 7 8.7 8.7 7 14 5.3 8.7 0 7 5.3 5.3Z M13 10l.7 2.3L16 13l-2.3.7L13 16l-.7-2.3L10 13l2.3-.7Z"/></svg>
-                <span></span>
+                <span class="esj-tip-text"></span><span class="esj-tip-measure"></span>
               </p>
               </div></div>
             </div>

@@ -34,55 +34,149 @@ export const downloadTips = [
   ['似乎觸發了新的支線劇情', '似乎触发了新的支线剧情']
 ];
 
-export function createDownloadTips(row, label, readLocale) {
+// Half the width of the 14px icon plus its 6px gap.
+const inset = 10;
+const travelEase = 'cubic-bezier(.42, 0, .32, 1)';
+
+export function createDownloadTips(row, readLocale) {
+  const label = row.querySelector('.esj-tip-text');
+  const measure = row.querySelector('.esj-tip-measure');
+  const star = row.querySelector('svg');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const canShimmer = CSS.supports('background-clip', 'text') || CSS.supports('-webkit-background-clip', 'text');
+  const effects = new Set();
   let index;
   let cycles = 0;
   let timeout;
-  let showing;
+  let showing = false;
+  let rotation;
+  let labelWidth;
+  let rowWidth;
+  let position;
 
-  function render() {
-    if (index !== undefined) label.textContent = downloadTips[index][readLocale() === 'zh-Hans' ? 1 : 0] + '…';
+  function message(choice) {
+    return downloadTips[choice][readLocale() === 'zh-Hans' ? 1 : 0] + '…';
   }
 
   function choose() {
     const next = Math.floor(Math.random() * (downloadTips.length - (index === undefined ? 0 : 1)));
-    index = index !== undefined && next >= index ? next + 1 : next;
-    render();
+    return index !== undefined && next >= index ? next + 1 : next;
   }
 
-  function rotate() {
-    if (!showing || document.hidden) return;
-    if (!reducedMotion.matches) row.dataset.fading = '';
-    timeout = setTimeout(() => {
-      choose();
-      delete row.dataset.fading;
-      if (reducedMotion.matches || !canShimmer) timeout = setTimeout(rotate, 6000);
-    }, reducedMotion.matches ? 0 : 180);
+  function placeStar(x) {
+    position = x;
+    star.style.transform = `translateX(${x}px)`;
+  }
+
+  function showMessage(choice) {
+    index = choice;
+    label.textContent = message(index);
+    labelWidth = label.getBoundingClientRect().width;
+    return -inset - labelWidth / 2;
+  }
+
+  function animate(node, property, from, to, options, commit) {
+    const effect = node.animate([{ [property]: from }, { [property]: to }], { ...options, fill: 'forwards' });
+    effects.add(effect);
+    return effect.finished.then(() => {
+      if (!effects.delete(effect)) return;
+      commit();
+      effect.cancel();
+    }, () => {});
+  }
+
+  function glide(x, duration) {
+    if (position === x) return;
+    return animate(star, 'transform', star.style.transform, `translateX(${x}px)`,
+      { duration, easing: travelEase }, () => placeStar(x));
+  }
+
+  function fade(from, to, duration, delay = 0) {
+    return animate(label, 'opacity', from, to, { duration, delay, easing: 'ease' }, () => {
+      label.style.opacity = to;
+    });
+  }
+
+  function cancelRotation() {
+    rotation = undefined;
+    for (const effect of effects) effect.cancel();
+    effects.clear();
+    label.style.opacity = '';
+  }
+
+  function scheduleRotation() {
+    clearTimeout(timeout);
+    if (showing && !document.hidden && (reducedMotion.matches || !canShimmer)) timeout = setTimeout(rotate, 6000);
+  }
+
+  async function rotate() {
+    if (!showing || document.hidden || rotation) return;
+    const next = choose();
+    if (reducedMotion.matches || !label.animate) {
+      placeStar(showMessage(next));
+      scheduleRotation();
+      return;
+    }
+    const turn = rotation = {};
+    try {
+      measure.textContent = message(next);
+      const destination = -inset - measure.getBoundingClientRect().width / 2;
+      const leads = destination < position;
+      // On wider tips, reach clearance before revealing the new text. Leave
+      // at least 2px of the final 6px gap throughout the handoff.
+      const clearance = Math.min(position, destination + 4);
+      await Promise.all([fade(1, 0, 90, leads ? 80 : 0), leads && glide(clearance, 170)]);
+      if (rotation !== turn) return;
+      const target = showMessage(next);
+      // The visible label's width is authoritative if the layout changed.
+      if (position > target + 4) placeStar(target + 4);
+      await Promise.all([fade(0, 1, 120), glide(target, leads ? 120 : 290)]);
+    } finally {
+      if (rotation === turn) {
+        cancelRotation();
+        scheduleRotation();
+      }
+    }
   }
 
   function onIteration(event) {
-    if (event.animationName === 'esj-tip-shimmer' && ++cycles % 2 === 0) rotate();
+    if (event.animationName === 'esj-tip-shimmer' && ++cycles % 2 === 0) void rotate();
   }
 
+  function render() {
+    if (!showing) return;
+    cancelRotation();
+    rowWidth = row.getBoundingClientRect().width;
+    placeStar(showMessage(index));
+    scheduleRotation();
+  }
+
+  const observer = new ResizeObserver(entries => {
+    if (showing && entries.some(({ target, contentRect }) =>
+      Math.abs(contentRect.width - (target === row ? rowWidth : labelWidth)) > .01)) render();
+  });
+
   function syncMotion() {
-    clearTimeout(timeout);
     cycles = 0;
-    delete row.dataset.fading;
     row.toggleAttribute('data-animating', showing && !document.hidden && !reducedMotion.matches);
-    if (showing && !document.hidden && (reducedMotion.matches || !canShimmer)) timeout = setTimeout(rotate, 6000);
+    if (showing && !document.hidden) render();
+    else {
+      cancelRotation();
+      clearTimeout(timeout);
+    }
   }
 
   return {
     render,
     start() {
       showing = true;
-      choose();
+      index = choose();
       row.setAttribute('data-showing', '');
       label.addEventListener('animationiteration', onIteration);
       document.addEventListener('visibilitychange', syncMotion);
       reducedMotion.addEventListener('change', syncMotion);
+      observer.observe(row);
+      observer.observe(label);
       syncMotion();
     },
     stop() {
@@ -91,6 +185,7 @@ export function createDownloadTips(row, label, readLocale) {
       label.removeEventListener('animationiteration', onIteration);
       document.removeEventListener('visibilitychange', syncMotion);
       reducedMotion.removeEventListener('change', syncMotion);
+      observer.disconnect();
       syncMotion();
     }
   };

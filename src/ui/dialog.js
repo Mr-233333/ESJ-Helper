@@ -48,7 +48,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   const cancelDownload = form.querySelector('[data-cancel-download]');
   const returnDownload = form.querySelector('[data-return-download]');
   const tip = form.querySelector('.esj-tip');
-  const tips = createDownloadTips(tip, tip.querySelector('span'), () => locale);
+  const tips = createDownloadTips(tip, () => locale);
   let locale;
   let statusMessage = () => '';
   const runChapterTask = createTaskPool(() => preferences.chapterConcurrency);
