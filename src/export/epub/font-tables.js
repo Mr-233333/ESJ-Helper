@@ -3,7 +3,7 @@ export const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.
 export const tag = (bytes, offset = 0) => String.fromCharCode(...bytes.subarray(offset, offset + 4));
 export const limit = 16 * 1024 * 1024;
 export function requireFont(condition) {
-  if (!condition) throw new Error('字体结构或授权不支持');
+  if (!condition) throw new Error('字体结构不支持');
 }
 
 export function fontDirectory(data) {
@@ -32,15 +32,8 @@ export function fontDirectory(data) {
   }
   requireFont(!woff || v.getUint32(16) === size);
   for (const key of ['head', 'hhea', 'hmtx', 'cmap', 'maxp', 'name', 'OS/2']) requireFont(tables.has(key));
+  requireFont(tables.get('OS/2').length >= 78);
   return tables;
-}
-
-export function embeddingRights(os2) {
-  requireFont(os2.length >= 78);
-  const flags = view(os2).getUint16(8);
-  // No restricted, bitmap-only, preview/print-only or unknown permissions.
-  requireFont(!(flags & ~0x108));
-  return flags;
 }
 
 // Select a Unicode cmap and test the actual glyph index, including holes

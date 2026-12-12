@@ -8,7 +8,7 @@ import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { after, before, test } from 'node:test';
 import { bookPath, download, exportField, fixturePage, golden, launchBrowser, openEpub, openExport, returnToDownloadSettings,
   origin, preferencesKey, settingsHash, showExport } from './browser-fixtures.mjs';
-import { fontSamples, mappedProse, numericStyle } from './fixtures/chapter-fonts.mjs';
+import { bindingSamples, lateCss, fontSamples, mappedProse, numericStyle } from './fixtures/chapter-fonts.mjs';
 
 let browser;
 before(async () => { browser = await launchBrowser(); });
@@ -100,7 +100,7 @@ test('O06 Detect traditional, simplified, mixed, Japanese and mapped original te
   }, fontSamples);
   assert.deepEqual(states, {
     ttf: 'mapped', woff: 'mapped', woff2: 'mapped', late: 'normal', unrelated: 'normal',
-    numericTrueType: 'uncertain', corrupted: 'uncertain', remote: 'uncertain', custom: 'normal', numericCustom: 'normal',
+    numericTrueType: 'mapped', corrupted: 'uncertain', remote: 'uncertain', custom: 'normal', numericCustom: 'normal',
     markerOnly: 'uncertain', notranslate: 'normal', legacy: 'mapped'
   });
 });
@@ -604,4 +604,40 @@ test('O33 Chapter access distinguishes password locks, login, restrictions, empt
   assert.match(epub.xml('chapter2.xhtml'), /這是最後一章/);
   assert.match(await exportField(page, '[data-result=chapters] .esj-warning').textContent(), /缺失 1 章/);
   assert.equal(requests.get(lockPath) - samples, 2);
+});
+
+test('O53 Static font carriers, ambiguous bindings and late body styles protect reading', async t => {
+  const { page } = await checkout(t, { candidate: true,
+    preferences: { readingScope: 'site', readingScript: 'simplified', readingIdioms: true },
+    respond: async (route, url) => {
+      if (url.pathname !== chapterPath(121)) return false;
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: fontSamples.late });
+      return true;
+    } });
+  await page.goto(origin + chapterPath(121));
+  const states = await page.evaluate(async samples => {
+    const { detectMappedText } = await import('/__src/site/mapped-text.js');
+    const parser = new DOMParser();
+    const states = {};
+    for (const [key, sample] of Object.entries(samples)) {
+      const body = parser.parseFromString(sample, 'text/html').querySelector('.forum-content');
+      states[key] = detectMappedText(body);
+    }
+    return { ...states, executed: Boolean(window.carrierRan) };
+  }, bindingSamples);
+  assert.deepEqual(states, { carrier: 'mapped', sibling: 'mapped', raw: 'mapped', missing: 'uncertain', broken: 'uncertain', conflict: 'uncertain',
+    ordinary: 'normal', privateUse: 'normal', expression: 'uncertain', ttf: 'mapped', woff: 'mapped',
+    woff2: 'mapped', executed: false });
+  const expectBody = text => page.waitForFunction(value => document.querySelector('.glyphs').textContent === value, text);
+  await expectBody('云图软件与鼠标');
+  await page.evaluate(css => {
+    const style = document.createElement('style');
+    style.id = 'late-font';
+    style.textContent = css;
+    document.body.append(style);
+  }, lateCss.replaceAll('86420', 'EncryptedFont'));
+  await expectBody(mappedProse);
+  await page.evaluate(() => document.getElementById('late-font').firstChild.data = '/* removed */');
+  await expectBody('云图软件与鼠标');
+  assert.equal(await page.locator('.entry-navigation').innerText(), '目录');
 });

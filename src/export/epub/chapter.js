@@ -6,7 +6,7 @@ const XMLNS = 'http://www.w3.org/2000/xmlns/';
 const chapterStartBlocks = 'p,div,center,blockquote,section,article';
 const chapterStartInline = 'span,b,strong,i,em,u,s,sub,sup,font';
 
-export function chapterHtml(element, trimStart = false) {
+export function chapterHtml(element, trimStart = false, mapped = false) {
   // HTML 解析器会保留 width: 一类属性。先清理非法名称，再按 XML 规则序列化。
   for (const node of element.querySelectorAll('*')) {
     if (!XML_NAME.test(node.localName)) {
@@ -40,6 +40,18 @@ export function chapterHtml(element, trimStart = false) {
   trimChapterEnd(element);
   const chapter = doc.createElement('div');
   chapter.className = 'chapter';
+  if (mapped) {
+    // Both the initial export and image resolution replace the chapter root.
+    const source = element.closest('[lang], [xml\\:lang]');
+    const lang = source?.lang || source?.getAttribute('xml:lang');
+    if (lang) {
+      try { Intl.getCanonicalLocales(lang); chapter.lang = lang; } catch { /* Ignore invalid language tags. */ }
+    }
+    for (const property of ['font-feature-settings', 'font-language-override', 'font-variant']) {
+      const value = element.style.getPropertyValue(property);
+      if (value) chapter.style.setProperty(property, value);
+    }
+  }
   while (element.firstChild) chapter.appendChild(element.firstChild);
   return stripInvalidXmlCharacters(new XMLSerializer().serializeToString(chapter));
 }
@@ -127,11 +139,11 @@ function trimChapterEnd(container) {
 }
 
 // 提取正文 HTML 并为插图分配包内资源编号。
-export function parseChapterContent(body, imgCounter, imgMap, convert) {
-  return prepareContent(body, imgCounter, imgMap, convert, { trimStart: true });
+export function parseChapterContent(body, imgCounter, imgMap, convert, mapped) {
+  return prepareContent(body, imgCounter, imgMap, convert, { trimStart: true, mapped });
 }
 
-export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageStyle = false, trimStart = false } = {}) {
+export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageStyle = false, trimStart = false, mapped = false } = {}) {
   const doc = el.ownerDocument;
   el.querySelectorAll('script,style').forEach(n => n.remove());
   if (convert) convertChapterText(el, convert);
@@ -155,5 +167,5 @@ export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageS
     }
     source.replaceWith(illustration);
   });
-  return { html: chapterHtml(el, trimStart), images };
+  return { html: chapterHtml(el, trimStart, mapped), images };
 }

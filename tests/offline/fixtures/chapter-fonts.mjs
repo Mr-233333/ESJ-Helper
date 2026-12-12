@@ -54,3 +54,21 @@ export const fontSamples = {
   markerOnly: chapter('', `<p class="my-encrypted-content">${mappedProse}</p>`),
   notranslate: chapter('', `<p class="notranslate">${mappedProse}</p>`),
 };
+
+// Hypothetical raw response shapes. The handler is data, never a test setup script.
+export const sheetUrl = css => 'data:text/css;base64,' + Buffer.from(css).toString('base64');
+export const carrier = css => `<img id="decrypt_hack" src="/placeholder" onerror="window.carrierRan=true;link.href='${sheetUrl(css)}';">`;
+export const lateCss = face(numeric, fontData('woff2', 'true')) + bind('.glyphs', numeric);
+export const bindingSamples = {
+  carrier: chapter('', carrier(lateCss) + '<p class="glyphs">雲</p>'),
+  sibling: chapter(carrier(lateCss)),
+  raw: chapter('', '<img class="decrypt_hack" data-css="' + lateCss.replaceAll('"', '&quot;') + '"><p class="glyphs">雲</p>'),
+  missing: chapter(sheet(bind('.glyphs', numeric))),
+  broken: chapter(style(ttf + bind('.glyphs', 'EncryptedFont') + face('EncryptedFont', 'data:font/ttf;base64,AAAA'))),
+  conflict: chapter(style(ttf + woff + bind('.glyphs', 'EncryptedFont'))),
+  ordinary: chapter('', '<p style="font-family:&quot;42&quot;">雲</p><img id="decrypt_hack" src="/images/shared.png">'),
+  privateUse: chapter('', '<p>\ue001</p>'),
+  expression: chapter('', carrier(lateCss).replace("';", "' + window.extra;") + '<p class="glyphs">雲</p>'),
+  ...Object.fromEntries(['ttf', 'woff', 'woff2'].map(format =>
+    [format, chapter(sheet(face(numeric, fontData(format)) + bind('.offcanvas-wrapper', numeric)))]))
+};

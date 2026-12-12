@@ -2,7 +2,7 @@ import { brotliData } from '../../platform/data-sources.js';
 import { getData, dataStatus, retryTime } from '../../platform/data-cache.js';
 import { checkAbort, waitWithSignal } from '../../platform/abort.js';
 import { detectMappedText } from '../../site/mapped-text.js';
-import { embeddingRights, fontDirectory, glyphLookup, limit, requireFont, tag, view } from './font-tables.js';
+import { fontDirectory, glyphLookup, limit, requireFont, tag, view } from './font-tables.js';
 
 async function bounded(promise, signal) {
   let timer;
@@ -13,7 +13,7 @@ async function bounded(promise, signal) {
   } finally { clearTimeout(timer); }
 }
 
-// Worker blocked or disabled: only read the rights and mapping tables. No glyph
+// Worker blocked or disabled: only read the mapping tables. No glyph
 // rewriting or Brotli decode on the UI thread.
 async function readTable(record, signal) {
   if (record.length === record.bytes.length) return record.bytes;
@@ -35,7 +35,6 @@ async function readTable(record, signal) {
 async function checkOriginal(bytes, signal) {
   const tables = fontDirectory(bytes);
   requireFont(tables.get('OS/2').length <= 4096 && tables.get('maxp').length <= 4096);
-  embeddingRights(await readTable(tables.get('OS/2'), signal));
   const glyphCount = view(await readTable(tables.get('maxp'), signal)).getUint16(4);
   return { valid: true, glyphCount, cmap: await readTable(tables.get('cmap'), signal) };
 }
@@ -48,7 +47,8 @@ function verifyText(body, nodes) {
     let item;
     for (let parent = node.parentElement; parent; parent = parent.parentElement) {
       item = nodes.get(parent);
-      if (item || parent === body || parent.style?.fontFamily) break;
+      const family = parent.style?.fontFamily;
+      if (item || parent === body || (family && family !== 'inherit' && family !== 'unset')) break;
     }
     if (!item) {
       requireFont(!/\p{Co}/u.test(node.data));
@@ -169,7 +169,7 @@ export function chapterFonts(mode, signal, counts) {
     requireFont(reply.valid);
     const hasGlyph = glyphLookup(reply.cmap, reply.glyphCount);
     let data = bytes;
-    if (reply?.result) {
+    if (reply.result?.length < bytes.length) {
       try {
         fontDirectory(reply.result);
         await bounded(new FontFace('ESJValidation', reply.result).load(), signal);
@@ -183,13 +183,11 @@ export function chapterFonts(mode, signal, counts) {
   }
 
   async function attach(body, bindings) {
+    requireFont(!bindings.unresolved);
     const fonts = new Set();
     const nodes = new Map();
-    for (const { sources, nodes: targets } of bindings.values()) {
-      // Multiple distinct variants of the same family cannot safely be
-      // collapsed into one mapping without resolving the full CSS cascade.
-      requireFont(new Set(sources).size === 1);
-      const item = await extract(sources[0]);
+    for (const { source, nodes: targets } of bindings.values()) {
+      const item = await extract(source);
       fonts.add(item);
       for (const node of targets) {
         requireFont(!nodes.has(node) || nodes.get(node) === item);
@@ -198,6 +196,7 @@ export function chapterFonts(mode, signal, counts) {
     }
     requireFont(fonts.size > 0);
     verifyText(body, nodes);
+    for (const carrier of bindings.carriers ?? []) carrier.remove();
     let css = '';
     for (const [node, item] of nodes) {
       if (node === body) css += '.chapter{font-family:' + item.id + ' !important}';
@@ -236,7 +235,7 @@ export function chapterFonts(mode, signal, counts) {
       catch {
         checkAbort(signal);
         counts.invalid++;
-        throw new Error('字体不可用或不允许嵌入');
+        throw new Error('字体不可用');
       }
     }
   };

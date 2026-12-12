@@ -1,6 +1,6 @@
 import { nativeBrotli, nativeDecode, sample, checkSample } from '../../platform/brotli.js';
 import { unzlibSync, zlibSync } from 'fflate';
-import { view, tag, limit, requireFont, fontDirectory, embeddingRights } from './font-tables.js';
+import { view, tag, limit, requireFont, fontDirectory } from './font-tables.js';
 
 function checksum(bytes) {
   const v = view(bytes);
@@ -9,23 +9,6 @@ function checksum(bytes) {
   for (; i + 4 <= bytes.length; i += 4) sum += v.getUint32(i);
   for (; i < bytes.length; i++) sum += bytes[i] << (24 - (i % 4) * 8);
   return sum >>> 0;
-}
-
-function permission(name) {
-  const v = view(name);
-  const count = v.getUint16(2);
-  const storage = v.getUint16(4);
-  // Installable embedding alone does not authorize modification. Require
-  // an explicit, permissive license in the font's license/name records.
-  for (let i = 6; i < 6 + count * 12; i += 12) {
-    if (![13, 14].includes(v.getUint16(i + 6))) continue;
-    const start = storage + v.getUint16(i + 10);
-    const end = start + v.getUint16(i + 8);
-    requireFont(end <= name.length);
-    const license = new TextDecoder('utf-16be').decode(name.subarray(start, end)).trim();
-    if (/^(?:CC0(?: 1\.0)?|https?:\/\/creativecommons\.org\/publicdomain\/zero\/1\.0\/?)$/i.test(license)) return true;
-  }
-  return false;
 }
 
 // Rewrite only instruction lengths, composite instruction flags and padding.
@@ -146,8 +129,7 @@ function optimize(data, directory) {
   const woff = tag(data) === 'wOFF';
   if (!directory.has('glyf') || !directory.has('loca') || tag(data, woff ? 4 : 0) === 'OTTO' ||
       ['fvar', 'gvar', 'DSIG', 'CFF ', 'CFF2', 'cvar'].some(key => directory.has(key)) ||
-      (woff && (view(data).getUint32(24) || view(data).getUint32(36))) ||
-      !permission(unpack(directory.get('name')))) return;
+      (woff && (view(data).getUint32(24) || view(data).getUint32(36)))) return;
   const tables = new Map();
   for (const [name, record] of directory) {
     const bytes = unpack(record);
@@ -199,7 +181,7 @@ async function checkWoff2(data) {
   requireFont(tables.size === 3 && p + size <= data.length && total <= limit && sfntSize <= limit);
   const input = data.subarray(p, p + size);
   const raw = native ? await nativeDecode(input, total) : self.decodeTables(input, total);
-  embeddingRights(raw.subarray(...tables.get('OS/2')));
+  requireFont(raw.subarray(...tables.get('OS/2')).length >= 78);
   return { cmap: raw.slice(...tables.get('cmap')), glyphCount: view(raw.subarray(...tables.get('maxp'))).getUint16(4) };
 }
 
@@ -221,9 +203,8 @@ self.onmessage = async ({ data: { bytes, optimizeFont, probe, dictionary } }) =>
     if (tag(bytes) === 'wOF2') coverage = await checkWoff2(bytes);
     else {
       const directory = fontDirectory(bytes);
-      const rights = embeddingRights(unpack(directory.get('OS/2')));
       coverage = { cmap: unpack(directory.get('cmap')).slice(), glyphCount: view(unpack(directory.get('maxp'))).getUint16(4) };
-      if (optimizeFont && !rights) {
+      if (optimizeFont) {
         try { result = optimize(bytes, directory); } catch { /* retain validated original */ }
       }
     }

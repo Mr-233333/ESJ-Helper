@@ -8,6 +8,7 @@ import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { readBomTxt } from '../../scripts/acceptance/download-files.mjs';
 import { bookPath, download, exportField, fixturePage, launchBrowser, openEpub, openExport,
   origin, preferencesKey, settingsHash, returnToDownloadSettings } from './browser-fixtures.mjs';
+import { carrier, sheetUrl } from './fixtures/chapter-fonts.mjs';
 import { shapes } from './fixtures/shapes.mjs';
 
 let browser;
@@ -87,6 +88,17 @@ function glyphs({ glyf, loca, head }, hinted) {
   });
 }
 
+async function fontEpub(t, page) {
+  const dir = await mkdtemp(join(tmpdir(), 'esj-shapes-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'sample.epub');
+  await copyFile(await download(page, 'epub'), path);
+  const validation = {};
+  assert.equal(await checkEpubCompliance(path, validation), undefined, JSON.stringify(validation.details));
+  assert.deepEqual(validation.details.counts, { fatal: 0, error: 0, warning: 0 });
+  return openEpub(path);
+}
+
 test('O34 Real synthetic glyphs preserve outlines, mappings, metrics, bindings and EPUB conformance', async t => {
   const formats = ['ttf', 'woff', 'cff', 'woff2', 'ttf', 'other'];
   const page = await setup(t, formats.map(mapped));
@@ -109,12 +121,8 @@ test('O34 Real synthetic glyphs preserve outlines, mappings, metrics, bindings a
     };
   });
   await exportField(page, '[name=script]').selectOption('simplified');
-  const dir = await mkdtemp(join(tmpdir(), 'esj-shapes-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, 'sample.epub');
-  await copyFile(await download(page, 'epub'), path);
+  const epub = await fontEpub(t, page);
   assert.deepEqual(await page.evaluate(() => [Boolean(window.earlyRevoke), window.fontWorkerUrls.size]), [false, 0]);
-  const epub = openEpub(path);
   const unique = new Map();
   for (const [index, key] of formats.entries()) {
     const xml = epub.xml('chapter' + (index + 1) + '.xhtml');
@@ -125,21 +133,19 @@ test('O34 Real synthetic glyphs preserve outlines, mappings, metrics, bindings a
     const source = Buffer.from(shapes[key], 'base64');
     const stored = epub.entry('OEBPS/' + href);
     if (unique.has(key)) assert.equal(href, unique.get(key));
+    else t.diagnostic(key + ' bytes ' + source.length + ' -> ' + stored.length);
     unique.set(key, href);
     if (key === 'cff' || key === 'woff2') assert.deepEqual(stored, source);
     else {
       assert.ok(stored.length < source.length, key + ' did not shrink');
       const original = tables(source), optimized = tables(stored);
-      for (const name of ['cmap', 'hmtx', 'hhea', 'OS/2']) assert.deepEqual(optimized[name], original[name]);
+      for (const name of ['cmap', 'hmtx', 'hhea', 'OS/2', 'name']) assert.deepEqual(optimized[name], original[name]);
       assert.deepEqual(glyphs(optimized, false), glyphs(original, true));
     }
   }
   assert.equal(new Set(unique.values()).size, 5);
   assert.equal(epub.entries.filter(name => name.startsWith('OEBPS/fonts/')).length, 5);
   assert.match(await result(page, 'fonts'), /4 章 · 保留 2 章/);
-  const validation = {};
-  assert.equal(await checkEpubCompliance(path, validation), undefined, JSON.stringify(validation.details));
-  assert.deepEqual(validation.details.counts, { fatal: 0, error: 0, warning: 0 });
 });
 
 const native = chapter('<div id="oops"><input id="pw" type="text"><button type="button">送出</button></div>');
@@ -269,7 +275,7 @@ test('O36 Native unlock uses an explicit same-chapter recheck, rejects false suc
 });
 
 test('O37 Font preferences migrate, keep, skip, reset and safely fall back when workers are blocked', async t => {
-  const page = await setup(t, [mapped('ttf'), mapped('restricted'), text], { embedSynopsis: false });
+  const page = await setup(t, [mapped('ttf'), mapped('woff2'), text], { embedSynopsis: false });
   await page.evaluate(() => {
     window.Worker = class {
       postMessage() { window.fontStarted = true; }
@@ -285,7 +291,7 @@ test('O37 Font preferences migrate, keep, skip, reset and safely fall back when 
   const fallback = openEpub(await download(page, 'epub'));
   const fontPath = fallback.entries.find(path => path.endsWith('.ttf'));
   assert.deepEqual(fallback.entry(fontPath), Buffer.from(shapes.ttf, 'base64'));
-  assert.match(fallback.xml('chapter2.xhtml'), /不允许嵌入/);
+  assert.match(fallback.xml('chapter2.xhtml'), /字体不可用/);
   assert.doesNotMatch(fallback.xml('chapter2.xhtml'), /雲圖惡/);
   assert.match(await result(page, 'fonts'), /保留 1 章.*不可用 1 章/);
   await exportField(page, '.esj-close').click();
@@ -639,4 +645,47 @@ test('O41 Animated completion, cancellation, interruption and secret-free return
   await returnToDownloadSettingsAfterResult(page);
   await clean();
   assert.equal(await field('.esj-body').evaluate(el => el.getAnimations().length), 0);
+});
+
+test('O54 EPUB preserves root, inherited and nested mappings, drops only carriers and guards TXT', async t => {
+  const face = (family, data) => `@font-face{font-family:"${family}";src:url("data:application/octet-stream;base64,${data}")}`;
+  const root = face('123', shapes.woff2) + '.forum-content{font-family:"123"}';
+  const child = face('EncryptedFont', shapes.ttf) + '.accent{font-family:EncryptedFont}';
+  const content = `<div class="forum-content" lang="zh-Hant" style="font-feature-settings:'locl' 1">
+    ${carrier(root + child)}<p>雲<b>圖</b><ruby class="accent">惡<rt>圖</rt></ruby></p>
+    <p style="font-family:serif">普通</p><img alt="art" src="/images/shared.png"></div>`;
+  const inherited = `<link rel="stylesheet" href="${sheetUrl(root.replace('.forum-content', 'body'))}">` + chapter('<p>圖</p>');
+  const conflict = '<style>' + child + face('EncryptedFont', shapes.other) + '</style>' + chapter('<p class="accent">惡</p>');
+  const invalid = content.replace(carrier(root + child), carrier(root + child + face('123', 'AAAA')));
+  // A wrong directory checksum prevents rewriting; the original still loads and covers the text.
+  const fallback = Buffer.from(shapes.ttf, 'base64');
+  fallback[16] ^= 1;
+  const page = await setup(t, [content, inherited, conflict, invalid, mapped('ttf').replace(shapes.ttf, fallback.toString('base64')),
+    chapter('<p>正常</p><img class="decrypt_hack" src="/images/shared.png" alt="normal">')]);
+  const epub = await fontEpub(t, page);
+  const xml = epub.xml('chapter1.xhtml');
+  assert.doesNotMatch(xml, /decrypt_hack|onerror|placeholder|data:text|抓取失败/);
+  assert.equal(await page.evaluate(() => Boolean(window.carrierRan)), false);
+  assert.match(xml, /lang="zh-Hant"/);
+  assert.match(xml, /font-feature-settings: &quot;locl&quot;/);
+  assert.match(xml, /雲<b>圖<\/b><ruby [^>]*font-family: font\d+ !important[^>]*>惡<rt>圖<\/rt><\/ruby>/);
+  assert.match(xml, /普通/);
+  assert.match(xml, /<img [^>]*alt="art"/);
+  assert.match(epub.xml('chapter6.xhtml'), /<img [^>]*alt="normal"/);
+  for (const n of [1, 2]) {
+    const chapterXml = epub.xml('chapter' + n + '.xhtml');
+    const id = chapterXml.match(/\.chapter\{font-family:(font\d+) !important/)[1];
+    assert.ok(chapterXml.includes('font-family:' + id + ';src:url("fonts/' + id + '.woff2")'));
+    assert.ok(epub.xml('package.opf').includes('href="fonts/' + id + '.woff2" media-type="font/woff2"'));
+  }
+  assert.equal(epub.entries.filter(name => name.endsWith('.woff2')).length, 1);
+  assert.deepEqual(epub.entry('OEBPS/' + epub.xml('chapter5.xhtml').match(/url\("(fonts\/[^"]+)"/)[1]), fallback);
+  for (const n of [3, 4]) {
+    assert.match(epub.xml('chapter' + n + '.xhtml'), /字体不可用/);
+    assert.doesNotMatch(epub.xml('chapter' + n + '.xhtml'), /雲|圖|惡/);
+  }
+  assert.match(await result(page, 'fonts'), /保留 3 章.*不可用 2 章/);
+  const txt = await readBomTxt(await download(page, 'txt'));
+  assert.equal(txt.split('TXT 无法嵌入混淆字体').length - 1, 5);
+  assert.doesNotMatch(txt.split('合成章 1').at(-1), /雲|圖|惡/);
 });

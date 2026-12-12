@@ -10,7 +10,7 @@ import { downloadImage, prepareChapterImage, loadBookCover, MIME } from './image
 import { CONTENTS, SYNOPSIS, NAVIGATION, tocXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml, stripInvalidXmlCharacters } from './documents.js';
 import { ZipWriter, utf8 } from './zip.js';
 
-function resolveImages({ html, images }, imageAssets) {
+function resolveImages({ html, images, css }, imageAssets) {
   if (!images?.length) return html;
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const chapter = doc.body.firstElementChild;
@@ -21,7 +21,7 @@ function resolveImages({ html, images }, imageAssets) {
     if (im) img.setAttribute('src', im.href);
     else img.replaceWith('[图片下载失败]');
   });
-  return chapterHtml(chapter);
+  return chapterHtml(chapter, false, Boolean(css));
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
@@ -53,7 +53,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
       try {
         const chapter = await fetchChapter(ch, signal, gate);
         const prepared = await fonts.prepare(chapter, convert);
-        const parsed = parseChapterContent(chapter, imgCounter, imgMap, prepared.convert);
+        const parsed = parseChapterContent(chapter, imgCounter, imgMap, prepared.convert, Boolean(prepared.css));
         parsed.images.forEach(im => allImages.push(im));
         return { title, ...parsed, css: prepared.css };
       } catch (e) {
