@@ -12,7 +12,7 @@
     <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 檢視原始碼"></a>
   </p>
   <p class="hero-meta">
-    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#260"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.6.0" width="105" alt="版本 2.6.0"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#261"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.6.1" width="105" alt="版本 2.6.1"></a>
     <a href="https://sleazyfork.org/zh-TW/scripts/606727/stats"><img src="assets/badges/installs.png" width="85" alt="Sleazy Fork 累計安裝量快照，點選查看即時統計"></a>
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="assets/badges/license.png" width="172" alt="查看專案與第三方授權"></a>
   </p>
