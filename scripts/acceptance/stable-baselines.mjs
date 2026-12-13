@@ -1,13 +1,13 @@
 // Public releases used by the Stable qualification. Update these pins when the
 // release base advances, along with its maintenance approval and CI evidence.
 export const previousStable = {
-  version: '2.6.0',
-  sha256: '43c4d1037550225efc39dc53133dc6208f51a109a533a5e27e8c1195371817d7',
+  version: '2.6.1',
+  sha256: '2bc65b570f00dddf448f28c4ec2ac1b5318fbf146a2ee0d43ff1eb4178801ae6',
 };
 export const acceptedBeta = {
-  version: '2.6.1-beta.2',
-  commit: 'd9508d7b6b8c4bc36bf8d598dc7716b5605be9a8',
-  sha256: '05574fd1bf2ed60aa4a7cf7958a79f738b726a0c61786d99dd03d6854828812c',
-  run: 48916596362,
+  version: '2.7.0-beta.1',
+  commit: 'cd55e6b3bb862631841fc3353b060562e692422b',
+  sha256: 'd5e7caff37b253fec983e6aafe708e6d8e4afc147a54732014e64f7a9942dca7',
+  run: 48992747711,
 };
 export const stableVersion = acceptedBeta.version.split('-')[0];

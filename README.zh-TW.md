@@ -12,7 +12,7 @@
     <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 檢視原始碼"></a>
   </p>
   <p class="hero-meta">
-    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#261"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.6.1" width="105" alt="版本 2.6.1"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#270"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.7.0" width="105" alt="版本 2.7.0"></a>
     <a href="https://sleazyfork.org/zh-TW/scripts/606727/stats"><img src="assets/badges/installs.png" width="85" alt="Sleazy Fork 累計安裝量快照，點選查看即時統計"></a>
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="assets/badges/license.png" width="172" alt="查看專案與第三方授權"></a>
   </p>
@@ -29,9 +29,7 @@
 
 ## 🧭 安裝與使用
 
-[Sleazy Fork](https://sleazyfork.org/zh-TW/scripts/606727) 提供正式版（Stable）2.6.1。想試用下方標示 **Beta** 的功能，請從 GitHub [安裝 2.7.0-beta.1](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.7.0-beta.1/ESJ-Helper.beta.user.js)。
-
-1. 選擇一個版本安裝後，在瀏覽器登入 ESJ Zone。
+1. 從 [Sleazy Fork](https://sleazyfork.org/zh-TW/scripts/606727) 安裝腳本，並在瀏覽器登入 ESJ Zone。
 2. 開啟 `esjzone.one` 或 `esjzone.cc`（支援含或不含 `www`）上的小說詳細頁面，點選書籍操作列中的 **下載**。
 3. 確認書名、作者、章節範圍與繁簡設定，再選擇 **匯出 TXT** 或 **匯出 EPUB**。
 
@@ -49,9 +47,9 @@
 | TXT | 匯出 UTF-8 純文字，插圖以文字標記。 |
 | EPUB | 保留正文排版，支援封面、插圖、多層目錄、書內目錄及選用的簡介頁。預設啟用無損壓縮，可在設定中關閉。 |
 | 下載進度 | 查看目前進度和耗時，隨時取消下載。返回下載設定後保留原有輸入。 |
-| 密碼章節（Beta） | 遇到鎖定章節可輸入密碼或跳過。勾選「對後續密碼章節執行相同操作」後，已驗證的密碼僅用於本次下載。 |
-| 混淆章節（Beta） | EPUB 可嵌入字型，預設嘗試壓縮，也可保留原字型或跳過章節。TXT 會標明無法匯出的章節。 |
-| 匯出結果（Beta） | 查看檔案大小、章節與圖片統計，以及密碼章節和混淆章節的處理結果。 |
+| 密碼章節 | 遇到鎖定章節可輸入密碼或跳過。勾選「對後續密碼章節執行相同操作」後，已驗證的密碼僅用於本次下載。 |
+| 混淆章節 | EPUB 可嵌入字型，預設嘗試壓縮，也可保留原字型或跳過章節。TXT 會標明無法匯出的章節。 |
+| 匯出結果 | 查看檔案大小、章節與圖片統計，以及密碼章節和混淆章節的處理結果。 |
 
 <table>
   <tr>
@@ -142,9 +140,9 @@ ESJ Helper 採用 Alpha、Beta 和 Stable 分階段驗收，透過多環境自�
 
 ## 🌐 隱私與網路
 
-**Beta 2.7.0-beta.1** 內建 OpenCC 轉換引擎，閒置時可從 PyPI 或鏡像下載並驗證詞庫。各站點分別快取資料，簡轉繁可重複使用已解壓縮的詞庫。瀏覽器缺少原生 Brotli 支援時，腳本還會下載標準字典。齒輪選單中的「診斷」可檢查轉換和字型處理能力。
+ESJ Helper 內建 OpenCC 轉換引擎，閒置時可從 PyPI 或鏡像下載並驗證詞庫。各站點分別快取資料，簡轉繁可重複使用已解壓縮的詞庫。瀏覽器缺少原生 Brotli 支援時，腳本還會下載標準字典。齒輪選單中的「診斷」可檢查轉換和字型處理能力。
 
-腳本沿用瀏覽器的登入狀態讀取章節。匯出 EPUB 時依需求向圖片來源請求封面與插圖，也可能跨網域下載圖片。正式版 2.6.1 透過 jsDelivr 依需求載入固定版本的 OpenCC。繁簡轉換與檔案產生均在瀏覽器本機完成，書名與正文不會傳送給 CDN 或線上轉換服務。腳本沒有遙測功能，也不會上傳匯出檔案。
+腳本沿用瀏覽器的登入狀態讀取章節。匯出 EPUB 時依需求向圖片來源請求封面與插圖，也可能跨網域下載圖片。繁簡轉換與檔案產生均在瀏覽器本機完成，書名與正文不會傳送給 CDN 或線上轉換服務。腳本沒有遙測功能，也不會上傳匯出檔案。
 
 請只匯出你有權儲存的內容，並遵守網站規則及作品著作權。
 
@@ -154,7 +152,7 @@ ESJ Helper 採用 Alpha、Beta 和 Stable 分階段驗收，透過多環境自�
 
 自 2.2.7 起，維護者擁有著作權的貢獻採用 CC BY-NC-ND 4.0。此授權允許在註明出處的條件下，非商業分享原樣發佈的內容。上游腳本與先前已依 MIT 發佈的版本繼續適用其 MIT 授權。完整的上游 MIT 授權文字附在原始碼及儲存庫的授權檔案中。[CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.zh-hant) · [授權檔案](https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE)
 
-OpenCC 轉換使用 `opencc-js 1.4.2`。引擎程式碼採用 MIT，內含的 OpenCC 字典採用 Apache-2.0。相關署名與授權文字列在儲存庫的授權檔案中。[opencc-js](https://github.com/nk2028/opencc-js)
+OpenCC 轉換使用 `opencc-js 1.4.2`。引擎程式碼採用 MIT，依需求下載的 OpenCC 字典採用 Apache-2.0。相關署名與授權文字列在儲存庫的授權檔案中。[opencc-js](https://github.com/nk2028/opencc-js)
 
 ## 🤖 AI 協助開發
 
