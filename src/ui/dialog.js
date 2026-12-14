@@ -140,7 +140,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const slots = originalPending ? 2 : 3;
     const promise = detectOriginalScript(catalog.chapters.slice(range.start - 1, range.end),
       runChapterTask, controller.signal, slots);
-    rangeDetection = { key, controller, promise };
+    const round = rangeDetection = { key, controller, promise };
+    promise.then(() => { round.complete = true; }, () => {});
     // Let the next range attach to overlapping reads before releasing its predecessor.
     if (previous) setTimeout(() => previous.controller.abort(), 0);
     return promise;
@@ -171,10 +172,10 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     else detectionTimer = setTimeout(preview, 100);
   }
 
-  function stopRangeDetection(abort = true) {
+  function stopRangeDetection(abort = true, keepPreview = false) {
     clearTimeout(detectionTimer);
     detectionRequest++;
-    if (abort) {
+    if (abort && !(keepPreview && rangeDetection?.complete)) {
       rangeDetection?.controller.abort();
       rangeDetection = undefined;
     }
@@ -267,14 +268,16 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     session = new AbortController();
     const opening = session;
     catalog = collectChapters();
-    const snapshot = cachedOriginalDetail(catalog);
+    helperConverted = hasSiteConversion();
+    // Native original pages can still receive late metadata and catalog updates.
+    const needsOriginal = helperConverted || activeSiteEncoding() !== '0';
+    const snapshot = needsOriginal && cachedOriginalDetail(catalog);
     if (snapshot) catalog = collectChapters(document, snapshot.chapters);
     form.reset();
     manualConversion = false;
     applyConversionOptions(defaultPreferences);
     const total = catalog.chapters.length;
-    helperConverted = hasSiteConversion();
-    originalPending = Boolean(total && !snapshot && (helperConverted || activeSiteEncoding() !== '0'));
+    originalPending = Boolean(total && !snapshot && needsOriginal);
     originalBlocked = false;
     form.toggleAttribute('data-original-pending', originalPending);
     showBookDetails(snapshot?.book ?? getBookInfo(), !originalPending);
@@ -479,7 +482,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     timer.start();
     previewRequest++;
     const needsDetection = useAutomatic || (!txt && scriptOption.value === 'original');
-    stopRangeDetection(!needsDetection);
+    stopRangeDetection(!needsDetection, true);
     if (needsDetection) void detectRangeScript(range).catch(() => {});
     close.disabled = fields.disabled = true;
     moreSettings.setAttribute('tabindex', '-1');
@@ -572,7 +575,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       else setStatus(() => text('exportError', error.message), true);
     } finally {
       finishMotion ??= beginMotion();
-      stopRangeDetection();
+      stopRangeDetection(true, true);
       if (originalOption.dataset.text === 'originalPending') setOriginalLabel('original');
       current.controller.abort();
       clearProgressFrame();
