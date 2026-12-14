@@ -1,5 +1,5 @@
 import { checkAbort } from '../../platform/abort.js';
-import { readResponse, requestExternalImage } from '../../platform/request.js';
+import { fetchImage, requestExternalImage } from '../../platform/request.js';
 import { COVER_IMAGE } from './documents.js';
 
 const IMAGE_TIMEOUT = 15000;
@@ -18,7 +18,7 @@ const IMAGE_SIGNATURES = {
 
 export async function downloadImage(absUrl, signal) {
   try {
-    return await readResponse(absUrl, { credentials: 'omit', signal }, IMAGE_TIMEOUT, response => response.blob());
+    return await fetchImage(absUrl, { credentials: 'omit', signal }, IMAGE_TIMEOUT);
   } catch (error) {
     // 外链图可能允许页面显示，但不允许 fetch 读取图片数据。
     checkAbort(signal);
@@ -67,13 +67,13 @@ function coverCandidates() {
 async function fetchCover(url, signal) {
   const sameOrigin = new URL(url).origin === location.origin;
   try {
-    return await readResponse(url, {
+    return await fetchImage(url, {
       credentials: sameOrigin ? 'same-origin' : 'omit',
       referrerPolicy: 'no-referrer', signal
-    }, COVER_TIMEOUT, response => response.blob());
+    }, COVER_TIMEOUT);
   } catch (error) {
     checkAbort(signal);
-    if (sameOrigin) throw error;
+    if (sameOrigin || error.ranged) throw error;
     return requestExternalImage(url, COVER_TIMEOUT, signal);
   }
 }

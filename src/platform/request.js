@@ -42,7 +42,7 @@ export async function readResponse(url, options, timeout, readBody) {
   }
 }
 
-export function requestExternalImage(url, timeout, signal) {
+function managerImage(url, timeout, signal, headers) {
   const sendRequest = typeof GM_xmlhttpRequest === 'function'
     ? GM_xmlhttpRequest
     : typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function'
@@ -75,36 +75,132 @@ export function requestExternalImage(url, timeout, signal) {
       stopRequest();
     }
     signal?.addEventListener('abort', abort, { once: true });
+    function failed(error) {
+      if (error?.name === 'AbortError' || error?.status >= 400) return fail(new Error('图片请求失败'));
+      // Managers may report a body limit only as a generic network error.
+      fail(Object.assign(new Error('图片响应读取失败'), { bodyError: true }));
+    }
     function loaded(response) {
       if (settled) return;
-      if (response.status < 200 || response.status >= 300) {
-        fail(new Error('图片请求失败：HTTP ' + response.status));
-        return;
-      }
-      const image = response.response;
-      const mediaType = image?.type?.split(';')[0].trim();
-      if (!image?.size || (mediaType && !mediaType.startsWith('image/') && mediaType !== 'application/octet-stream')) {
-        fail(new Error('图床未返回图片数据'));
-        return;
-      }
-      finish(resolve, image);
+      if (!response?.status) return failed(response);
+      try {
+        const fields = new Headers();
+        for (const line of (response.responseHeaders || '').split(/\r?\n/)) {
+          const colon = line.indexOf(':');
+          const name = line.slice(0, colon).trim();
+          if (colon > 0 && /^(content-(length|range|encoding)|etag|last-modified)$/i.test(name)) {
+            fields.append(name, line.slice(colon + 1).trim());
+          }
+        }
+        finish(resolve, { status: response.status, image: response.response, fields, manager: true });
+      } catch { fail(new Error('图片响应头异常')); }
     }
     try {
       request = sendRequest({
         method: 'GET',
         url,
+        headers,
         anonymous: true,
         timeout,
         responseType: 'blob',
         onload: loaded,
-        onerror: () => fail(new Error('图片请求失败')),
+        onerror: failed,
         ontimeout: () => fail(new Error('图片请求超时')),
         onabort: () => fail(new Error('图片请求已取消'))
       });
-      if (typeof request?.then === 'function') request.then(loaded, fail);
+      if (typeof request?.then === 'function') request.then(loaded, failed);
       if (signal?.aborted) stopRequest();
     } catch (error) {
-      fail(error);
+      if (/too large|size limit|exceed|过大|超出/i.test(error?.message)) failed(error);
+      else fail(error);
     }
   });
+}
+
+const chunkSize = 4 * 1024 * 1024;
+
+function validateImage({ status, image, fields, manager }, partial) {
+  if (status !== (partial ? 206 : 200)) throw new Error('图片请求失败：HTTP ' + status);
+  const type = image?.type?.split(';')[0].trim();
+  if ((partial || manager) && type && !type.startsWith('image/') && type !== 'application/octet-stream') throw new Error('图床未返回图片数据');
+  const length = fields.get('Content-Length');
+  const encoded = fields.has('Content-Encoding') && fields.get('Content-Encoding') !== 'identity';
+  if (partial && encoded) throw new Error('分块编码异常');
+  // A CORS response can expose compressed Content-Length but hide Content-Encoding.
+  if (!image?.size || (!encoded && length !== null && Number(length) !== image.size && (partial || manager))) {
+    throw Object.assign(new Error('图片响应不完整'), { bodyError: true });
+  }
+  return image;
+}
+
+// The entire sequence occupies one image task. Never restart a partial
+// download or accept a full response to If-Range as a continuation.
+async function rangedImage(load, signal) {
+  const parts = [];
+  let start = 0, total, etag, modified, retry = true;
+  do {
+    checkAbort(signal);
+    const end = Math.min(start + chunkSize, total ?? Infinity) - 1;
+    const headers = { Range: 'bytes=' + start + '-' + end };
+    const validator = /^"[^"]*"$/.test(etag) ? etag : modified;
+    if (validator && (validator === etag || Number.isFinite(Date.parse(validator)))) headers['If-Range'] = validator;
+    let response;
+    try { response = await load(headers); }
+    catch (error) {
+      checkAbort(signal);
+      if (!start || !retry || !error.bodyError) throw error;
+      retry = false;
+      continue;
+    }
+    checkAbort(signal);
+    const image = validateImage(response, true);
+    const { fields } = response;
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(fields.get('Content-Range'));
+    const size = Number(range?.[3]);
+    if (!Number.isSafeInteger(size) || size <= start || size > 0xffffffff ||
+        Number(range[1]) !== start || Number(range[2]) !== Math.min(end, size - 1) ||
+        image.size !== Number(range[2]) - start + 1) throw new Error('图片分块不完整');
+    const tag = fields.get('ETag'), date = fields.get('Last-Modified');
+    if (start && (size !== total || tag !== etag || date !== modified)) throw new Error('图片资源已变化');
+    total = size;
+    etag = tag;
+    modified = date;
+    parts.push(image);
+    start += image.size;
+  } while (start !== total);
+  const result = new Blob(parts, { type: parts[0].type });
+  if (result.size !== total) throw new Error('图片拼接失败');
+  return result;
+}
+
+async function readImage(load, signal) {
+  try {
+    return validateImage(await load(), false);
+  } catch (error) {
+    checkAbort(signal);
+    if (!error.bodyError) throw error;
+    try { return await rangedImage(load, signal); }
+    catch {
+      checkAbort(signal);
+      throw Object.assign(new Error('图片分块下载失败'), { ranged: true });
+    }
+  }
+}
+
+export function requestExternalImage(url, timeout, signal) {
+  return readImage(headers => managerImage(url, timeout, signal, headers), signal);
+}
+
+export function fetchImage(url, options, timeout) {
+  return readImage(headers => readResponse(url, { ...options, headers }, timeout, async response => {
+    if (headers && response.status !== 206) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error('图片分块请求失败');
+    }
+    try {
+      return { status: response.status, fields: response.headers, image: await response.blob() };
+    } catch {
+      throw Object.assign(new Error('图片响应读取失败'), { bodyError: true });
+    }
+  }), options.signal);
 }

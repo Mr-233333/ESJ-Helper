@@ -196,7 +196,7 @@ test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and e
   assert.match(epub.xml('chapter3.xhtml'), /\[图片下载失败\]外鏈圖後的文字。/);
   assert.equal(requests.get('/images/shared.png'), 1);
   assert.deepEqual(await page.evaluate(() => window.fixtureImageRequests),
-    [{ url: 'https://art.invalid/fail.png', anonymous: true }]);
+    [null, 'bytes=0-4194303'].map(range => ({ url: 'https://art.invalid/fail.png', anonymous: true, range })));
   assert.equal(new Set(playOrder.map(point => point[0])).size, playOrder.length);
   for (const href of new Set(playOrder.map(point => point[2]))) {
     assert.equal(new Set(playOrder.filter(point => point[2] === href).map(point => point[1])).size, 1);

@@ -3,7 +3,21 @@ const marker = '.my-encrypted-content';
 export const mappedTextSelector = `${marker}, [style*="EncryptedFont" i]`;
 const styles = 'style, link[rel~="stylesheet" i][href^="data:text/css" i]';
 const numericFamily = /^\d+$/;
-const familyName = value => value?.split(',')[0].trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+const familyName = value => value?.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+
+// CSSOM has already parsed the declaration. Only serialize simple local
+// names and generic families, never expressions or another embedded face.
+function familyStack(value, declared) {
+  const names = value.split(',').map(name => name.trim());
+  const family = familyName(names[0]);
+  const safe = names.every((name, i) => {
+    if (!/^(?:[\p{L}\p{N} _-]+|"[\p{L}\p{N} _-]+"|'[\p{L}\p{N} _-]+')$/u.test(name)) return false;
+    const key = familyName(name);
+    return key.trim() && (!i || !(declared.has(key) || key === encryptedFamily ||
+      numericFamily.test(key) || /^font\d+$/.test(key)));
+  });
+  return { family, safe, fallback: names.slice(1).join(', '), value };
+}
 
 function embeddedCss(href) {
   const comma = href.indexOf(',');
@@ -138,19 +152,21 @@ export function detectMappedText(chapter, bindings) {
 
   const faces = new Map();
   const rules = [];
+  const declared = new Set();
   const numericSheets = new Set();
   for (const { source, isDataCss, carrier } of sources) {
     visitFontRules(source, owner, (selector, value, src) => {
-      const family = familyName(value);
+      const family = familyName(value?.split(',')[0]);
       if (!family || !selector) return;
       if (carrier && (family === encryptedFamily || numericFamily.test(family))) carriers.add(carrier);
       if (isDataCss && numericFamily.test(family)) numericSheets.add(family);
       if (selector === '@font-face') {
+        declared.add(family);
         if (family !== encryptedFamily && !numericFamily.test(family)) return;
         if (!faces.has(family)) faces.set(family, []);
         faces.get(family).push(src);
       } else {
-        rules.push({ selector, family });
+        rules.push({ selector, value });
       }
     });
   }
@@ -159,30 +175,51 @@ export function detectMappedText(chapter, bindings) {
     (marked && numericFamily.test(family));
   const bound = new Map();
   const targets = new Map();
-  function bind(family, node) {
+  const overrides = new Map();
+  function record(node, value) {
+    if (!value || value === 'inherit' || value === 'unset') return;
+    const stack = familyStack(value, declared);
+    if (!related(stack.family) && (/EncryptedFont/i.test(value) ||
+        value.split(',').slice(1).some(name => related(familyName(name))))) unresolved = true;
+    const previous = targets.get(node);
+    if (previous && (previous.family !== stack.family || previous.fallback !== stack.fallback)) {
+      stack.safe = false;
+      if (related(previous.family)) unresolved = true;
+    }
+    targets.set(node, stack);
+  }
+  function bind(node, stack) {
     if (node.matches('style,script,link') || !/[^\s\u200b]/u.test(node.textContent)) return;
-    if (targets.has(node) && targets.get(node) !== family) unresolved = true;
-    targets.set(node, family);
-    if (!bound.has(family)) bound.set(family, new Set());
-    bound.get(family).add(node);
+    const { family, safe, fallback } = stack;
+    if (!safe) unresolved = true;
+    if (!bound.has(family)) bound.set(family, new Map());
+    bound.get(family).set(node, fallback);
   }
-  for (const { selector, family } of rules) {
-    if (!related(family)) continue;
-    try {
-      if (chapter.closest(selector)) bind(family, chapter);
-      for (const node of chapter.querySelectorAll(selector)) bind(family, node);
-    } catch { /* Unsupported selector. Never apply it to the entire chapter. */ }
-  }
-  if (faces.size || hints || numericSheets.size) {
+  if (faces.size || hints || numericSheets.size || rules.some(rule => /EncryptedFont/i.test(rule.value))) {
+    for (const { selector, value } of rules) {
+      try {
+        const ancestor = chapter.closest(selector);
+        if (ancestor) record(ancestor, value);
+        for (const node of chapter.querySelectorAll(selector)) record(node, value);
+      } catch { if (related(familyName(value.split(',')[0]))) unresolved = true; }
+    }
+    // Resolve inheritance at the original node before replacing the chapter
+    // root. A child declaration never borrows an ancestor's fallback.
     for (let node = chapter; node; node = node.parentElement) {
-      const family = familyName(node.style?.fontFamily);
-      if (!family || family === 'inherit' || family === 'unset') continue;
-      if (related(family)) bind(family, chapter);
+      record(node, node.style?.fontFamily);
+      const stack = targets.get(node);
+      if (!stack) continue;
+      if (related(stack.family)) bind(chapter, stack);
       break;
     }
     for (const node of chapter.querySelectorAll('[style]')) {
-      const family = familyName(node.style?.fontFamily);
-      if (family && related(family)) bind(family, node);
+      if (!node.style?.fontFamily && node.matches(inline)) unresolved = true;
+      record(node, node.style?.fontFamily);
+    }
+    for (const [node, stack] of targets) {
+      if (node === chapter || !chapter.contains(node)) continue;
+      if (related(stack.family)) bind(node, stack);
+      else overrides.set(node, stack);
     }
     // Site stylesheets can bind the rendered text even without an inline rule.
     if (!bound.size && [...faces.keys()].some(related) && chapter.isConnected && owner.defaultView) {
@@ -192,8 +229,8 @@ export function detectMappedText(chapter, bindings) {
         const parent = node.parentElement;
         if (seen.has(parent) || parent.matches('style,script') || !node.data.trim()) continue;
         seen.add(parent);
-        const family = familyName(owner.defaultView.getComputedStyle(parent).fontFamily);
-        if (family && related(family)) bind(family, parent);
+        const stack = familyStack(owner.defaultView.getComputedStyle(parent).fontFamily, declared);
+        if (related(stack.family)) bind(parent, stack);
       }
     }
   }
@@ -219,6 +256,7 @@ export function detectMappedText(chapter, bindings) {
   if (bindings) {
     bindings.unresolved = unresolved;
     bindings.carriers = carriers;
+    bindings.overrides = overrides;
   }
   if (unresolved) return 'uncertain';
   return bound.size ? 'mapped' : marked ? 'uncertain' : 'normal';

@@ -55,9 +55,17 @@ export function glyphLookup(cmap, glyphCount) {
   const short = format === 4;
   const size = short ? data.getUint16(base + 2) : data.getUint32(base + 4);
   const count = short ? data.getUint16(base + 6) / 2 : data.getUint32(base + 12);
-  requireFont(Number.isInteger(count) && size >= 16 + count * (short ? 8 : 12) && base + size <= cmap.length);
+  requireFont(count && Number.isInteger(count) && size >= 16 + count * (short ? 8 : 12) && base + size <= cmap.length);
   const u16 = p => data.getUint16(base + p);
   const u32 = p => data.getUint32(base + p);
+  // A malformed search index must never look like an ordinary missing character.
+  let previous = -1;
+  for (let i = 0; i < count; i++) {
+    const start = short ? u16(16 + count * 2 + i * 2) : u32(16 + i * 12);
+    const end = short ? u16(14 + i * 2) : u32(20 + i * 12);
+    requireFont(previous < start && start <= end && end <= 0x10ffff);
+    previous = end;
+  }
   return code => {
     if (short && code > 65535) return false;
     let lo = 0, hi = count;
@@ -75,11 +83,12 @@ export function glyphLookup(cmap, glyphCount) {
       const p = 16 + count * 6 + lo * 2;
       const offset = u16(p);
       const address = p + offset + 2 * (code - start);
-      if (offset && address + 2 > size) return false;
+      requireFont(!offset || (!(offset % 2) && p + offset >= 16 + count * 8 && address + 2 <= size));
       glyph = offset ? u16(address) : code;
       if (offset && !glyph) return false;
       glyph = (glyph + u16(p - 2 * count)) & 65535;
     } else glyph = u32(24 + lo * 12) + (format === 12 ? code - start : 0);
-    return glyph > 0 && glyph < glyphCount;
+    requireFont(glyph > 0 && glyph < glyphCount);
+    return true;
   };
 }

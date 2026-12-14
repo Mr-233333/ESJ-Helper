@@ -689,3 +689,166 @@ test('O54 EPUB preserves root, inherited and nested mappings, drops only carrier
   assert.equal(txt.split('TXT 无法嵌入混淆字体').length - 1, 5);
   assert.doesNotMatch(txt.split('合成章 1').at(-1), /雲|圖|惡/);
 });
+
+// Reassign the three singleton format-4 segments of the CC0 fixture.
+// Keep the original glyphs, recomputing the table and sfnt checksums.
+function remap(chars) {
+  const bytes = Buffer.from(shapes.ttf, 'base64');
+  const { cmap, head } = tables(bytes);
+  const sum = buffer => {
+    let value = 0;
+    for (let i = 0; i < buffer.length; i += 4) value = (value + buffer.readUInt32BE(i)) >>> 0;
+    return value;
+  };
+  const base = cmap.readUInt32BE(8);
+  for (const [i, char] of [...chars].sort().entries()) {
+    const code = char.codePointAt(0);
+    cmap.writeUInt16BE(code, base + 14 + i * 2);
+    cmap.writeUInt16BE(code, base + 24 + i * 2);
+    cmap.writeUInt16BE((chars.indexOf(char) + 1 - code) & 65535, base + 32 + i * 2);
+  }
+  bytes.writeUInt32BE(sum(cmap), bytes.indexOf('cmap') + 4);
+  head.writeUInt32BE(0, 8);
+  head.writeUInt32BE((0xb1b0afba - sum(bytes)) >>> 0, 8);
+  return bytes;
+}
+
+async function checkGlyphs(browser, epub) {
+  const reader = await browser.newPage({ offline: true });
+  const loaded = [];
+  try {
+    await reader.route('**/*', route => {
+      const path = new URL(route.request().url()).pathname.slice(1);
+      loaded.push(path);
+      const contentType = path.endsWith('.ttf') ? 'font/ttf' : path.endsWith('.png') ? 'image/png' : 'application/xhtml+xml';
+      return route.fulfill({ contentType, body: epub.entry(path) });
+    });
+    await reader.goto('https://reader.invalid/OEBPS/chapter1.xhtml');
+    const checks = await reader.evaluate(async ([reference, local]) => {
+      // Install deterministic reference and fallback shapes even on CI hosts without CJK fonts.
+      for (const [name, bytes] of [['Control', reference], ['Fixture Local', local]]) {
+        document.fonts.add(await new FontFace(name, Uint8Array.from(atob(bytes), c => c.charCodeAt(0))).load());
+      }
+      const font = selector => getComputedStyle(document.querySelector(selector)).fontFamily;
+      const root = font('.chapter p'), nested = font('.chapter span');
+      const faces = await document.fonts.load('64px ' + root, '夥伙');
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 100;
+      const ctx = canvas.getContext('2d');
+      function render(char, family) {
+        ctx.clearRect(0, 0, 100, 100);
+        ctx.font = '64px ' + family;
+        ctx.fillText(char, 5, 74);
+        if (!ctx.getImageData(0, 0, 100, 100).data.some(Boolean)) throw new Error('Empty glyph');
+        return canvas.toDataURL();
+      }
+      return [root, nested, faces.map(face => face.status),
+        render('夥', root) === render('窗', 'Control'), render('伙', root) === render('精', 'Control'),
+        render('夥', root) !== render('伙', root),
+        ...[...'杀遲。'].map(c => render(c, nested) === render(c, '"Fixture Local"'))];
+    }, [remap('窗精雲').toString('base64'), remap('杀遲。').toString('base64')]);
+    assert.deepEqual(checks, ['font1, sans-serif', 'font1, "Fixture Local", serif', ['loaded'], true, true, true, true, true, true]);
+    assert.ok(loaded.includes('OEBPS/fonts/font1.ttf'));
+  } finally { await reader.close(); }
+}
+
+test('O56 Original code points and per-node fallback survive conversion and EPUB serialization', async t => {
+  const font = remap('夥伙雲');
+  const face = '@font-face{font-family:"2";src:url("data:font/ttf;base64,' + font.toString('base64') + '")}';
+  const css = face + 'body{font-family:"2",sans-serif}';
+  const sheet = '<link rel="stylesheet" href="' + sheetUrl(css) + '">';
+  const local = '<span style="font-family:\'2\',\'Fixture Local\',serif">杀遲。</span>';
+  const entries = [
+    sheet + chapter('<p>夥雲远' + local + '</p><img src="/images/shared.png" alt="art">'),
+    chapter(carrier(face + '.forum-content{font-family:"2",serif}') + '<p>伙慮</p>'),
+    chapter('<p>雲图</p>'),
+    sheet + chapter('<p>雲\u{f0000}</p>'),
+    sheet + chapter('<p style="font-family:\'2\'">雲远</p>'),
+    sheet + chapter('<p style="font-family:\'2\',\'1\'">雲远</p>'),
+    sheet + '<style>.forum-content{font-family:"2",serif}</style><div class="forum-content" style="font-family:\'2\',monospace">雲远</div>'
+  ];
+  const reads = [], diagnostics = [];
+  const page = await setup(t, entries, {}, (route, i) => { reads.push([i, new URL(route.request().url()).search]); });
+  page.on('console', message => {
+    if (message.text().includes('cmap 普通字符回退次数')) diagnostics.push(message.text());
+  });
+  await page.evaluate(() => {
+    const live = document.createElement('div');
+    live.className = 'forum-content';
+    live.textContent = '伙云远';
+    document.body.append(live);
+    document.cookie = 'targetEncodingwwwesjzonecc2=1;path=/';
+    const cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+    window.writes = 0;
+    Object.defineProperty(document, 'cookie', { get: cookie.get, set() { window.writes++; } });
+  });
+  for (const [lang, script, engine, ordinary] of [
+    ['0', 'original', null, '雲图'], ['1', 'simplified', 'site', '云图'], ['2', 'traditional', 'site', '雲圖'],
+    ['1', 'simplified', 'opencc', '云图'], ['2', 'traditional', 'opencc', '雲圖']
+  ]) {
+    await returnToDownloadSettings(page);
+    await page.evaluate(id => {
+      for (const control of document.querySelectorAll('.trans')) control.classList.toggle('active', control.dataset.encode === id);
+    }, lang);
+    await exportField(page, '[name=script]').selectOption(script);
+    if (engine) await exportField(page, '[name=engine][value=' + engine + ']').check();
+    reads.length = 0;
+    const epub = engine ? openEpub(await download(page, 'epub')) : await fontEpub(t, page);
+    assert.deepEqual(diagnostics.splice(0), ['[ESJ EPUB] cmap 普通字符回退次数 5']);
+    assert.deepEqual(reads.sort(), entries.map((_, i) => [i, '']));
+    assert.deepEqual(await page.evaluate(() => [window.writes, document.querySelector('.trans.active').dataset.encode]), [0, lang]);
+    const xml = epub.xml('chapter1.xhtml');
+    assert.match(xml, /夥雲远<span [^>]+>杀遲。<\/span>/);
+    assert.match(xml, /\.chapter\{font-family:font1, sans-serif !important/);
+    assert.match(epub.xml('chapter2.xhtml'), /font-family:font1, serif !important.*[\s\S]*伙慮/);
+    assert.ok(epub.xml('chapter3.xhtml').includes(ordinary));
+    for (const n of [4, 5]) assert.match(epub.xml('chapter' + n + '.xhtml'), /字体不可用（cmap 覆盖）/);
+    for (const n of [6, 7]) assert.match(epub.xml('chapter' + n + '.xhtml'), /字体不可用（字体绑定）/);
+    assert.equal(epub.entries.filter(n => n.includes('/fonts/')).length, 1);
+    assert.match(epub.xml('package.opf'), /href="fonts\/font1.ttf" media-type="font\/ttf"/);
+    assert.ok(epub.entry('OEBPS/fonts/font1.ttf').length < font.length);
+    const linked = new Set(epub.xml('navigation.xhtml').match(/chapter\d+\.xhtml/g));
+    assert.deepEqual([...linked], entries.map((_, i) => 'chapter' + (i + 1) + '.xhtml'));
+    if (!engine) await checkGlyphs(browser, epub);
+  }
+});
+
+test('O57 A ranged illustration occupies one task, progress unit and EPUB entry', async t => {
+  const url = 'https://art.invalid/fail.png';
+  const image = '<img alt="large" src="' + url + '">';
+  const page = await setup(t, [chapter('<p>插圖</p>' + image + image + '<img alt="small" src="/images/shared.png">')],
+    { imageConcurrency: 1, embedSynopsis: false });
+  const start = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><!--';
+  const end = '--><rect width="2" height="2"/></svg>';
+  const size = 8 * 1024 * 1024;
+  await page.evaluate(({ start, end, size, url }) => {
+    const original = window.GM_xmlhttpRequest;
+    const blob = new Blob([start, 'x'.repeat(size), end], { type: 'image/svg+xml' });
+    window.parts = [];
+    const fetch = window.fetch;
+    window.fetch = (resource, options) => {
+      if (String(resource).endsWith('/images/shared.png')) window.beforeSmall = window.parts.length;
+      return fetch(resource, options);
+    };
+    window.GM_xmlhttpRequest = request => {
+      if (request.url !== url) return original(request);
+      const range = request.headers?.Range;
+      window.parts.push([range ?? null, document.querySelector('#esj-download-panel').shadowRoot.querySelector('#esj-export-status').textContent]);
+      if (!range) return request.onerror({ status: 0 });
+      const [, from, to] = range.match(/bytes=(\d+)-(\d+)/).map(Number);
+      setTimeout(() => request.onload({ status: 206, response: blob.slice(from, to + 1, blob.type),
+        responseHeaders: 'Content-Range: bytes ' + from + '-' + to + '/' + blob.size }), 10);
+    };
+  }, { start, end, size, url });
+  const epub = await fontEpub(t, page);
+  const bytes = Buffer.from(start + 'x'.repeat(size) + end);
+  const parts = await page.evaluate(() => window.parts);
+  assert.deepEqual(parts.map(([range]) => range), [null, 'bytes=0-4194303', 'bytes=4194304-8388607', 'bytes=8388608-' + (bytes.length - 1)]);
+  assert.equal(await page.evaluate(() => window.beforeSmall), 4);
+  for (const [, status] of parts) assert.match(status, /0 \/ 2/);
+  const href = epub.xml('chapter1.xhtml').match(/src="(images\/img\d+.svg)"/)[1];
+  assert.equal(epub.xml('chapter1.xhtml').split(href).length, 3);
+  assert.ok(epub.xml('package.opf').includes('href="' + href + '" media-type="image/svg+xml"'));
+  assert.ok(epub.entry('OEBPS/' + href).equals(bytes));
+  assert.match(await result(page, 'artwork'), /插[图圖] 2 [张張]/);
+});
