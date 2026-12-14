@@ -10,7 +10,7 @@ import { createElapsedTimer, formatClock } from './elapsed-time.js';
 import { getSettingsUrl } from './settings-navigation.js';
 import { translations } from './messages.js';
 import { activeSiteEncoding, observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
-import { collectChapters, getBookInfo, readOriginalDetail, selectChapters } from '../site/catalog.js';
+import { cachedOriginalDetail, collectChapters, getBookInfo, readOriginalDetail, selectChapters } from '../site/catalog.js';
 import { getConverter } from '../conversion/converter.js';
 import { isOpenCCLoaded } from '../conversion/opencc.js';
 import { detectOriginalScript } from '../conversion/detect.js';
@@ -128,38 +128,54 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     originalOption.textContent = text(key);
   }
 
-  function detectRangeScript({ start, end }, signal) {
-    return detectOriginalScript(catalog.chapters.slice(start - 1, end), runChapterTask, signal);
+  function rangeKey({ start, end }) {
+    return catalog.chapters.slice(start - 1, end).map(ch => ch.url).join('\n');
+  }
+
+  function detectRangeScript(range) {
+    const key = rangeKey(range);
+    if (rangeDetection?.key === key) return rangeDetection.promise;
+    const previous = rangeDetection;
+    const controller = new AbortController();
+    const slots = originalPending ? 2 : 3;
+    const promise = detectOriginalScript(catalog.chapters.slice(range.start - 1, range.end),
+      runChapterTask, controller.signal, slots);
+    rangeDetection = { key, controller, promise };
+    // Let the next range attach to overlapping reads before releasing its predecessor.
+    if (previous) setTimeout(() => previous.controller.abort(), 0);
+    return promise;
   }
 
   function detectSelectedRange() {
-    stopRangeDetection();
-    const request = detectionRequest;
     const range = readRange();
     if (!range) {
+      stopRangeDetection();
       setOriginalLabel('original');
       return;
     }
-
+    if (rangeDetection?.key === rangeKey(range)) return;
+    stopRangeDetection(false);
+    const request = detectionRequest;
     setOriginalLabel('originalPending');
-    detectionTimer = setTimeout(async () => {
-      const controller = rangeDetection ??= new AbortController();
+    const preview = async () => {
       try {
-        const result = await detectRangeScript(range, controller.signal);
-        if (!dialog.open || request !== detectionRequest || task) return;
+        const result = await detectRangeScript(range);
+        if (!dialog.open || request !== detectionRequest || task || originalBlocked) return;
         setOriginalLabel(result);
-        if (applyAutomaticPreferences(result)) void previewTitle();
+        if (applyAutomaticPreferences(result) && !originalPending) void previewTitle();
       } catch (error) {
-        if (!controller.signal.aborted) throw error;
+        if (error.name !== 'AbortError') throw error;
       }
-    }, 250);
+    };
+    if (rangeDetection) void preview();
+    else detectionTimer = setTimeout(preview, 100);
   }
 
   function stopRangeDetection(abort = true) {
     clearTimeout(detectionTimer);
     detectionRequest++;
     if (abort) {
-      rangeDetection?.abort();
+      rangeDetection?.controller.abort();
       rangeDetection = undefined;
     }
   }
@@ -213,11 +229,20 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     originalPending = false;
     form.removeAttribute('data-original-pending');
     const missing = !original || [...catalog.chapters, ...catalog.extras].some(chapter => !original.chapters.has(chapter.url));
-    originalBlocked = missing && helperConverted;
-    if (original && !originalBlocked) {
-      // Recover original titles by URL, while preserving the current page order.
+    originalBlocked = missing && (helperConverted || hasSiteConversion());
+    if (!missing) {
       const previous = bookInfo;
+      const range = readRange();
+      const old = catalog.chapters;
       catalog = collectChapters(document, original.chapters);
+      const total = catalog.chapters.length;
+      from.max = to.max = String(total || 1);
+      if (range && total) {
+        const whole = range.start === 1 && range.end === old.length;
+        const index = n => catalog.chapters.findIndex(ch => ch.url === old[n - 1].url) + 1;
+        from.value = String(whole ? 1 : index(range.start) || Math.min(total, range.start));
+        to.value = String(whole ? total : index(range.end) || Math.min(total, range.end));
+      }
       if (titleDraft === previous.title && titleInput.value === lastPreviewedTitle) {
         titleInput.value = titleDraft = lastPreviewedTitle = original.book.title;
       }
@@ -242,15 +267,17 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     session = new AbortController();
     const opening = session;
     catalog = collectChapters();
+    const snapshot = cachedOriginalDetail(catalog);
+    if (snapshot) catalog = collectChapters(document, snapshot.chapters);
     form.reset();
     manualConversion = false;
     applyConversionOptions(defaultPreferences);
     const total = catalog.chapters.length;
     helperConverted = hasSiteConversion();
-    originalPending = Boolean(total && (helperConverted || activeSiteEncoding() !== '0'));
+    originalPending = Boolean(total && !snapshot && (helperConverted || activeSiteEncoding() !== '0'));
     originalBlocked = false;
     form.toggleAttribute('data-original-pending', originalPending);
-    showBookDetails(getBookInfo(), !originalPending);
+    showBookDetails(snapshot?.book ?? getBookInfo(), !originalPending);
     fields.disabled = true;
     setStatus(total ? (originalPending ? () => text('loadingOriginal') : undefined) : () => text('noChapters'), !total);
     dialog.showModal();
@@ -262,16 +289,20 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     preferences = saved;
     applyConversionOptions(preferences.exportMode === 'override' ? preferences : defaultPreferences);
     fields.disabled = false;
+    detectSelectedRange();
     if (original) {
       const detail = await original;
       if (!dialog.open || opening.signal.aborted || task || !originalPending) return;
+      const before = readRange();
+      const key = before && rangeKey(before);
       const message = applyOriginalDetail(detail);
       fields.disabled = originalBlocked;
       setStatus(message ? () => text(message) : undefined, originalBlocked);
-      if (originalBlocked) return;
+      if (originalBlocked) return stopRangeDetection();
+      const after = readRange();
+      if (key !== (after && rangeKey(after))) detectSelectedRange();
     }
-    if (scriptOption.value !== 'original') void previewTitle();
-    detectSelectedRange();
+    if (scriptOption.value !== 'original' && !originalBlocked) void previewTitle();
   });
 
   close.addEventListener('click', () => dialog.close());
@@ -322,7 +353,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   form.addEventListener('change', event => {
     if (['script', 'engine', 'idioms'].includes(event.target.name)) {
       manualConversion = true;
-      void previewTitle();
+      if (originalPending) updateEngineControls();
+      else void previewTitle();
     }
   });
 
@@ -412,7 +444,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       titleInput.focus();
       return;
     }
-    const range = readRange();
+    let range = readRange();
     if (!range) {
       setStatus(() => text('invalidRange', catalog.chapters.length), true);
       return;
@@ -446,7 +478,9 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const entered = beginMotion();
     timer.start();
     previewRequest++;
-    stopRangeDetection(false);
+    const needsDetection = useAutomatic || (!txt && scriptOption.value === 'original');
+    stopRangeDetection(!needsDetection);
+    if (needsDetection) void detectRangeScript(range).catch(() => {});
     close.disabled = fields.disabled = true;
     moreSettings.setAttribute('tabindex', '-1');
     cancelDownload.disabled = cancelDownload.hidden = false;
@@ -479,12 +513,14 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
           setStatus(() => text(message), true);
           return;
         }
-        if (!readRange()) throw new Error(text('invalidRange', catalog.chapters.length));
+        range = readRange();
+        if (!range) throw new Error(text('invalidRange', catalog.chapters.length));
       }
       let detected;
       if (useAutomatic) {
         setProgress(0, 0, 'detectingPreferences');
-        detected = await detectRangeScript(range, signal);
+        detected = await detectRangeScript(range);
+        checkAbort(signal);
         setOriginalLabel(detected);
         applyAutomaticPreferences(detected);
       }
@@ -496,7 +532,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       const exportBook = { title: convert ? convert(originalTitle) : originalTitle, author: authorInput.value.trim(), language: languageCodes[script] };
       const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? 'txt' : 'epub');
       const contentsLanguage = !txt && script === 'original'
-        ? Promise.resolve(detected ?? detectRangeScript(range, signal)).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
+        ? Promise.resolve(detected ?? detectRangeScript(range)).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
         : exportBook.language;
       if (typeof contentsLanguage !== 'string') void contentsLanguage.catch(() => {});
       const counts = { unlocked: 0, lockSkipped: 0, optimized: 0, kept: 0, fontSkipped: 0, invalid: 0 };

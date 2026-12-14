@@ -1,6 +1,6 @@
 import { chapterRead } from '../site/chapter-network.js';
 import { checkAbort, shareRead } from '../platform/abort.js';
-import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
+import { readResponse, SAMPLE_TIMEOUT, sleep } from '../platform/request.js';
 import { inspectChapter } from '../site/chapter-status.js';
 import { detectMappedText } from '../site/mapped-text.js';
 import { getConversionTables } from './site.js';
@@ -37,6 +37,24 @@ export function classifyTextScript(text, tables) {
 
 const chapterScriptSamples = new Map();
 
+const pendingSamples = new Map();
+
+function readSample(url, runChapterTask, tables, signal) {
+  let read = pendingSamples.get(url);
+  if (!read) {
+    const remove = () => {
+      if (pendingSamples.get(url) === read) pendingSamples.delete(url);
+    };
+    read = shareRead(sampleSignal => runChapterTask(() => chapterRead(sampleSignal, () =>
+      readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT, async response => {
+        if (response.url && new URL(response.url).pathname !== new URL(url).pathname) return null;
+        return classifyChapterScript(await response.text(), response, tables);
+      })), sampleSignal).finally(remove), remove);
+    pendingSamples.set(url, read);
+  }
+  return read(signal);
+}
+
 function sampleOrder(urls) {
   const last = urls.length - 1;
   const indices = new Set([0, Math.floor(last / 2), last]);
@@ -49,47 +67,51 @@ function sampleOrder(urls) {
     }
     indices.add(start + Math.floor(width / 2));
   }
-  const order = Array.from(indices, index => urls[index]);
-  return order.slice(0, 3).concat(order.slice(3).sort((a, b) =>
-    Number(chapterScriptSamples.has(b)) - Number(chapterScriptSamples.has(a))));
+  return Array.from(indices, index => urls[index]);
 }
 
-export async function detectOriginalScript(chapters, runChapterTask, signal) {
+export async function detectOriginalScript(chapters, runChapterTask, signal, slots = 3) {
   checkAbort(signal);
-  const urls = [...new Set(chapters.map(ch => ch.url))];
+  const urls = [...new Set(chapters.map(ch => ch.url))].filter(url => new URL(url).origin === location.origin);
   if (!urls.length) return 'originalUnknown';
+  const minimum = urls.length <= 3 ? 20 : 80;
   const controller = new AbortController();
   const abort = () => controller.abort();
   const timer = setTimeout(abort, SAMPLE_TIMEOUT);
   signal?.addEventListener('abort', abort, { once: true });
   const valid = [];
   try {
-    const tables = await getConversionTables(controller.signal);
-    const order = sampleOrder(urls);
-    while (order.length && valid.length < 3 && !controller.signal.aborted) {
-      await Promise.all(order.splice(0, 3 - valid.length).map(async url => {
-        if (new URL(url).origin !== location.origin) return;
-        if (!chapterScriptSamples.has(url)) {
-          chapterScriptSamples.set(url, shareRead(sampleSignal => runChapterTask(async () => {
-            try {
-              return await chapterRead(sampleSignal, () => readResponse(url,
-                { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT,
-                async response => classifyChapterScript(await response.text(), response, tables)));
-            } catch (error) {
-              // Cache inaccessible chapters, but never poison a subsequent range with a canceled read.
-              if ([401, 403, 404, 410, 451].includes(error.status)) return null;
-              throw error;
-            }
-          }, sampleSignal)));
+    const order = sampleOrder(urls).filter(url => {
+      const sample = chapterScriptSamples.get(url);
+      if (!sample || sample.length < minimum) return true;
+      if (valid.length < 3) valid.push(sample.script);
+      return false;
+    });
+    if (valid.length < 3 && order.length) {
+      const tables = await getConversionTables(controller.signal);
+      let active = 0;
+      async function worker() {
+        while (order.length && !controller.signal.aborted) {
+          const url = order.shift();
+          active++;
+          const sample = await readSample(url, runChapterTask, tables, controller.signal).catch(() => null);
+          active--;
+          if (controller.signal.aborted) break;
+          if (!sample || sample.length < minimum || sample.script === 'originalUnknown') continue;
+          chapterScriptSamples.set(url, sample);
+          valid.push(sample.script);
+          if (valid.length === 3) return abort();
+          // Give healthy initial reads a chance to finish before hedging a slow one.
+          if (order.length && valid.length + active >= 3) await sleep(120, controller.signal);
         }
-        const sample = await chapterScriptSamples.get(url)(controller.signal).catch(() => null);
-        if (sample?.length >= (urls.length <= 3 ? 20 : 80) && sample.script !== 'originalUnknown') valid.push(sample.script);
-      }));
+      }
+      await Promise.all(Array.from({ length: Math.min(slots, order.length, 3 - valid.length) }, worker));
     }
-  } catch { /* Missing tables or a timed-out preview leave the label undecided. */ }
+  } catch { /* Missing tables or the end of the shared deadline. */ }
   finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', abort);
+    abort();
   }
   checkAbort(signal);
   if (valid.length < Math.min(2, urls.length)) return 'originalUnknown';

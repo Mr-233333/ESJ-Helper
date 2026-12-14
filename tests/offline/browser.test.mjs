@@ -124,9 +124,47 @@ test('O06 Detect traditional, simplified, mixed, Japanese and mapped original te
   assert.equal(selection.short, 'originalTraditional');
   assert.equal(selection.cancelled, 'AbortError');
   assert.deepEqual(selection.calls.slice(0, 3), [0, 8, 16]);
-  assert.equal(selection.calls.filter(id => id < 100).length, 9);
+  const prefaceCalls = selection.calls.filter(id => id < 100);
+  assert.equal(prefaceCalls.length, 17);
+  assert.equal(new Set(prefaceCalls.slice(0, 9)).size, 9);
+  assert.equal(new Set(prefaceCalls.slice(9)).size, 8);
+  assert.equal(prefaceCalls.filter(id => id === 0).length, 1);
   assert.equal(new Set(selection.calls.filter(id => id < 100)).size, 9);
   assert.equal(selection.calls.filter(id => id === 102).length, 1);
+  const timing = await page.evaluate(async () => {
+    const { detectOriginalScript } = await import('/__src/conversion/detect.js');
+    const fetch = window.fetch;
+    const reads = [], aborted = [];
+    const selection = Array.from({ length: 9 }, (_, i) => ({ url: location.origin + '/slow/' + i }));
+    const run = (chapters, signal) => detectOriginalScript(chapters, task => task(), signal);
+    const start = performance.now();
+    window.fetch = async (url, { signal }) => {
+      const i = Number(url.split('/').at(-1));
+      reads.push(i);
+      if (!i) return new Promise((_, reject) => signal.addEventListener('abort', () => {
+        aborted.push(i);
+        reject(signal.reason);
+      }));
+      await new Promise(r => setTimeout(r, 40));
+      return new Response('<div class="forum-content">' + (i === 4 ? '短' : '雲圖測試軟體'.repeat(20)) + '</div>');
+    };
+    try {
+      const [result, shared] = await Promise.all([run(selection), run([selection[8]])]);
+      const elapsed = Math.round(performance.now() - start);
+      const before = reads.length;
+      const cached = await run([selection[8]]);
+      const hit = reads.length === before;
+      const timeout = await run([selection[0]]);
+      return { result, shared, cached, hit, timeout, elapsed, reads, aborted, total: Math.round(performance.now() - start) };
+    } finally { window.fetch = fetch; }
+  });
+  t.diagnostic(JSON.stringify(timing));
+  assert.deepEqual([timing.result, timing.shared, timing.cached], Array(3).fill('originalTraditional'));
+  assert.ok(timing.hit && timing.elapsed < 1500 && timing.total >= 5900 && timing.total < 8000);
+  assert.equal(timing.timeout, 'originalUnknown');
+  assert.deepEqual(timing.aborted, [0, 0]);
+  assert.deepEqual(timing.reads.slice(0, 3), [0, 4, 8]);
+  assert.equal(timing.reads.filter(i => i === 8).length, 1);
   const states = await page.evaluate(async samples => {
     const { detectMappedText } = await import('/__src/site/mapped-text.js');
     const parser = new DOMParser();
@@ -203,6 +241,25 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
     ],
     separate: true, sameAncestor: true, full: [101, 109, 102, 103].map(chapterPath), selected: [102, 103].map(chapterPath),
   });
+
+  const checks = await page.evaluate(async () => {
+    const { readOriginalDetail } = await import('/__src/site/catalog.js');
+    const fetch = window.fetch;
+    const raw = document.documentElement.outerHTML;
+    const pages = ['<div id="challenge-form"></div>' + raw, '<form action="/my/login"><input type=password></form>' + raw,
+      raw.replace('id="chapterList"', ''), raw.replace('101.html', '123.html'),
+      '<link rel="canonical" href="/detail/999.html">' + raw, raw];
+    let reads = 0;
+    window.fetch = async () => new Response(pages[reads++]);
+    try {
+      const accepted = [];
+      for (let i = 0; i < pages.length + 1; i++) accepted.push(Boolean(await readOriginalDetail()));
+      history.pushState({}, '', '/detail/999.html');
+      accepted.push(Boolean(await readOriginalDetail()));
+      return { reads, accepted };
+    } finally { window.fetch = fetch; }
+  });
+  assert.deepEqual(checks, { reads: 7, accepted: [false, false, false, false, false, true, true, false] });
 });
 
 test('O10 TXT candidate download matches the complete golden text and UTF-8 BOM', async t => {
@@ -333,6 +390,54 @@ test('O16 Whole-site conversion leaves original text available for EPUB export',
   assert.match(result.description, /雲端 & 地圖/);
   assert.match(epub.xml('chapter1.xhtml'), /第一章：雲端/);
   assert.match(epub.xml('chapter1.xhtml'), /還有<strong>軟<\/strong><em>體<\/em>與滑鼠。/);
+  const raw = await readFile(new URL('./fixtures/detail.html', import.meta.url), 'utf8');
+  const converted = raw.replace('trans active', 'trans').replace('trans" data-encode="1', 'trans active" data-encode="1')
+    .replace('第二章：橋樑', '頁面文字').replace('插圖：附錄', '轉換後的附錄').replaceAll('測試書', '轉換書');
+  const release = Promise.withResolvers();
+  const { page: slow, requests } = await checkout(t, { candidate: true, preferences: { exportMode: 'auto' },
+    respond: async (route, url) => {
+      if (url.pathname !== bookPath) return false;
+      const navigation = route.request().isNavigationRequest();
+      if (!navigation) await release.promise;
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: navigation ? converted : raw });
+      return true;
+    } });
+  await slow.addInitScript(() => {
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (String(url).includes('/detail/')) window.detailRead = [document.readyState, options.priority];
+      return fetch(url, options);
+    };
+  });
+  await slow.goto(origin + bookPath);
+  await slow.waitForFunction(() => window.detailRead);
+  assert.deepEqual(await slow.evaluate(() => window.detailRead), ['complete', 'low']);
+  assert.ok(![...requests.keys()].some(key => /^\/(forum|images)\//.test(key)));
+  await slow.locator('#esj-download-trigger').click();
+  const field = selector => exportField(slow, selector);
+  await field('form[data-original-pending] [name=title]:enabled').waitFor();
+  await field('[name=start]').fill('3');
+  await field('[name=end]').fill('3');
+  await field('option[data-text=originalUnknown]').waitFor({ state: 'attached' });
+  assert.equal(requests.get(chapterPath(102)), 1, 'sample precedes detail response');
+  await field('[name=title]').fill('自訂書');
+  await field('[name=author]').fill('自訂作者');
+  await setScript(slow, 'traditional');
+  const file = download(slow, 'txt');
+  await field('[data-cancel-download]').waitFor();
+  release.resolve();
+  const output = await readBomTxt(await file);
+  assert.match(output, /^自訂書\n作者：自訂作者\n共 1 章/);
+  assert.match(output, /第二章：橋樑/);
+  assert.doesNotMatch(output, /頁面文字|第三章/);
+  assert.equal(await field('[name=script]').inputValue(), 'traditional');
+  assert.equal(requests.get(chapterPath(102)), 2, 'one sample and one export');
+  assert.equal(requests.get(bookPath), 2, 'navigation plus one adopted detail request');
+  await field('.esj-close').click();
+  await showExport(slow);
+  assert.equal(await field('[name=title]').inputValue(), '測試書：雲端地圖');
+  assert.equal(await field('[name=end]').inputValue(), '3');
+  assert.equal(requests.get(bookPath), 2);
 });
 
 test('O17 Reading protects mappings and unusable font resources produce explicit export gaps', async t => {

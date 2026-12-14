@@ -418,14 +418,30 @@ test('O38 Independent rereads reject shared-context crossovers in TXT and EPUB, 
 });
 
 test('O39 In-flight sampling, retries and lock ownership drain independently, cancel and recover manually', async t => {
-  let testing = false, blocked = false, manual = false, network = false;
+  const oldNotice = buttonLock.replace('async () => {', `async () => {
+    const modal = document.createElement('div');
+    modal.className = 'swal2-container';
+    modal.innerHTML = '<div class="swal2-modal swal2-show" role="dialog"><div id="swal2-content"><b>請確認您輸入的密碼是否正確!</b></div></div>';
+    document.body.append(modal);
+    setTimeout(() => modal.remove(), 10);
+    return;`);
+  let testing = false, blocked = false, manual = false, network = false, mismatch = true;
   const page = await setup(t, [buttonLock], {}, async (route, index) => {
     if (!testing) return;
     if (route.request().isNavigationRequest()) return respond(route, blocked ? '<title>Just a moment...</title>' :
-      buttonLock.replace('async () => {', 'async () => { window.clicked = true; return;'));
+      mismatch ? oldNotice : buttonLock.replace('async () => {', 'async () => { window.clicked = true; return;'));
     if (network) { await route.abort('failed'); return true; }
     if (manual) return respond(route, manual);
   });
+  const notices = await page.evaluate(async () => {
+    const { passwordRejected } = await import('/__src/site/password-frame.js');
+    return ['請確認您輸入的密碼是否正確!', '请确认您输入的密码是否正确！', '請輸入密碼！', '操作完成'].map(message => {
+      const sample = document.createElement('div');
+      sample.innerHTML = '<div class="swal2-modal swal2-show" role="dialog"><div id="swal2-content"><b>' + message + '</b></div></div>';
+      return passwordRejected(sample);
+    });
+  });
+  assert.deepEqual(notices, [true, true, false, false]);
   // Hold a real language sample open, put a failed chapter into retry, then
   // acquire exclusive access. Exercise the modules used by both entry points.
   const events = await page.evaluate(async () => {
@@ -476,6 +492,10 @@ test('O39 In-flight sampling, retries and lock ownership drain independently, ca
     await input.press('Enter');
   };
   await exportField(page, 'button[value=txt]').click();
+  await enter();
+  await waitFor(page, '#esj-secret[aria-invalid=true]');
+  assert.equal(await page.locator('iframe[src]').count(), 0);
+  mismatch = false;
   await enter();
   await page.waitForFunction(() => document.querySelector('iframe[src]')?.contentWindow.clicked);
   assert.equal(await exportField(page, '#esj-secret').count(), 0);
