@@ -959,3 +959,210 @@ test('O57 A ranged illustration occupies one task, progress unit and EPUB entry'
   assert.ok(recovered.entries.includes('OEBPS/images/cover.jpg'));
   assert.match(await result(recovery, 'artwork'), /插[图圖] 4 [张張].*失[败敗] 3 [张張]/);
 });
+
+// The paths, tokens, passwords, grants and prose below exist only in the offline router.
+// Only the old dialog structure and two-step response shape come from site observations.
+const simulatedLock = chapter(`<div id="oops"><input type="text" name="pw" id="pw">
+  <button class="btn btn-primary btn-send-pw">送出</button></div>`) + `
+  <div role="alert">密碼錯誤</div>
+  <div style="display:none" class="alert-danger">密碼錯誤</div>
+  <div class="swal2-container"><div class="swal2-modal swal2-show" role="dialog" style="display:none">
+    <div id="swal2-content"><b>請確認您輸入的密碼是否正確!</b></div></div></div>
+  <script>
+    document.querySelector('.btn-send-pw').onclick = async () => {
+      const input = document.querySelector('#pw');
+      const modal = document.querySelector('.swal2-modal');
+      const msg = modal.querySelector('b');
+      msg.textContent = '請輸入密碼！';
+      modal.style.display = 'block';
+      if (!input.value) return;
+      const extra = document.createElement('div');
+      extra.className = 'swal2-popup';
+      extra.textContent = '正在檢查';
+      document.body.append(extra);
+      try {
+        const first = await fetch(location.pathname, {method:'POST', body:'stage'});
+        if (!first.ok) return;
+        const token = await first.text();
+        const second = await fetch(location.pathname, {method:'POST', body:JSON.stringify([token, input.value])});
+        if (!second.ok) return;
+        const result = await second.json();
+        if (result.status === 200) document.querySelector('.forum-content').innerHTML = result.html;
+        else {
+          modal.hidden = true;
+          msg.firstChild.data = result.msg;
+          setTimeout(() => { modal.hidden = false; setTimeout(() => modal.remove(), 15); }, 15);
+        }
+      } catch {}
+    };
+  </script>`;
+
+test('O58 Two-step site controls, temporary prompts, grant scopes, expiry and delayed independent reads', async t => {
+  const requests = [], grants = new Set();
+  let scope, stage, delayGrant;
+  const reset = next => {
+    scope = next;
+    stage = delayGrant = undefined;
+    grants.clear();
+    requests.length = 0;
+  };
+  const page = await setup(t, [simulatedLock, text, simulatedLock, simulatedLock],
+    { chapterConcurrency: 2 }, async (route, i) => {
+      if (!scope) return;
+      const request = route.request();
+      if (request.method() === 'GET') {
+        const kind = request.isNavigationRequest() ? 'frame' : 'read';
+        requests.push(kind + i);
+        if (i === 1) {
+          await waitFor(page, '.esj-status-row:has(.esj-status:text-matches("正在下[載载]章")) [role=progressbar]:not([aria-valuenow])');
+          return;
+        }
+        if (grants.has(i)) return respond(route, chapter('<p>獨立正文' + i + '</p>'));
+        if (delayGrant === i) { grants.add(i); delayGrant = undefined; }
+        return;
+      }
+      const first = request.postData() === 'stage';
+      requests.push((first ? 'prepare' : 'validate') + i);
+      if (scope === (first ? 'prepareFailure' : 'validateFailure')) {
+        await route.fulfill({ status: 503, body: '' });
+        return true;
+      }
+      if (first) {
+        stage = i;
+        await new Promise(resolve => setTimeout(resolve, 70));
+        await route.fulfill({ contentType: 'text/plain', body: 'synthetic-' + i });
+      } else {
+        const [token, value] = JSON.parse(request.postData());
+        assert.equal(stage, i);
+        assert.equal(token, 'synthetic-' + i);
+        stage = undefined;
+        const ok = value === (i === 3 ? 'blue' : 'green');
+        if (ok) {
+          if (scope === 'delayed') delayGrant = i;
+          else for (const id of scope === 'book' ? [0, 2, 3] : scope === 'group' && i !== 3 ? [0, 2] : [i]) grants.add(id);
+        }
+        await route.fulfill({ json: ok ? { status: 200, html: '<p>不可採用的提交回應</p>' } :
+          { status: 206, msg: i ? '请确认您输入的密码是否正确！' : '請確認您輸入的密碼是否正確!' } });
+      }
+      return true;
+    });
+  const input = exportField(page, '#esj-secret');
+  async function submit(value, reuse = false) {
+    await input.waitFor();
+    if (reuse) await exportField(page, '.esj-password input[type=checkbox]').check();
+    await input.fill(value);
+    await input.press('Enter');
+  }
+  const submits = () => requests.filter(s => s.startsWith('validate'));
+  reset('group');
+  const group = download(page, 'txt');
+  await submit('wrong');
+  await waitFor(page, '#esj-secret[aria-invalid=true]');
+  assert.deepEqual(requests.slice(-4), ['frame0', 'prepare0', 'validate0', 'read0']);
+  assert.equal(await input.inputValue(), '');
+  await submit('green', true);
+  await waitFor(page, '.esj-password:has(small:text-matches("合成章 4")) #esj-secret[aria-invalid=true]');
+  assert.deepEqual(submits(), ['validate0', 'validate0', 'validate3']);
+  assert.ok(!requests.includes('frame2'));
+  await submit('blue', true);
+  const txt = await readBomTxt(await group);
+  assert.match(txt, /合成章 1\s+獨立正文0[\s\S]*合成章 3\s+獨立正文2\s+合成章 4\s+獨立正文3/);
+  assert.doesNotMatch(txt, /不可採用/);
+  assert.match(await result(page, 'locks'), /2 章/);
+  assert.match(await result(page, 'chapters'), /成功 4 章/);
+
+  // Expire server grants between tasks. The previous reuse choice must be gone.
+  reset('book');
+  const book = download(page, 'txt');
+  await input.waitFor();
+  assert.deepEqual(submits(), []);
+  await submit('green');
+  assert.match(await readBomTxt(await book), /獨立正文3/);
+  assert.deepEqual(submits(), ['validate0']);
+  assert.match(await result(page, 'locks'), /1 章/);
+
+  reset('chapter');
+  const individual = download(page, 'txt');
+  await submit('green', true);
+  await waitFor(page, '#esj-secret[aria-invalid=true]');
+  await submit('blue');
+  assert.doesNotMatch(await readBomTxt(await individual), /不可採用/);
+  assert.deepEqual(submits(), ['validate0', 'validate2', 'validate3', 'validate3']);
+  assert.match(await result(page, 'locks'), /3 章/);
+
+  await returnToDownloadSettings(page);
+  await exportField(page, '[name=end]').fill('1');
+  reset('delayed');
+  const delayed = download(page, 'txt');
+  await submit('green');
+  await waitFor(page, '.esj-password [role=alert]:has-text("仍")');
+  assert.equal(await input.getAttribute('aria-invalid'), null);
+  await submit('green');
+  assert.match(await readBomTxt(await delayed), /獨立正文0/);
+  assert.deepEqual(submits(), ['validate0']);
+  assert.deepEqual(requests.slice(-3), ['read0', 'frame0', 'read0']);
+
+  // Accelerate only the parent frame watchdog for non-responding site controls.
+  await page.evaluate(() => {
+    const timeout = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 20000 ? 900 : ms, ...args);
+  });
+  for (const failure of ['prepareFailure', 'validateFailure']) {
+    reset(failure);
+    await returnToDownloadSettings(page);
+    await exportField(page, 'button[value=txt]').click();
+    await submit('green');
+    await waitFor(page, '[data-visit]');
+    assert.match(await exportField(page, '[role=alert]').textContent(), /網路|网络/);
+    assert.equal(submits().length, failure === 'prepareFailure' ? 0 : 1);
+    assert.equal(requests.at(-1), 'read0');
+    await exportField(page, '[data-cancel-download]').click();
+    await waitFor(page, '[data-return-download]');
+    assert.equal(await page.locator('iframe[src]').count(), 0);
+  }
+});
+
+test('O59 Authenticated preflight fails closed with synthetic state and reports only aggregate observations', async t => {
+  const { preflight, runAuthenticated } = await import('../../scripts/acceptance/authenticated.mjs');
+  assert.equal((await runAuthenticated('')).status, 'SKIP');
+  for (const invalid of ['bad-json', '{}', '{"origins":[],"cookies":[{"domain":"foreign.invalid"}]}']) {
+    assert.equal((await runAuthenticated(invalid)).status, 'AUTH_REQUIRED');
+  }
+  const { page } = await fixturePage(t, browser);
+  const path = '/forum/1796840387/633826.html';
+  const urls = ['/my', '/detail/1796840387.html', path];
+  const responses = [
+    '<a href="/my/exit">fixture-private</a>',
+    '<div class="book-detail"><h2>fixture-private</h2></div><div id="chapterList"><a href="' + path + '">fixture-private</a></div>',
+    '<link rel="canonical" href="' + path + '">' + chapter('<p>' + 'fixture-private'.repeat(12) + '</p><script>window.executed = true</script>')
+  ];
+  async function check(status, step, change = {}) {
+    const reads = [];
+    const report = await preflight(page, async url => {
+      const index = reads.length;
+      reads.push(url);
+      if (index === step && change.network) throw Object.assign(new Error('fixture-private'), change);
+      return { status: 200, html: responses[index], ...(index === step ? change : {}) };
+    });
+    assert.deepEqual(reads, urls.slice(0, step + 1).map(path => 'https://www.esjzone.one' + path));
+    assert.equal(report.status, status);
+    assert.doesNotMatch(JSON.stringify(report), /fixture-private|https:|633826/);
+    return report;
+  }
+  await check('AUTH_REQUIRED', 0, { html: '<a href="/my/login">登入</a>' });
+  await check('AUTH_REQUIRED', 0, { html: responses[0] + '<input name="pwd">' });
+  await check('AUTH_REQUIRED', 1, { status: 302, redirect: 'https://www.esjzone.one/my/login' });
+  await check('BLOCKED', 0, { challenge: true });
+  await check('BLOCKED', 0, { status: 302, redirect: 'https://foreign.invalid/' });
+  await check('NETWORK_ERROR', 1, { network: true });
+  await check('NETWORK_ERROR', 2, { status: 503 });
+  await check('FAIL', 1, { html: responses[1].replace('633826', '1') });
+  await check('BLOCKED', 2, { html: simulatedLock });
+  await check('FAIL', 2, { html: chapter('<p>短提示</p>') });
+  await check('FAIL', 2, { html: responses[2].replace('633826', '1') });
+  const { checks } = await check('PASS', 2);
+  assert.ok(checks.session.authenticated && checks.detail.target && checks.chapter.identity);
+  assert.equal(checks.detail.chapters, 1);
+  assert.equal(checks.chapter.paragraphs, 1);
+  assert.equal(await page.evaluate(() => window.executed), undefined);
+});

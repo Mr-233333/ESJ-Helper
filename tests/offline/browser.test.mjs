@@ -438,6 +438,38 @@ test('O16 Whole-site conversion leaves original text available for EPUB export',
   assert.equal(await field('[name=title]').inputValue(), '測試書：雲端地圖');
   assert.equal(await field('[name=end]').inputValue(), '3');
   assert.equal(requests.get(bookPath), 2);
+
+  const { page: race } = await checkout(t, { candidate: true, preferences: { exportMode: 'auto' } });
+  await race.emulateMedia({ reducedMotion: 'reduce' });
+  await race.addInitScript(() => {
+    const fetch = window.fetch;
+    window.sampling = { calls: [], cancelled: [] };
+    window.fetch = (url, options) => {
+      if (!String(url).includes('/forum/') || options.credentials !== 'same-origin') return fetch(url, options);
+      const id = Number(String(url).match(/(\d+)\.html/)[1]);
+      sampling.calls.push(id);
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => { sampling.cancelled.push(id); reject(options.signal.reason); });
+        if (id === 101) window.releaseSample = () =>
+          resolve(new Response('<div class="forum-content">' + '雲圖測試軟體'.repeat(15) + '</div>'));
+      });
+    };
+  });
+  await openExport(race);
+  await race.waitForFunction(() => sampling.calls.length === 3);
+  await exportField(race, '[name=end]').fill('1');
+  await race.waitForFunction(() => sampling.cancelled.length === 2);
+  const automatic = download(race, 'txt');
+  await exportField(race, '[data-cancel-download]').waitFor();
+  await race.evaluate(() => releaseSample());
+  assert.match(await readBomTxt(await automatic), /第一章：雲端/);
+  assert.deepEqual(await race.evaluate(() => sampling.calls.sort()), [101, 102, 103]);
+  await exportField(race, '.esj-close').click();
+  await showExport(race);
+  await race.waitForFunction(() => sampling.calls.length === 5);
+  await exportField(race, '.esj-close').click();
+  await race.waitForFunction(() => sampling.cancelled.length === 4);
+  assert.deepEqual(await race.evaluate(() => sampling.cancelled.sort()), [102, 102, 103, 103]);
 });
 
 test('O17 Reading protects mappings and unusable font resources produce explicit export gaps', async t => {

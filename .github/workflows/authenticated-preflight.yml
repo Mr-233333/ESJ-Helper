@@ -1,0 +1,41 @@
+name: Authenticated Preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: esj-authenticated
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'Mr-233333/ESJ-Helper' &&
+      github.ref == 'refs/heads/dev' &&
+      github.actor == 'Mr-233333' &&
+      github.triggering_actor == github.actor &&
+      github.run_attempt == 1
+    environment: ESJ-authenticated
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install locked Playwright and Chromium without shared caches
+        run: |
+          npm ci --prefix tests/offline --ignore-scripts --no-audit --no-fund
+          npm exec --prefix tests/offline -- playwright install --only-shell --with-deps chromium
+      - name: Check session, catalog and one chapter
+        env:
+          ESJ_TEST_STORAGE_STATE: ${{ secrets.ESJ_TEST_STORAGE_STATE }}
+        run: node scripts/acceptance/authenticated.mjs

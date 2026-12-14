@@ -18,6 +18,25 @@ gh workflow run stable-acceptance.yml --ref dev -f online_platform=github
 
 按所需层级运行其中一条。真实站点受阻时先检查原因再定向重跑。可以在原始 GitHub Actions 运行页选择 Re-run job，复用同一次运行中其他已完成的报告。Re-run all jobs 会重验同一提交的全部检查。
 
+### 独立登录态预检
+
+[Authenticated Preflight](../.github/workflows/authenticated-preflight.yml) 单独手动运行。默认分支只注册同名入口，选择 `main` 时任务跳过。允许执行的分支只有 `dev`，仅仓库维护者账号首次调度可运行，不接受输入参数、任意 ref、PR 或自动重跑。普通游客工作流、发布、徽章和 CircleCI 均不使用该凭据。
+
+1. 在 **Settings → Environments → ESJ-authenticated** 限定部署分支为 `dev`，指定维护者为 Required reviewer，关闭管理员绕过。只有一名维护者时允许发起者手动审批。
+2. 在可信设备正常登录专用测试账号，确认 `/my` 有退出入口且无登录表单。在隔离的 Playwright 上下文导出普通 storageState。只接受目标站点 Cookie、空 origins 的 JSON。使用环境内的 **Add environment secret** 或 **Update**，把完整 JSON 存入 `ESJ_TEST_STORAGE_STATE`。也可从受控文件经标准输入配置或更新。
+
+   ```sh
+   gh secret set ESJ_TEST_STORAGE_STATE --env ESJ-authenticated < /private/esj-test-auth.json
+   ```
+
+   文件放在仓库外，限制为本人可读，配置后清理临时副本。禁止把内容放进命令行参数、变量区、聊天、日志或附件。
+3. 在 **Actions → Authenticated Preflight → Run workflow** 选 `dev`，或执行 `gh workflow run authenticated-preflight.yml --ref dev`。在 **Review deployments** 核对提交 SHA、工作流和预检代码后才批准。拒绝任何未经审核的提交。需再次验证时重新手动发起。
+4. 读取该运行的 **Summary**。缺凭据显示 `SKIP`，凭据不可用或会话过期为 `AUTH_REQUIRED`，挑战或访问限制为 `BLOCKED`，传输或服务暂时异常为 `NETWORK_ERROR`，身份、内容或检查程序异常为 `FAIL`。仅三步均通过才为 `PASS`。非通过状态返回非零退出码，不影响游客验收。会话失效后正常登录更新 Secret，遇访问限制停止检查。
+
+[预检程序](../scripts/acceptance/authenticated.mjs) 通过 Playwright 请求上下文按顺序读取 `/my`、书籍 `1796840387`、章节 `633826`。检查退出入口、登录或挑战提示、目录目标链接、章节地址、声明身份、锁态和实质正文。每次限 30 秒，不自动重试，仅允许会话页规范化到同源 `/my/`。历史 9 个目录条目和 434 段仅供参考。程序启用 HTTPS 证书校验，在无网络的空白 Chromium 页解析返回 HTML。不会运行站点脚本、读取其它章节、提交密码或整书导出。报告仅保留分类、布尔值、计数及耗时。无截图、trace、HAR、凭据缓存或报告附件。
+
+已确认的仅登录样本不加入游客清单。将来按需检查密码章时，已可读的锁章记录为 `PREAUTHORIZED`，不计入密码提交成功。R 章仅按需检查锁定结构。真实密码提交不纳入自动化。合成授权范围、失效时机和成功正文仅用于回归，不能推断站点授权键或有效期。
+
 ### CircleCI 调度
 
 手动触发时把 `online_platform` 设为 `circleci`。GitHub 调度使用 `CIRCLECI_TOKEN`、`CIRCLECI_PROJECT_SLUG` 和 `CIRCLECI_PIPELINE_ID` 发起一次调用，默认每 8 秒查询一次。`404` 在 Workflow 尚未登记时最多容许五次，继续等待同一 Pipeline。调度器仍逐项校验远端项目、Pipeline、Workflow、Job 与 checkout 提交。报告使用 Pipeline ID、Workflow ID 和 Job 编号计算的 SHA-256 指纹绑定远端运行，汇总继续比对同一指纹。下载报告经 HTTPS 可信重定向，认证头限于初始受信地址。
