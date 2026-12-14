@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { crc32, inflateRawSync } from 'node:zlib';
 import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { bookPath, download, exportField, fixturePage, launchBrowser, openExport, origin,
-  preferencesKey, settingsHash, showExport, treeRss } from './browser-fixtures.mjs';
+  settingsHash, treeRss } from './browser-fixtures.mjs';
 
 let browser;
 before(async () => { browser = await launchBrowser(); });
@@ -166,10 +166,10 @@ test('O27 ZIP32 methods, resource bytes, CRC, worker fallback and cancellation',
   assert(entries(Buffer.from(output.failed)).every(member => member.method === 0));
 });
 
-test('O28 EPUB switch persists and resets, candidate progress and timer stay live, both packages preserve bytes', async t => {
+test('O28 Legacy opt-outs are ignored, candidate progress and timer stay live, internal STORE preserves bytes', async t => {
   const chapter = (await readFile(new URL('./fixtures/chapter-101.html', import.meta.url), 'utf8'))
     .replace('</div></div></body>', '<p>' + '非現實合成測試。'.repeat(4096) + '</p></div></div></body>');
-  const { page } = await fixturePage(t, browser, { candidate: true, preferences: { embedTags: true },
+  const { page } = await fixturePage(t, browser, { candidate: true, preferences: { embedTags: false, compressEpub: false },
     respond: async (route, url) => {
       if (url.pathname !== '/forum/9001/101.html') return false;
       await route.fulfill({ contentType: 'text/html', body: chapter });
@@ -217,38 +217,34 @@ test('O28 EPUB switch persists and resets, candidate progress and timer stay liv
   assert(evidence.states.some(([status, timer]) => /\d+ \/ \d+/.test(status) && timer === '00:01'));
   assert(new Set(evidence.states.map(([status]) => status)).size >= 3);
 
-  const setting = page.locator('#esj-helper-settings-page [name=compressEpub]');
-  await exportField(page, '.esj-close').click();
-  await page.goto(origin + bookPath + settingsHash);
-  await page.locator('[name=compressEpub]:enabled').waitFor();
-  assert(await setting.isChecked());
-  await setting.uncheck();
-  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.compressEpub === false, preferencesKey);
-  await page.reload();
-  await page.locator('[name=compressEpub]:enabled').waitFor();
-  assert.equal(await setting.isChecked(), false);
-  await page.evaluate(() => { location.hash = ''; });
-  await showExport(page);
-  const plainFile = await download(page, 'epub');
-  const plain = entries(await readFile(plainFile));
+  // Exercise the internal STORE path on every member of the real candidate EPUB.
+  const starts = await page.evaluate(() => window.epubWorkerStarts);
+  const plainBytes = await page.evaluate(async bytes => {
+    const { unzipSync } = await import('/__deps/fflate');
+    const { ZipWriter } = await import('/__src/export/epub/zip.js');
+    const zip = new ZipWriter();
+    const files = unzipSync(Uint8Array.from(bytes));
+    if (!new TextDecoder().decode(files['OEBPS/package.opf']).includes('<dc:subject>冒險</dc:subject>')) throw new Error('Missing tag');
+    for (const [path, data] of Object.entries(files)) zip.add(path, data);
+    const blob = await zip.generate({ compress: false });
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  }, [...await readFile(compressedFile)]);
+  assert.equal(await page.evaluate(() => window.epubWorkerStarts), starts);
+  const plain = entries(Buffer.from(plainBytes));
   assert(plain.every(member => member.method === 0));
-  assert.equal(await page.evaluate(() => window.epubWorkerStarts), 0);
   assert.deepEqual(hashes(compressed), hashes(plain));
 
   const temp = await mkdtemp(join(tmpdir(), 'esj-store-epub-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const sample = join(temp, 'sample.epub');
-  await copyFile(plainFile, sample);
+  await writeFile(sample, Buffer.from(plainBytes));
   const validation = {};
   assert.equal(await checkEpubCompliance(sample, validation), undefined, JSON.stringify(validation.details));
 
   await exportField(page, '.esj-close').click();
   await page.goto(origin + bookPath + settingsHash);
-  await page.locator('[name=compressEpub]:enabled').waitFor();
-  await page.locator('[data-reset-preferences]').click();
-  await page.locator('#esj-helper-settings-page dialog button[value=reset]').click();
-  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.compressEpub !== false, preferencesKey);
-  assert(await setting.isChecked());
+  await page.locator('[name=embedContents]:enabled').waitFor();
+  assert.equal(await page.locator('[name=embedTags],[name=compressEpub]').count(), 0);
 });
 
 test('O29 Compare store and deflate packing time, event loop gaps and process RSS', async t => {

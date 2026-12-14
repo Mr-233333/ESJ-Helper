@@ -2,11 +2,12 @@ import { chapterFonts } from './fonts.js';
 import { fetchChapter } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
 import { checkAbort } from '../../platform/abort.js';
+import { imageBudget, sleep } from '../../platform/request.js';
 import { createCheckpoint } from '../../platform/checkpoint.js';
 import { createTaskPool, runPool } from '../../platform/task-pool.js';
 import { chapterHtml, parseChapterContent } from './chapter.js';
 import { prepareDescription, prepareSynopsis } from './synopsis.js';
-import { downloadImage, prepareChapterImage, loadBookCover, MIME } from './images.js';
+import { downloadImage, retryImage, prepareChapterImage, loadBookCover, MIME } from './images.js';
 import { CONTENTS, SYNOPSIS, NAVIGATION, tocXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml, stripInvalidXmlCharacters } from './documents.js';
 import { ZipWriter, utf8 } from './zip.js';
 
@@ -25,7 +26,7 @@ function resolveImages({ html, images, css }, imageAssets) {
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, compress = true, signal, onHandoff, gate, counts = {}, fontMode = 'optimize'
+  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, counts = {}, fontMode = 'optimize'
 }) {
   const fonts = chapterFonts(fontMode, signal, counts);
   const runImageTask = createTaskPool(() => imageConcurrency);
@@ -69,19 +70,43 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     const uniqueImages = [];
     const seen = new Set();
     allImages.forEach(im => { if (!seen.has(im.url)) { seen.add(im.url); uniqueImages.push(im); } });
-    const downloadedImages = await runPool(uniqueImages, runImageTask, async im => {
+    const pending = [];
+    let completed = 0;
+    function progress() {
+      if (uniqueImages.length) setProgress(completed, uniqueImages.length, 'images');
+    }
+    async function load(im, retry) {
+      const budget = im.budget ??= imageBudget();
       try {
-        const { blob, extension } = await prepareChapterImage(await downloadImage(im.url, signal), im.url, signal);
-        const href = `images/${im.id}.${extension}`;
-        return { id: im.id, href, type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) };
-      } catch (e) {
+        const image = await downloadImage(im.url, signal, budget);
+        const { blob, extension } = await prepareChapterImage(image, im.url, signal);
+        im.asset = { id: im.id, href: 'images/' + im.id + '.' + extension,
+          type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) };
+      } catch (error) {
         checkAbort(signal);
-        // 保留正文，打包时用失败提示替换这张插图。
+        if (!retry && retryImage(error, budget)) {
+          pending.push(im);
+          return;
+        }
       }
-    }, (done, total) => {
-      if (total) setProgress(done, total, 'images');
-    }, signal);
-    const imgItems = downloadedImages.filter(Boolean);
+      checkAbort(signal);
+      completed++;
+      progress();
+    }
+    progress();
+    await runPool(uniqueImages, runImageTask, im => load(im, false), () => {}, signal);
+    if (pending.length) {
+      // Back off outside the shared cover/illustration pool. Only final
+      // outcomes advance progress and the original asset order is preserved.
+      const recover = createTaskPool(() => Math.min(2, imageConcurrency));
+      pending.sort((a, b) => a.budget.retryAt - b.budget.retryAt);
+      await runPool(pending, recover, async im => {
+        const delay = im.budget.retryAt - Date.now();
+        if (delay > 0) await sleep(delay, signal);
+        await runImageTask(() => load(im, true), signal);
+      }, () => {}, signal);
+    }
+    const imgItems = uniqueImages.map(im => im.asset).filter(Boolean);
     const imageAssets = new Map(imgItems.map(im => [im.id, im]));
 
     setProgress(0, 0, 'cover');
@@ -147,7 +172,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     const description = prepareDescription(descriptionSource, convert);
     zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, { ...book, subjects: [...subjects], description }, documents, resources, Boolean(cover.data))));
 
-    const blob = await zip.generate({ compress, signal, onProgress: (done, total) => setProgress(done, total, 'packingProgress') });
+    const blob = await zip.generate({ compress: true, signal, onProgress: (done, total) => setProgress(done, total, 'packingProgress') });
     checkAbort(signal);
     downloadFile(book.title + '.epub', blob, { signal, onHandoff });
     return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };

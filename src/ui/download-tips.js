@@ -108,7 +108,7 @@ export function createDownloadTips(row, readLocale) {
   }
 
   function fade(from, to, duration, delay = 0) {
-    return animate(label, 'opacity', from, to, { duration, delay, easing: 'ease' }, () => {
+    return animate(label, 'opacity', from, to, { duration, delay, easing: 'ease-in-out' }, () => {
       label.style.opacity = to;
     });
   }
@@ -143,7 +143,7 @@ export function createDownloadTips(row, readLocale) {
       const leads = moving && delta < 0;
       const duration = Math.min(290, 160 + 3.6 * distance);
       const lead = leads ? glide(destination, duration) : undefined;
-      const fadeOut = 90;
+      const fadeOut = 420;
       const delay = leads ? Math.max(0, clearanceTime(distance, duration) - fadeOut) : 0;
       await fade(1, 0, fadeOut, delay);
       if (rotation !== turn) return;
@@ -159,7 +159,7 @@ export function createDownloadTips(row, readLocale) {
         await lead;
         if (rotation !== turn) return;
       }
-      await Promise.all([fade(0, 1, 120), leads ? lead : moving && glide(target, duration)]);
+      await Promise.all([fade(0, 1, fadeOut), leads ? lead : moving && glide(target, duration)]);
     } finally {
       if (rotation === turn) {
         cancelRotation();

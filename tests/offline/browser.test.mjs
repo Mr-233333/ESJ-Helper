@@ -86,6 +86,47 @@ test('O06 Detect traditional, simplified, mixed, Japanese and mapped original te
   assert.deepEqual(results, ['originalTraditional', 'originalSimplified', 'originalMixed', 'originalUnknown',
     'originalUnknown', 'originalTraditional', 'originalUnknown']);
 
+  const selection = await page.evaluate(async () => {
+    const { detectOriginalScript } = await import('/__src/conversion/detect.js');
+    const fetch = window.fetch;
+    const calls = [];
+    const prose = '雲圖測試軟體'.repeat(20);
+    const started = Promise.withResolvers();
+    const excluded = ['<img src="a">', '<span class="my-encrypted-content">' + prose + '</span>',
+      '<div id="oops"><input id="pw"><button>send</button></div>', '雲圖測試'];
+    window.fetch = async (url, options) => {
+      const index = Number(url.split('/').at(-1));
+      calls.push(index);
+      if (index === 200) started.resolve();
+      if (index === 200) return new Promise((_, reject) =>
+        options.signal.addEventListener('abort', () => reject(options.signal.reason)));
+      const body = index === 0 || [102, 106, 107].includes(index) ? prose : excluded[index % 4];
+      return new Response('<div class="forum-content">' + body + '</div>', { status: index === 4 ? 403 : 200 });
+    };
+    const detect = (from, count, signal) => detectOriginalScript(Array.from({ length: count },
+      (_, i) => ({ url: location.origin + '/test/' + (from + i) })), task => task(), signal);
+    try {
+      const onePreface = await detect(0, 17);
+      const again = await detect(0, 17);
+      const supplemented = await detect(100, 9);
+      const short = await detect(102, 1);
+      const controller = new AbortController();
+      const pending = detect(200, 1, controller.signal);
+      await started.promise;
+      controller.abort();
+      const cancelled = await pending.catch(error => error.name);
+      return { onePreface, again, supplemented, short, cancelled, calls };
+    } finally { window.fetch = fetch; }
+  });
+  assert.equal(selection.onePreface, 'originalUnknown');
+  assert.equal(selection.again, 'originalUnknown');
+  assert.equal(selection.supplemented, 'originalTraditional');
+  assert.equal(selection.short, 'originalTraditional');
+  assert.equal(selection.cancelled, 'AbortError');
+  assert.deepEqual(selection.calls.slice(0, 3), [0, 8, 16]);
+  assert.equal(selection.calls.filter(id => id < 100).length, 9);
+  assert.equal(new Set(selection.calls.filter(id => id < 100)).size, 9);
+  assert.equal(selection.calls.filter(id => id === 102).length, 1);
   const states = await page.evaluate(async samples => {
     const { detectMappedText } = await import('/__src/site/mapped-text.js');
     const parser = new DOMParser();
@@ -196,7 +237,7 @@ test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and e
   assert.match(epub.xml('chapter3.xhtml'), /\[图片下载失败\]外鏈圖後的文字。/);
   assert.equal(requests.get('/images/shared.png'), 1);
   assert.deepEqual(await page.evaluate(() => window.fixtureImageRequests),
-    [null, 'bytes=0-4194303'].map(range => ({ url: 'https://art.invalid/fail.png', anonymous: true, range })));
+    [null, 'bytes=0-4194303', null, 'bytes=0-4194303'].map(range => ({ url: 'https://art.invalid/fail.png', anonymous: true, range })));
   assert.equal(new Set(playOrder.map(point => point[0])).size, playOrder.length);
   for (const href of new Set(playOrder.map(point => point[2]))) {
     assert.equal(new Set(playOrder.filter(point => point[2] === href).map(point => point[1])).size, 1);
@@ -265,11 +306,11 @@ test('O15 EPUB metadata cleans XML controls, deduplicates converted tags and hon
 
   await exportField(page, '.esj-close').click();
   await page.evaluate(hash => { location.hash = hash; }, settingsHash);
-  for (const name of ['embedSynopsis', 'embedContents', 'embedTags']) await profile(page).locator(`[name=${name}]`).uncheck();
+  for (const name of ['embedSynopsis', 'embedContents']) await profile(page).locator(`[name=${name}]`).uncheck();
   await page.evaluate(() => { location.hash = ''; });
   await showExport(page);
   const second = await inspectEpub(page, openEpub(await download(page, 'epub')));
-  assert.deepEqual(second.subjects, []);
+  assert.deepEqual(second.subjects, ['冒險', '冒险', '插圖 & 測試']);
   assert.equal(second.contents, null);
   assert.ok(!second.spine.includes('synopsis'));
   assert.ok(!second.manifest.includes('synopsis.xhtml'));
@@ -411,23 +452,24 @@ test('O20 Invalid ranges cannot start a download or its timer, and completed tim
 test('O21 Settings save through reload, and reset can be canceled or confirmed', async t => {
   const { page } = await checkout(t, { candidate: true });
   await page.goto(origin + bookPath + settingsHash);
-  const tags = profile(page).locator('[name=embedTags]');
+  assert.equal(await profile(page).locator('[name=embedTags],[name=compressEpub]').count(), 0);
+  const contents = profile(page).locator('[name=embedContents]');
   const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), preferencesKey);
-  assert.equal(await tags.isChecked(), true);
-  await tags.uncheck();
+  assert.equal(await contents.isChecked(), true);
+  await contents.uncheck();
   await profile(page).locator('[name=chapterConcurrency]').selectOption('6');
   assert.equal((await stored()).chapterConcurrency, 6);
   await page.reload();
-  await profile(page).locator('[name=embedTags]:enabled').waitFor();
-  assert.equal(await tags.isChecked(), false);
+  await profile(page).locator('[name=embedContents]:enabled').waitFor();
+  assert.equal(await contents.isChecked(), false);
   await profile(page).locator('[data-reset-preferences]').click();
   await profile(page).locator('dialog button[value=cancel]').click();
-  assert.equal((await stored()).embedTags, false);
+  assert.equal((await stored()).embedContents, false);
   await profile(page).locator('[data-reset-preferences]').click();
   await profile(page).locator('dialog button[value=reset]').click();
-  assert.equal((await stored()).embedTags, true);
+  assert.equal((await stored()).embedContents, true);
   assert.equal((await stored()).chapterConcurrency, 4);
-  assert.equal(await tags.isChecked(), true);
+  assert.equal(await contents.isChecked(), true);
 });
 
 test('O22 Double initialization mounts one set of controls and the settings route restores page content', async t => {

@@ -1,10 +1,9 @@
 import { checkAbort } from '../../platform/abort.js';
-import { fetchImage, requestExternalImage } from '../../platform/request.js';
+import { fetchImage, imageBudget, imageManager, requestExternalImage, sleep } from '../../platform/request.js';
 import { COVER_IMAGE } from './documents.js';
 
-const IMAGE_TIMEOUT = 15000;
+const IMAGE_TIMEOUT = 90000;
 const MAX_CHAPTER_IMAGE_PIXELS = 5_600_000;
-const COVER_TIMEOUT = 8000; // 单次封面请求的超时时间(毫秒)
 
 export const MIME = {
   jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', svg: 'image/svg+xml'
@@ -16,19 +15,37 @@ const IMAGE_SIGNATURES = {
   gif: [0x47, 0x49, 0x46, 0x38]
 };
 
-export async function downloadImage(absUrl, signal) {
-  try {
-    return await fetchImage(absUrl, { credentials: 'omit', signal }, IMAGE_TIMEOUT);
-  } catch (error) {
-    // 外链图可能允许页面显示，但不允许 fetch 读取图片数据。
-    checkAbort(signal);
-    if (error.name !== 'TypeError') throw error;
-    const url = new URL(absUrl);
-    if (!['http:', 'https:'].includes(url.protocol) || url.origin === location.origin || url.username || url.password) {
-      throw error;
+export async function downloadImage(absUrl, signal, budget = imageBudget(), cover = false) {
+  const url = new URL(absUrl);
+  const external = url.origin !== location.origin;
+  if (!budget.manager) {
+    try {
+      return await fetchImage(absUrl, {
+        credentials: cover && !external ? 'same-origin' : 'omit',
+        referrerPolicy: cover ? 'no-referrer' : undefined, signal
+      }, IMAGE_TIMEOUT, budget);
+    } catch (error) {
+      checkAbort(signal);
+      // A readable CORS response can still conceal Content-Range. Only
+      // change transport for an eligible URL, never bypass an HTTP refusal.
+      const rangeFailed = error.ranged && (error.status === 416 ||
+        ['range', 'body', 'truncated', 'timeout'].includes(error.kind));
+      if (!external || !['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+          (error.kind !== 'network' && !rangeFailed) || !imageManager()) throw error;
+      budget.manager = true;
+      budget.range = false;
     }
-    return requestExternalImage(url.href, IMAGE_TIMEOUT, signal);
   }
+  return requestExternalImage(url.href, IMAGE_TIMEOUT, signal, budget);
+}
+
+export function retryImage(error, budget) {
+  if (!error?.retryable || budget.retryAt || !budget.requests) return false;
+  const delay = Math.max(600, (error.retryAt || 0) - Date.now());
+  if (delay >= budget.remaining) return false;
+  budget.remaining -= delay;
+  budget.retryAt = Date.now() + delay;
+  return true;
 }
 
 function coverCandidates() {
@@ -62,20 +79,6 @@ function coverCandidates() {
     if (/封面|表紙|\bcover\b/i.test(label)) addImage(img);
   });
   return urls;
-}
-
-async function fetchCover(url, signal) {
-  const sameOrigin = new URL(url).origin === location.origin;
-  try {
-    return await fetchImage(url, {
-      credentials: sameOrigin ? 'same-origin' : 'omit',
-      referrerPolicy: 'no-referrer', signal
-    }, COVER_TIMEOUT);
-  } catch (error) {
-    checkAbort(signal);
-    if (sameOrigin || error.ranged) throw error;
-    return requestExternalImage(url, COVER_TIMEOUT, signal);
-  }
 }
 
 async function encodeImage(image, type, width, height, signal) {
@@ -144,12 +147,16 @@ async function coverAsJpeg(blob, signal) {
 export async function loadBookCover(signal) {
   const urls = coverCandidates();
   for (const url of urls) {
-    try {
-      const data = await coverAsJpeg(await fetchCover(url, signal), signal);
-      return { data, status: 'coverIncluded' };
-    } catch (e) {
-      checkAbort(signal);
-      console.warn('[ESJ Zone EPUB] 封面下载或转换失败', url, e);
+    const budget = imageBudget();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const data = await coverAsJpeg(await downloadImage(url, signal, budget, true), signal);
+        return { data, status: 'coverIncluded' };
+      } catch (error) {
+        checkAbort(signal);
+        if (attempt || !retryImage(error, budget)) break;
+        await sleep(budget.retryAt - Date.now(), signal);
+      }
     }
   }
   return { data: null, status: urls.size ? 'coverFailed' : 'coverMissing' };

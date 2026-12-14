@@ -420,6 +420,8 @@ function assertTipTurns({ groups }, language = 0) {
       assert.equal(end.textVisible, 1);
       const old = frames.filter(frame => frame.text === start.text);
       const next = frames.filter(frame => frame.text === end.text);
+      assert.equal(old.at(-1).time, 420);
+      assert.equal(next.at(-1).time, 840);
       assert.ok(old.some(frame => frame.textVisible > 0 && frame.textVisible < 1));
       assert.ok(next.some(frame => frame.textVisible > 0 && frame.textVisible < 1));
       assert.ok(next[0].time - old.at(-1).time <= 5, 'Safe clearance must precede the handoff without a blank hold');

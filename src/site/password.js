@@ -1,5 +1,5 @@
 import { withChapterContext } from './chapter-network.js';
-import { matchesChapter, siteControls, submitInChapter } from './password-frame.js';
+import { matchesChapter, passwordRejected, siteControls, submitInChapter } from './password-frame.js';
 import { checkAbort } from '../platform/abort.js';
 import { CHAPTER_TIMEOUT, readResponse } from '../platform/request.js';
 import { inspectChapter } from './chapter-status.js';
@@ -53,7 +53,11 @@ async function readTarget(url, signal, data) {
     const { state, body } = inspectChapter(page, {
       url, status: response.status, challenge: response.headers.get('cf-mitigated') === 'challenge'
     });
-    if (state === 'locked') return { error: 'stillLocked', lock: body };
+    if (state === 'locked') return {
+      error: data && passwordRejected(body.querySelector('#oops')) ? 'passwordMismatch' : 'stillLocked', lock: body
+    };
+    if (data && (passwordRejected(page.querySelector('.alert-danger, [role=alert]')) ||
+        (body?.textContent.length < 80 && passwordRejected(body)))) return { error: 'passwordMismatch' };
     if (state !== 'readable' || !usableBody(body)) return { error: 'passwordProtocol' };
     return { body };
   });
@@ -74,7 +78,7 @@ async function authorize(url, kind, value, signal) {
       if (!submit || document.hidden) return { error: 'passwordProtocol', manual: true };
       submitted = true;
       const response = await readTarget(url, signal, submit(value));
-      issue = response.lock ? 'passwordMismatch' : response.error;
+      issue = response.error;
     }
   } catch {
     checkAbort(signal);
@@ -86,10 +90,10 @@ async function authorize(url, kind, value, signal) {
   try {
     const verified = await readTarget(url, signal);
     if (verified.body) return { body: verified.body, submitted: submitted && !issue };
-    if (verified.lock && (!issue || issue === 'passwordMismatch')) {
+    if (verified.lock && (!issue || issue === 'passwordMismatch' || issue === 'stillLocked')) {
       return { error: issue || verified.error, lock: verified.lock };
     }
-    return { error: issue === 'passwordNetwork' ? issue : verified.error, manual: true };
+    return { error: issue === 'passwordNetwork' || issue === 'passwordProtocol' ? issue : verified.error, manual: true };
   } catch {
     checkAbort(signal);
     return { error: 'passwordNetwork', manual: true };

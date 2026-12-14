@@ -12,6 +12,16 @@ export function matchesChapter(page, url) {
   return true;
 }
 
+export function passwordRejected(node) {
+  if (!node) return false;
+  const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  let notice = '';
+  for (let part = walker.nextNode(); part && notice.length < 256; part = walker.nextNode()) {
+    if (!part.parentElement.closest('script, style, template, [hidden]')) notice += part.data.slice(0, 256);
+  }
+  return /密[碼码](?:不正確|不正确|錯誤|错误|有[誤误]|未通[過过])|(?:incorrect|wrong) password|password incorrect/i.test(notice);
+}
+
 export function siteControls(body) {
   if (body.querySelectorAll('#pw').length !== 1 || body.querySelectorAll('button.btn-send-pw').length !== 1) return;
   const input = body.querySelector('input#pw');
@@ -72,7 +82,9 @@ export function submitInChapter(url, value, signal) {
         observer = new MutationObserver(records => {
           if (!page.querySelector('.forum-content #oops') || !field.isConnected ||
               records.some(record => record.target.parentElement?.closest(errorSelector) ||
-                [...record.addedNodes].some(node => node.matches?.(errorSelector) || node.querySelector?.(errorSelector)))) finish();
+                [...record.addedNodes].some(node => node.matches?.(errorSelector) || node.querySelector?.(errorSelector)))) {
+            finish(passwordRejected(page.querySelector(errorSelector)) ? 'passwordMismatch' : undefined);
+          }
         });
         observer.observe(page.body, { childList: true, subtree: true, characterData: true });
         field.value = value;

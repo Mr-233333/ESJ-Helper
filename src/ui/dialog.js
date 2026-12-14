@@ -129,13 +129,11 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   }
 
   function detectRangeScript({ start, end }, signal) {
-    // 只抽取选区的首章、中间一章和末章。
-    const indices = new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
-    return detectOriginalScript(Array.from(indices, index => catalog.chapters[index]), runChapterTask, signal);
+    return detectOriginalScript(catalog.chapters.slice(start - 1, end), runChapterTask, signal);
   }
 
   function detectSelectedRange() {
-    stopRangeDetection(false);
+    stopRangeDetection();
     const request = detectionRequest;
     const range = readRange();
     if (!range) {
@@ -515,10 +513,9 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         : await exportEpub(selection, { ...exportBook, source: bookInfo.source }, convert, setProgress, {
           contentsLanguage,
           embedContents: preferences.embedContents,
-          compress: preferences.compressEpub,
           synopsis: preferences.embedSynopsis ? bookInfo.synopsis : null,
           descriptionSource: bookInfo.descriptionSource,
-          tags: preferences.embedTags ? bookInfo.tags : [],
+          tags: bookInfo.tags,
           runChapterTask,
           imageConcurrency: preferences.imageConcurrency,
           signal, onHandoff, gate, counts, fontMode: preferences.fontMode

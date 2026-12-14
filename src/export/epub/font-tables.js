@@ -88,7 +88,7 @@ export function glyphLookup(cmap, glyphCount) {
       if (offset && !glyph) return false;
       glyph = (glyph + u16(p - 2 * count)) & 65535;
     } else glyph = u32(24 + lo * 12) + (format === 12 ? code - start : 0);
-    requireFont(glyph > 0 && glyph < glyphCount);
-    return true;
+    requireFont(glyph < glyphCount);
+    return glyph !== 0;
   };
 }

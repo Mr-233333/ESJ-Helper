@@ -34,11 +34,12 @@ export function passwordPanel(dialog, signal, text, number, begin) {
       return new Promise((resolve, reject) => {
         checkAbort(signal);
         release();
-        const end = begin();
+        const end = begin(panel.hasAttribute('data-expanded') ? message : undefined);
         panel.querySelector('small').textContent = text('lockTitle', number(ch), ch.title);
-        message.textContent = error ? text(error) : '';
-        link.hidden = !native;
-        slot.parentElement.hidden = native;
+        message.textContent = error ? text(error) : native ? text('manualOnly') : '';
+        panel.toggleAttribute('data-manual', native);
+        link.toggleAttribute('inert', !native);
+        slot.parentElement.toggleAttribute('inert', native);
         let input;
         if (native) link.href = ch.url;
         else {
@@ -50,7 +51,20 @@ export function passwordPanel(dialog, signal, text, number, begin) {
           input.spellcheck = false;
           input.dataset.aria = 'password';
           input.setAttribute('aria-label', text('password'));
+          input.setAttribute('aria-describedby', message.id);
           slot.append(input);
+          if (error === 'passwordMismatch') {
+            // Establish the initial border before transitioning the new, empty input.
+            getComputedStyle(input).borderColor;
+            input.setAttribute('aria-invalid', 'true');
+          }
+          input.oninput = () => {
+            if (!message.textContent) return;
+            const done = begin(message);
+            input.removeAttribute('aria-invalid');
+            message.textContent = '';
+            done();
+          };
         }
         function label(node, key) {
           node.dataset.text = key;
@@ -58,6 +72,7 @@ export function passwordPanel(dialog, signal, text, number, begin) {
         }
         label(panel.querySelector('label'), native ? 'nativeTitle' : 'passwordRequired');
         label(panel.querySelector('label span'), native ? 'skipAll' : 'reuse');
+        label(confirm, native ? 'continueUnlocked' : 'confirm');
         label(show, 'showPassword');
         show.disabled = native;
         reuse.checked = confirm.disabled = reuse.disabled = skip.disabled = false;
@@ -67,7 +82,7 @@ export function passwordPanel(dialog, signal, text, number, begin) {
         function finish(value) {
           signal.removeEventListener('abort', abort);
           show.onclick = skip.onclick = confirm.onclick = null;
-          if (input) input.onkeydown = null;
+          if (input) input.onkeydown = input.oninput = null;
           release();
           if (signal.aborted) reject(signal.reason);
           else resolve({ value, reuse: reuse.checked, recheck: native && value === null });
@@ -82,7 +97,10 @@ export function passwordPanel(dialog, signal, text, number, begin) {
           if (native) finish(null);
           else if (input.value) finish(input.value);
           else {
+            const done = begin(message);
             message.textContent = text('passwordRequired');
+            input.setAttribute('aria-invalid', 'true');
+            done();
             input.focus();
           }
         };

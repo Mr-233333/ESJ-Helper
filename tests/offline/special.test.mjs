@@ -166,7 +166,8 @@ test('O35 Password queue pauses dispatch, verifies reuse once, recovers and coun
       phases.push(await exportField(page, '.esj-status').textContent());
       submitted.push(index);
       if (value === String(index)) authorized.add(index);
-      return respond(route, value === String(index) ? (index ? text : mapped('ttf')) : formLock);
+      return respond(route, value === String(index) ? (index ? text : mapped('ttf')) :
+        formLock.replace('<form', '<strong>密碼錯誤</strong><form'));
     }
     requested.push(index);
     if (authorized.has(index)) return respond(route, index ? text : mapped('ttf'));
@@ -191,10 +192,16 @@ test('O35 Password queue pauses dispatch, verifies reuse once, recovers and coun
   await password.fill('x');
   await password.press('Enter');
   await waitFor(page, '.esj-password [role=alert]:has-text("未通")');
+  assert.match(await exportField(page, '[role=alert]').textContent(), /密[碼码]未通[過过]，[請请]重[試试]/);
+  assert.equal(await password.getAttribute('aria-invalid'), 'true');
+  assert.equal(await exportField(page, '[data-visit]').isVisible(), false);
+  assert.equal(await exportField(page, '[data-text=passwordContext]').count(), 0);
   assert.deepEqual(submitted, [first]);
   assert.ok(requested.every(i => i < 2), 'A new chapter started during a lock');
   await exportField(page, '.esj-password input[type=checkbox]').check();
   await password.fill(String(first));
+  assert.equal(await password.getAttribute('aria-invalid'), null);
+  assert.equal(await exportField(page, '[role=alert]').textContent(), '');
   await exportField(page, '[data-confirm]').evaluate(button => { button.click(); button.click(); });
   await waitFor(page, '.esj-password small:has-text("合成章 ' + (2 - first) + '")');
   assert.deepEqual(submitted, [first, first, 1 - first]);
@@ -259,6 +266,9 @@ test('O36 Native unlock uses an explicit same-chapter recheck, rejects false suc
   await waitFor(page, '[data-visit]');
   assert.equal(await exportField(page, '[data-visit]').getAttribute('href'), origin + '/forum/9001/200.html');
   assert.equal(await exportField(page, '#esj-secret').isVisible(), false);
+  assert.match(await exportField(page, '[data-confirm]').textContent(), /已解[鎖锁]，繼續|已解锁，继续/);
+  assert.equal(await exportField(page, '[data-visit]').evaluate(el => getComputedStyle(el).textDecorationLine), 'none');
+  assert.equal(await exportField(page, '[data-visit] svg').count(), 1);
   rechecking = true;
   await exportField(page, '[data-confirm]').click();
   await waitFor(page, '[role=alert]:has-text("解")');
@@ -408,11 +418,12 @@ test('O38 Independent rereads reject shared-context crossovers in TXT and EPUB, 
 });
 
 test('O39 In-flight sampling, retries and lock ownership drain independently, cancel and recover manually', async t => {
-  let testing = false, blocked = false, manual = false;
+  let testing = false, blocked = false, manual = false, network = false;
   const page = await setup(t, [buttonLock], {}, async (route, index) => {
     if (!testing) return;
     if (route.request().isNavigationRequest()) return respond(route, blocked ? '<title>Just a moment...</title>' :
       buttonLock.replace('async () => {', 'async () => { window.clicked = true; return;'));
+    if (network) { await route.abort('failed'); return true; }
     if (manual) return respond(route, manual);
   });
   // Hold a real language sample open, put a failed chapter into retry, then
@@ -477,6 +488,14 @@ test('O39 In-flight sampling, retries and lock ownership drain independently, ca
   await enter();
   await waitFor(page, '[data-visit]');
   assert.equal(await exportField(page, '#esj-secret').count(), 0);
+  assert.doesNotMatch(await exportField(page, '[role=alert]').textContent(), /未通/);
+  assert.ok(await exportField(page, '.esj-password[data-manual]').isVisible());
+  network = true;
+  await exportField(page, '[data-confirm]').click();
+  await waitFor(page, '[data-confirm]:enabled');
+  assert.match(await exportField(page, '[role=alert]').textContent(), /網路|网络/);
+  assert.equal(await exportField(page, '#esj-secret').count(), 0);
+  network = false;
   manual = '<link rel="canonical" href="/forum/9001/201.html">' + chapter('<p>錯章</p>');
   await exportField(page, '[data-confirm]').click();
   await waitFor(page, '[data-confirm]:enabled');
@@ -638,6 +657,8 @@ test('O41 Animated completion, cancellation, interruption and secret-free return
   await waitFor(page, '#esj-secret');
   assert.equal(await field('#esj-secret').inputValue(), '');
   assert.ok(await field('[role=alert]').textContent());
+  assert.equal(await field('.esj-status-row').evaluate(el => el.getAnimations().length), 0);
+  assert.equal(await field('#esj-secret').getAttribute('aria-invalid'), null);
   await field('[data-cancel-download]').evaluate(button => button.click());
   await waitFor(page, '[data-return-download]');
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -692,7 +713,7 @@ test('O54 EPUB preserves root, inherited and nested mappings, drops only carrier
 
 // Reassign the three singleton format-4 segments of the CC0 fixture.
 // Keep the original glyphs, recomputing the table and sfnt checksums.
-function remap(chars) {
+function remap(chars, zero = false) {
   const bytes = Buffer.from(shapes.ttf, 'base64');
   const { cmap, head } = tables(bytes);
   const sum = buffer => {
@@ -704,7 +725,8 @@ function remap(chars) {
   for (const [i, char] of [...chars].sort().entries()) {
     const code = char.codePointAt(0);
     cmap.writeUInt16BE(code, base + 14 + i * 2);
-    cmap.writeUInt16BE(code, base + 24 + i * 2);
+    // Extend the first glyph's segment back one code point to map .notdef.
+    cmap.writeUInt16BE(zero && char === chars[0] ? code - 1 : code, base + 24 + i * 2);
     cmap.writeUInt16BE((chars.indexOf(char) + 1 - code) & 65535, base + 32 + i * 2);
   }
   bytes.writeUInt32BE(sum(cmap), bytes.indexOf('cmap') + 4);
@@ -753,13 +775,17 @@ async function checkGlyphs(browser, epub) {
 }
 
 test('O56 Original code points and per-node fallback survive conversion and EPUB serialization', async t => {
-  const font = remap('夥伙雲');
+  const font = remap('夥伙雲', true);
+  const { glyphLookup } = await import('../../src/export/epub/font-tables.js');
+  const { cmap } = tables(Buffer.from(font));
+  assert.equal(glyphLookup(cmap, 4)('夤'.codePointAt(0)), false);
+  assert.throws(() => glyphLookup(cmap, 3)('雲'.codePointAt(0)));
   const face = '@font-face{font-family:"2";src:url("data:font/ttf;base64,' + font.toString('base64') + '")}';
   const css = face + 'body{font-family:"2",sans-serif}';
   const sheet = '<link rel="stylesheet" href="' + sheetUrl(css) + '">';
   const local = '<span style="font-family:\'2\',\'Fixture Local\',serif">杀遲。</span>';
   const entries = [
-    sheet + chapter('<p>夥雲远' + local + '</p><img src="/images/shared.png" alt="art">'),
+    sheet + chapter('<p>夥雲远夤' + local + '</p><img src="/images/shared.png" alt="art">'),
     chapter(carrier(face + '.forum-content{font-family:"2",serif}') + '<p>伙慮</p>'),
     chapter('<p>雲图</p>'),
     sheet + chapter('<p>雲\u{f0000}</p>'),
@@ -777,7 +803,6 @@ test('O56 Original code points and per-node fallback survive conversion and EPUB
     live.className = 'forum-content';
     live.textContent = '伙云远';
     document.body.append(live);
-    document.cookie = 'targetEncodingwwwesjzonecc2=1;path=/';
     const cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
     window.writes = 0;
     Object.defineProperty(document, 'cookie', { get: cookie.get, set() { window.writes++; } });
@@ -787,18 +812,24 @@ test('O56 Original code points and per-node fallback survive conversion and EPUB
     ['1', 'simplified', 'opencc', '云图'], ['2', 'traditional', 'opencc', '雲圖']
   ]) {
     await returnToDownloadSettings(page);
+    const cookieValue = ['0', '2', '1'][Number(lang)];
+    await page.context().addCookies([{ name: 'targetEncodingwwwesjzonecc2', value: cookieValue, url: origin }]);
+    const cookies = await page.context().cookies();
+    assert.equal(cookies.find(c => c.name === 'targetEncodingwwwesjzonecc2').value, cookieValue);
     await page.evaluate(id => {
       for (const control of document.querySelectorAll('.trans')) control.classList.toggle('active', control.dataset.encode === id);
     }, lang);
     await exportField(page, '[name=script]').selectOption(script);
     if (engine) await exportField(page, '[name=engine][value=' + engine + ']').check();
+    if (engine === 'opencc') await exportField(page, '[name=idioms]').check();
     reads.length = 0;
     const epub = engine ? openEpub(await download(page, 'epub')) : await fontEpub(t, page);
-    assert.deepEqual(diagnostics.splice(0), ['[ESJ EPUB] cmap 普通字符回退次数 5']);
+    assert.deepEqual(await page.context().cookies(), cookies);
+    assert.deepEqual(diagnostics.splice(0), ['[ESJ EPUB] cmap 普通字符回退次数 6']);
     assert.deepEqual(reads.sort(), entries.map((_, i) => [i, '']));
     assert.deepEqual(await page.evaluate(() => [window.writes, document.querySelector('.trans.active').dataset.encode]), [0, lang]);
     const xml = epub.xml('chapter1.xhtml');
-    assert.match(xml, /夥雲远<span [^>]+>杀遲。<\/span>/);
+    assert.match(xml, /夥雲远夤<span [^>]+>杀遲。<\/span>/);
     assert.match(xml, /\.chapter\{font-family:font1, sans-serif !important/);
     assert.match(epub.xml('chapter2.xhtml'), /font-family:font1, serif !important.*[\s\S]*伙慮/);
     assert.ok(epub.xml('chapter3.xhtml').includes(ordinary));
@@ -851,4 +882,60 @@ test('O57 A ranged illustration occupies one task, progress unit and EPUB entry'
   assert.ok(epub.xml('package.opf').includes('href="' + href + '" media-type="image/svg+xml"'));
   assert.ok(epub.entry('OEBPS/' + href).equals(bytes));
   assert.match(await result(page, 'artwork'), /插[图圖] 2 [张張]/);
+
+  // The failed images must wait for all first attempts, share the original
+  // progress denominator and leave only permanent failures as placeholders.
+  const names = ['slow', 'busy', 'slow', 'always', 'gone', 'truncated', 'bad', 'ok'];
+  const recovery = await setup(t, [chapter('<p>插圖</p>' +
+    names.map(name => '<img alt="' + name + '" src="/retry/' + name + '.png">').join(''))],
+    { imageConcurrency: 4, embedSynopsis: false });
+  await recovery.evaluate(async () => {
+    const fetch = window.fetch;
+    const png = await (await fetch('/images/shared.png')).blob();
+    const root = document.querySelector('#esj-download-panel').shadowRoot;
+    const track = root.querySelector('[role=progressbar]');
+    const report = window.recovery = { calls: {}, progress: [], peak: 0, second: [] };
+    let active = 0;
+    const write = track.setAttribute.bind(track);
+    track.setAttribute = (name, value) => {
+      write(name, value);
+      if (name === 'aria-valuenow' && /插[圖图]/.test(root.querySelector('.esj-status').textContent)) {
+        report.progress.push([Number(value), Number(track.getAttribute('aria-valuemax'))]);
+      }
+    };
+    window.fetch = async (url, options) => {
+      const key = /\/(?:retry|images)\/(\w+)\.png$/.exec(url)?.[1];
+      if (!key) return fetch(url, options);
+      const count = report.calls[key] = (report.calls[key] ?? 0) + 1;
+      if (count > 1 && key !== 'cover') {
+        report.second.push([key, Object.keys(report.calls).length, Number(track.getAttribute('aria-valuenow'))]);
+        report.peak = Math.max(report.peak, ++active);
+        await new Promise(resolve => setTimeout(resolve, 40));
+        active--;
+      }
+      if (key === 'gone') return new Response('', { status: 410 });
+      if (key === 'bad') return new Response('bad', { headers: { 'Content-Type': 'image/png' } });
+      if (key === 'always' || (key === 'cover' && count === 1)) return new Response('', { status: 503 });
+      if (count === 1) {
+        if (key === 'slow') throw new TypeError('network');
+        if (key === 'busy') return new Response('', { status: 429, headers: { 'Retry-After': '1' } });
+        if (key === 'truncated') return new Response('short', { headers: { 'Content-Length': '32' } });
+      }
+      return new Response(png);
+    };
+  });
+  const recovered = openEpub(await download(recovery, 'epub'));
+  const report = await recovery.evaluate(() => window.recovery);
+  assert.deepEqual(report.calls, { cover: 2, slow: 2, busy: 2, always: 2, gone: 1, truncated: 2, bad: 1, ok: 1 });
+  assert.ok(report.peak > 0 && report.peak <= 2);
+  assert.ok(report.second.every(([, count, done]) => count === 8 && done >= 3 && done < 7));
+  assert.deepEqual(report.progress[0], [0, 7]);
+  assert.deepEqual(report.progress.at(-1), [7, 7]);
+  assert.ok(report.progress.every(([done, total], i) => total === 7 && (!i || done > report.progress[i - 1][0])));
+  const xml = recovered.xml('chapter1.xhtml');
+  assert.equal(xml.split('[图片下载失败]').length - 1, 3);
+  assert.equal(xml.match(/images\/img1\.png/g).length, 2);
+  assert.equal(recovered.entries.filter(path => path.endsWith('.png')).length, 4);
+  assert.ok(recovered.entries.includes('OEBPS/images/cover.jpg'));
+  assert.match(await result(recovery, 'artwork'), /插[图圖] 4 [张張].*失[败敗] 3 [张張]/);
 });

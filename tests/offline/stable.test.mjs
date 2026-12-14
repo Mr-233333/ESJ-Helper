@@ -42,7 +42,7 @@ test('SP01 ' + stableOfflineCases.SP01, async t => {
   assert.equal(await page.locator('#esj-download-trigger').count(), 1);
   assert(await settings.locator('[name=embedSynopsis]').isChecked());
   assert(await settings.locator('[name=embedContents]').isChecked());
-  assert(await settings.locator('[name=embedTags]').isChecked());
+  assert.equal(await settings.locator('[name=embedTags],[name=compressEpub]').count(), 0);
   assert.equal(await settings.locator('[name=hideComments]').isChecked(), false);
   const update = settings.locator('[data-check-updates]');
   const link = settings.locator('[data-update-link]');
