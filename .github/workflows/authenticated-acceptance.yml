@@ -1,0 +1,26 @@
+name: Trusted authenticated acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      level:
+        type: choice
+        options: [alpha, beta, stable-drill, stable]
+        required: true
+      source:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      digest:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  registration:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo 'Registration only. No credentials or execution on this branch.'
