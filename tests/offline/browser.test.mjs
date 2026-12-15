@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Converter } from 'opencc-js';
+import { chapterProjections, inspectOnlineQuality } from '../../scripts/acceptance/file-quality.mjs';
 import { readBomTxt } from '../../scripts/acceptance/download-files.mjs';
 import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { after, before, test } from 'node:test';
@@ -313,7 +315,50 @@ test('O10 TXT candidate download matches the complete golden text and UTF-8 BOM'
   const { page } = await checkout(t, { candidate: true });
   await openExport(page);
   const text = await readBomTxt(await download(page, 'txt'));
-  assert.equal(text, (await golden('book.txt')).slice(0, -1));
+  const html = await Promise.all(['mixed-blocks', 'no-paragraphs'].map(name =>
+    readFile(new URL('./fixtures/' + name + '.html.txt', import.meta.url), 'utf8')));
+  const { page: mixed } = await checkout(t, { candidate: true, respond: async (route, url) => {
+    const index = [chapterPath(101), chapterPath(102)].indexOf(url.pathname);
+    if (index < 0) return false;
+    await route.fulfill({ contentType: 'text/html; charset=utf-8', body: html[index] });
+    return true;
+  } });
+  await openExport(mixed);
+  await exportField(mixed, '[name=end]').fill('2');
+  const file = await download(mixed, 'txt');
+  const original = await readBomTxt(file);
+  const source = origin + bookPath;
+  const titles = ['第一章：雲端', '第二章：橋樑'];
+  const book = { title: '測試書：雲端地圖', author: '測試作者' };
+  const header = [book.title, '作者：' + book.author, '共 2 章', '来源：' + source, '='.repeat(40)].join('\n');
+  const bodies = [
+    ['開頭文字', '第一段粗體\n第二行[图]圖後文字。', '[图]', '並列文字', '內層文字', '內層段落。',
+      '尾部文字', 'A B C\n\n😀字(zi)', '末段。', '結尾文字'].join('\n\n'),
+    '根文字\n\n第一塊\n換行\n\n[图]\n\n第二塊行內。',
+  ];
+  const expected = header + '\n\n' + titles.map((title, i) => title + '\n\n' + bodies[i]).join('\n\n\n');
+  assert.deepEqual({ text, original }, { text: (await golden('book.txt')).slice(0, -1), original: expected });
+
+  await mixed.evaluate(async () => {
+    window.__esjInspectChapter = (await import('/__src/site/chapter-status.js')).inspectChapter;
+  });
+  const sources = await mixed.evaluate(chapterProjections, {
+    chapters: html.map((html, i) => ({ html, source: true, url: origin + chapterPath(101 + i) })),
+  });
+  assert.deepEqual(sources.chapters.map(ch => ch.txt), bodies);
+  const check = (txt, path = file, profile) => inspectOnlineQuality(null, (id, name, run) => run({}), {
+    txt: path, profile, parsed: { txt }, selection: { count: 2 }, reference: { source, titles }, prepared: { book, sources },
+  });
+  await check(original);
+  for (const omission of ['尾部文字', '\n\n[图]\n\n']) {
+    await assert.rejects(check(original.replace(omission, '')), /TXT differs from the complete/);
+  }
+  await setScript(mixed, 'simplified', 'opencc', true);
+  const convertedFile = await download(mixed, 'txt');
+  const converted = await readBomTxt(convertedFile);
+  await check(converted, convertedFile, { convert: Converter({ from: 'twp', to: 'cn' }) });
+  assert.ok(converted.includes('作者：' + book.author));
+  assert.match(converted, /开头文字/);
 });
 
 test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and expected metadata', async t => {
@@ -893,7 +938,9 @@ test('O53 Static font carriers, ambiguous bindings and late body styles protect 
     }
     return { ...states, executed: Boolean(window.carrierRan) };
   }, bindingSamples);
-  assert.deepEqual(states, { template: 'mapped', plain: 'normal', interpolation: 'uncertain', concatenation: 'uncertain',
+  assert.deepEqual(states, { template: 'mapped', alerts: 'mapped', startOnly: 'mapped', endOnly: 'mapped',
+    noAlerts: 'mapped', dynamic: 'uncertain', extra: 'uncertain', wrongParent: 'uncertain', substitution: 'uncertain',
+    joined: 'uncertain', damagedAlerts: 'uncertain', conflictAlerts: 'uncertain', plain: 'normal', interpolation: 'uncertain', concatenation: 'uncertain',
     expressionTemplate: 'uncertain', damagedTemplate: 'uncertain', conflictTemplate: 'uncertain', carrier: 'mapped', sibling: 'mapped', raw: 'mapped', missing: 'uncertain', broken: 'uncertain', conflict: 'uncertain',
     ordinary: 'normal', privateUse: 'normal', expression: 'uncertain', ttf: 'mapped', woff: 'mapped',
     woff2: 'mapped', executed: false });

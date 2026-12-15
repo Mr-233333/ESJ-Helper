@@ -30,7 +30,7 @@ export const downloadCases = {
 
 export const qualityCases = {
   Q01: 'Offline EPUB passes official conformance validation',
-  Q02: 'Online TXT matches the original source and paragraph layout',
+  Q02: 'Online TXT matches complete source bodies, line breaks and image positions',
   Q03: 'Online EPUB metadata, navigation and resource graph match the source',
   Q04: 'Online EPUB chapter layouts and complete converted text match the source',
   Q05: 'Online EPUB passes official conformance validation',

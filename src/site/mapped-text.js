@@ -116,13 +116,13 @@ function carrierCss(node) {
     if (!/^on(?:error|load)$/.test(attr.name)) continue;
     if (value.includes('`') && /@font-face\b|EncryptedFont|data:text\/css/i.test(value)) {
       // The observed handler creates one style element in a parent-class guard.
-      // Reject other statements, substitutions and escapes before parsing CSS.
+      // Only the two observed literal notices are optional. Never evaluate the handler.
       if (value.length > 7 * 1024 * 1024 || value.includes('${') || value.includes('\\')) return '';
       const parts = value.split('`', 4);
       if (parts.length !== 3 || !/^\s*@font-face\b/i.test(parts[1])) return '';
-      const guarded = /^if\s*\(\s*this\.parentNode\.parentNode\.className\s*===\s*'([^']+)'\s*\)\s*\{\s*var\s+style\s*=\s*document\.createElement\('style'\);\s*style\.innerHTML\s*=\s*$/.exec(parts[0]);
+      const guarded = /^if\s*\(\s*this\.parentNode\.parentNode\.className\s*===\s*'([^']+)'\s*\)\s*\{\s*(?:alert\('解密中\.\.\.'\);\s*)?var\s+style\s*=\s*document\.createElement\('style'\);\s*style\.innerHTML\s*=\s*$/.exec(parts[0]);
       if (!guarded || guarded[1] !== node.parentElement?.parentElement?.className ||
-          !/^\s*;\s*document\.head\.appendChild\(style\);\s*this\.parentNode\.removeChild\(this\);\s*\}$/.test(parts[2])) return '';
+          !/^\s*;\s*document\.head\.appendChild\(style\);\s*(?:alert\('解密成功！'\);\s*)?this\.parentNode\.removeChild\(this\);\s*\}$/.test(parts[2])) return '';
       return parts[1];
     }
     const literal = /(?:^|;)\s*(?:\w+\.)*(?:href|textContent|innerHTML|cssText)\s*=\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*(?:;|$)/gi;

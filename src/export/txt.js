@@ -5,22 +5,50 @@ import { detectMappedText } from '../site/mapped-text.js';
 import { downloadFile } from '../platform/download.js';
 import { runPool } from '../platform/task-pool.js';
 
-// 提取纯文本（TXT 用）
+// Walk the detached body in reading order. A block ends the current run on
+// both entry and exit, including when its parent also has direct text.
+const blocks = 'p,div,section,article,aside,header,footer,main,nav,figure,figcaption,hr,blockquote,pre,ol,ul,li,dl,dt,dd,table,tr,td,th,h1,h2,h3,h4,h5,h6';
 async function parseText(el, convert, signal) {
   const chunks = [];
   const checkpoint = createCheckpoint(signal);
-  const paragraphs = el.querySelectorAll('p');
-  for (const paragraph of paragraphs.length ? paragraphs : [el]) {
-    const clone = paragraph.cloneNode(true);
-    clone.querySelectorAll('script,style,noscript,template,form,[hidden]').forEach(node => node.remove());
-    clone.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
-    clone.querySelectorAll('img').forEach(img => img.replaceWith('[图]'));
-    const t = clone.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
-    chunks.push(t);
+  let run = '';
+  function flush() {
+    const text = run.trim();
+    if (text) chunks.push(text);
+    run = '';
+  }
+  let node = el.firstChild;
+  while (node) {
     const pause = checkpoint();
     if (pause) await pause;
+    if (node.nodeType === 3) {
+      let value = node.data.replace(/\u00a0/g, ' ');
+      if (value.includes('\n') && !node.parentElement.closest('pre')) {
+        // Ignore source indentation after a real line break. Between inline
+        // elements a formatting newline still separates words.
+        if (run.endsWith('\n')) value = value.replace(/^[ \t]*\n[ \t\r\n]*/, '');
+        value = value.replace(/[ \t\r\n]+/g, s => s.includes('\n') ? ' ' : s);
+      }
+      run += value;
+    } else if (node.nodeType === 1 && !node.matches('script,style,noscript,template,form,button,textarea,select,[hidden]')) {
+      if (node.matches(blocks)) flush();
+      if (node.localName === 'br') run += '\n';
+      else if (node.localName === 'img') {
+        if (['src', 'data-src', 'data-original'].some(name => node.getAttribute(name)?.trim())) run += '[图]';
+      } else if (node.firstChild) {
+        node = node.firstChild;
+        continue;
+      }
+    }
+    while (node !== el && !node.nextSibling) {
+      node = node.parentNode;
+      if (node.matches(blocks)) flush();
+    }
+    if (node === el) break;
+    node = node.nextSibling;
   }
-  const text = chunks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  flush();
+  const text = chunks.join('\n\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
   return convert ? convert(text) : text;
 }
 

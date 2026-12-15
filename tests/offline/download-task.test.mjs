@@ -516,10 +516,18 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   } });
   const files = trackDownloads(page);
   await page.addInitScript(mockWakeLock);
-  await page.addInitScript(() => { Math.random = () => 0; });
+  await page.addInitScript(() => {
+    Math.random = () => 0;
+    // Desktop viewport and UA with Android client hints.
+    Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Android' } });
+  });
   await page.goto(origin + bookPath);
   await page.locator('#esj-download-trigger').focus();
   await showExport(page);
+  assert.deepEqual(await exportField(page, 'select[name=script]').evaluate(el => {
+    const css = getComputedStyle(el);
+    return [css.appearance, css.height, css.paddingRight, css.backgroundPositionX];
+  }), ['none', '42px', '34px', 'calc(100% - 17px), calc(100% - 12px)']);
   const activeControl = () => exportField(page, 'dialog').evaluate(node => {
     const active = node.getRootNode().activeElement;
     return active?.id || active?.className || active?.value;
@@ -640,7 +648,13 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await exportField(page, '.esj-tip[data-animating]').waitFor({ state: 'detached' });
   const reducedStyle = await capsule.getAttribute('style');
-  await page.clock.runFor(6200);
+  await page.clock.runFor(2100);
+  assert.equal(await page.evaluate(() => wake.calls.length), 3);
+  await page.evaluate(() => wake.current.release());
+  await page.clock.runFor(1000);
+  assert.equal(await page.evaluate(() => wake.calls.length), 3, 'no immediate retry on a second revocation');
+  await page.clock.runFor(3100);
+  assert.equal(await page.evaluate(() => wake.calls.length), 4);
   assert.equal(await capsule.getAttribute('style'), reducedStyle);
   assert.notEqual(await tip.textContent(), downloadTips[tipIndex][1] + '…');
   assert.equal(await tip.evaluate(node => getComputedStyle(node).animationName), 'none');
@@ -650,7 +664,7 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  assert.deepEqual(await page.evaluate(() => wake.released), [1, 2, 3]);
+  assert.deepEqual(await page.evaluate(() => wake.released), [1, 2, 3, 4]);
   const paused = await tip.textContent();
   await page.clock.runFor(6200);
   assert.equal(await tip.textContent(), paused);
@@ -676,14 +690,14 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   assert.equal(await exportField(page, '[name=end]').inputValue(), '1');
   assert.equal(await exportField(page, '[name=title]').isEnabled(), true);
   assert.equal(await exportField(page, '[role=timer]').isHidden(), true);
-  assert.deepEqual(await page.evaluate(() => wake.released), [1, 2, 3, 4]);
+  assert.deepEqual(await page.evaluate(() => wake.released), [1, 2, 3, 4, 5]);
   await page.evaluate(() => { wake.deny = true; });
   hold = false;
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await download(page, 'txt');
   assert.match(await status(page).textContent(), /^TXT 已[匯导]出/);
   assert.equal(files.length, 1);
-  assert.deepEqual(await page.evaluate(() => wake.calls), Array(5).fill('screen'));
+  assert.deepEqual(await page.evaluate(() => wake.calls), Array(6).fill('screen'));
   const completedStyle = await capsule.getAttribute('style');
   await page.clock.runFor(800);
   assert.equal(await capsule.getAttribute('style'), completedStyle);

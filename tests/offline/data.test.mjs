@@ -22,7 +22,8 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
   const group = root.locator('[data-option-group]');
   const mode = key => root.locator('[name=exportMode][value=' + key + ']').check();
   await root.locator('[name=fontMode]:enabled').first().waitFor();
-  for (const width of [1100, 320]) {
+  for (const width of [1100, 768, 320]) {
+    await page.emulateMedia({ colorScheme: width === 768 ? 'dark' : 'light' });
     await page.setViewportSize({ width, height: 780 });
     const lines = await root.locator('.esj-embed-options').evaluateAll(groups => groups.map(node => {
       const css = getComputedStyle(node);
@@ -32,6 +33,19 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
         css.borderBottomWidth, css.borderBottomColor];
     }));
     assert.deepEqual(lines, Array(3).fill([16, 12, '1px', 'rgb(225, 231, 236)']));
+    const type = await root.evaluate(node => {
+      const fields = node.querySelectorAll('[data-preference-fields]');
+      const styles = selector => [...fields].flatMap(field =>
+        [...field.querySelectorAll(selector)].map(el => getComputedStyle(el)));
+      return [
+        styles('legend, strong').every(css => css.fontWeight === '700' && css.fontFamily.includes('PingFang') &&
+          css.fontFamily.includes('Noto Sans CJK') && css.fontSynthesis.includes('weight')),
+        styles('small, label, .esj-setting-hint, select').every(css => css.fontWeight === '400'),
+        getComputedStyle(node.querySelector('.esj-setting-row small')).marginTop,
+        getComputedStyle(node.querySelector('.esj-settings-card + .esj-settings-card')).marginTop,
+      ];
+    });
+    assert.deepEqual(type, [true, true, '4px', '16px']);
   }
   const hidden = async () => {
     assert.equal(await group.evaluate(node => {
@@ -54,6 +68,28 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
   assert.equal(await group.locator('[name=script]').inputValue(), 'traditional');
   assert.equal(await group.locator('[name=engine]').inputValue(), 'opencc');
   assert.ok(await group.locator('[name=idioms]').isChecked());
+  const scope = key => root.locator('[name=readingScope][value=' + key + ']').check();
+  const reading = root.locator('[data-reading-options]');
+  const modes = root.locator('[data-reading-modes]');
+  const checkGap = async (hint, options) => {
+    const bottom = await root.locator(hint).evaluate(el => el.getBoundingClientRect().bottom);
+    assert.deepEqual(await options.evaluate(el => {
+      const [first, second] = el.children;
+      return [first.getBoundingClientRect().top,
+        second.getBoundingClientRect().top - first.getBoundingClientRect().bottom];
+    }), [bottom + 12, 10]);
+  };
+  await checkGap('#esj-export-mode-hint', group);
+  assert.equal(await reading.isVisible(), false);
+  assert.equal(await modes.isVisible(), false);
+  await scope('chapter');
+  for (const key of ['auto', 'override']) {
+    await modes.locator('[value=' + key + ']').check();
+    await checkGap('#esj-reading-mode-hint', reading);
+  }
+  await scope('site');
+  assert.equal(await modes.isVisible(), false);
+  await checkGap('#esj-reading-scope-hint', reading);
   for (const [label, option, pref, update] of [['混淆章節處理', '壓縮字型', '轉換偏好', '檢查更新'],
     ['混淆章节处理', '压缩字体', '转换偏好', '检查更新']]) {
     if (option === '压缩字体') await page.evaluate(() => {
@@ -74,6 +110,8 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
   await root.locator('[data-reset-preferences]').click();
   await root.locator('dialog button[value=reset]').click();
   await hidden();
+  assert.equal(await reading.isVisible(), false);
+  assert.equal(await modes.isVisible(), false);
 });
 
 test('O43 Pinned Wheel matches npm sources and full.js across all four conversion chains', async () => {

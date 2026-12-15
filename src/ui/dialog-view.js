@@ -77,6 +77,13 @@ export function createDialogView(actions) {
         width: 100%; min-width: 0; height: 42px; margin: 0; padding: 0 10px;
         border: 1px solid #d6d6d6; border-radius: 9px; background: #fff; color: #242424; font-size: 16px;
       }
+      #esj-export-script[data-inset-arrow] {
+        appearance: none; padding-right: 34px; text-overflow: ellipsis;
+        background-image: linear-gradient(45deg, transparent 41%, currentColor 42% 58%, transparent 59%),
+          linear-gradient(-45deg, transparent 41%, currentColor 42% 58%, transparent 59%);
+        background-position: right 17px center, right 12px center;
+        background-size: 5px 6px; background-repeat: no-repeat;
+      }
       [hidden] { display: none !important; }
       .esj-engine { margin-top: 10px; padding: 6px 12px; border: 1px solid #e8e8e8; border-radius: 9px; }
       .esj-choice, .esj-idioms { display: flex; align-items: center; gap: 9px; min-height: 34px; font-size: 14px; }
@@ -136,7 +143,7 @@ export function createDialogView(actions) {
       .esj-details span:last-of-type { color:#242424; }
       .esj-details span:last-of-type, .esj-details small { text-align:right; }
       .esj-details small { grid-column:2/-1; margin-top:-2px; color:#677580; font-size:13px; }
-      .esj-details small.esj-warning { color:#a25b26; }
+      .esj-details :is(span, small).esj-warning { color:#a25b26; }
       .esj-body { position:relative; display:flow-root; }
       .esj-body[data-moving] { overflow:hidden; }
       .esj-body[data-moving] .esj-motion, .esj-options.esj-motion, .esj-status-row .esj-motion { transition:none; }
@@ -234,7 +241,7 @@ export function createDialogView(actions) {
         .esj-password .esj-unlock input[aria-invalid=true] { background:#422c2c; border-color:#ff9999; outline-color:#ff9999; }
         .esj-unlock a { color:#d8f6e0; background:#304839; }
         .esj-password [role=alert], .esj-status[data-error], .esj-progress-actions button[data-cancel-download] { color:#ffa8a8; }
-        .esj-details small.esj-warning, .esj-outcome[data-result-state="partial"] { color:#efbf87; }
+        .esj-details :is(span, small).esj-warning, .esj-outcome[data-result-state="partial"] { color:#efbf87; }
         .esj-tip[data-animating] .esj-tip-text { background-image:linear-gradient(90deg,#b0c8b5 34%,#fff 50%,#b0c8b5 66%); }
       }
     </style>
@@ -375,6 +382,10 @@ export function createDialogView(actions) {
   const from = form.elements.namedItem('start');
   const to = form.elements.namedItem('end');
   const scriptOption = form.elements.namedItem('script');
+  // Chromium's native arrow ignores padding. Keep native rendering when
+  // Android can't be identified (including desktop UA without client hints).
+  if ((navigator.userAgentData?.platform === 'Android' || /Android/i.test(navigator.userAgent)) &&
+      /(?:Chrome|Chromium)\//.test(navigator.userAgent)) scriptOption.dataset.insetArrow = '';
   const engineOptions = form.elements.namedItem('engine');
   const enginePanel = form.querySelector('.esj-engine-motion');
   const idiomsOption = form.elements.namedItem('idioms');

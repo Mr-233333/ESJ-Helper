@@ -65,9 +65,24 @@ export const lateCss = face(numeric, fontData('woff2', 'true')) + bind('.glyphs'
 // Detached input only. The observed handler is never mounted or evaluated.
 export const templateCarrier = (await readFile(new URL('./decrypt-hack.html.txt', import.meta.url), 'utf8'))
   .replace('__SYNTHETIC_WOFF_BASE64__', shapes.woff);
+export const alertCarrier = (await readFile(new URL('./decrypt-alerts.html.txt', import.meta.url), 'utf8'))
+  .replace('__SYNTHETIC_WOFF_BASE64__', shapes.woff);
+const startAlert = "alert('解密中...');";
+const endAlert = "alert('解密成功！');";
 export const ordinaryChapter = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>普通章节对照样本（合成内容）</title><style>.pagination{margin-bottom: 0px;}</style></head><body><div class="forum-content mt-3" id="">    <p>雲圖惡</p></div></body></html>';
 export const bindingSamples = {
   template: templateCarrier,
+  alerts: alertCarrier,
+  startOnly: alertCarrier.replace(endAlert, ''),
+  endOnly: alertCarrier.replace(startAlert, ''),
+  noAlerts: alertCarrier.replace(startAlert, '').replace(endAlert, ''),
+  dynamic: alertCarrier.replace(startAlert, 'alert(window.message);'),
+  extra: alertCarrier.replace(endAlert, endAlert + 'window.carrierRan=true;'),
+  wrongParent: alertCarrier.replace('class="forum-content mt-3"', 'class="forum-content"'),
+  substitution: alertCarrier.replace('@font-face', '${window.carrierRan=true} @font-face'),
+  joined: alertCarrier.replace('`; document.head', '` + window.extra; document.head'),
+  damagedAlerts: alertCarrier.replace(shapes.woff, 'AAAA'),
+  conflictAlerts: alertCarrier.replace('</head>', style(ttf) + '</head>'),
   plain: ordinaryChapter,
   interpolation: templateCarrier.replace('@font-face', '${window.carrierRan=true} @font-face'),
   concatenation: templateCarrier.replace('`; document.head', '` + window.extra; document.head'),

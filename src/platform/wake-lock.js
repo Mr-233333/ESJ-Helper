@@ -22,7 +22,7 @@ export function keepScreenAwake(signal) {
   }
 
   async function acquire() {
-    if (signal.aborted || document.hidden || pending || held) return;
+    if (signal.aborted || document.hidden || pending || held || retry !== undefined) return;
     const request = revision;
     pending = true;
     try {
@@ -35,7 +35,12 @@ export function keepScreenAwake(signal) {
           if (held !== lock) return;
           held = undefined;
           // Do not spin synchronously if the OS revokes a newly granted lock.
-          if (retry === undefined && !document.hidden && !signal.aborted) retry = setTimeout(acquire, 2000);
+          if (!document.hidden && !signal.aborted) {
+            retry = setTimeout(() => {
+              retry = undefined;
+              void acquire();
+            }, 2000);
+          }
         }, { once: true });
       }
     } catch { /* Power policy or permissions can deny the request. */ }

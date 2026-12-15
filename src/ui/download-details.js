@@ -139,8 +139,9 @@ export function renderDetails(panel, text, info) {
     line.dataset.result = key;
     line.innerHTML = `<svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[key]}"/></svg><span></span><span></span>`;
     line.children[1].textContent = text(key);
-    line.lastChild.textContent = value;
-    if (notice) {
+    line.lastChild.textContent = value || notice;
+    if (!value && !hint) line.lastChild.className = 'esj-warning';
+    if (value && notice) {
       const note = document.createElement('small');
       if (!hint) note.className = 'esj-warning';
       note.textContent = notice;

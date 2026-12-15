@@ -143,12 +143,12 @@ export function mountSettingsControls(container, updates) {
             <fieldset class="esj-reading-choices" aria-describedby="esj-reading-scope-hint">
               <legend data-label="readingMode"></legend>
               <div class="esj-setting-modes">${modeOptions('readingScope', ['default', 'chapter', 'site'])}</div>
-              <p class="esj-setting-hint mb-0" id="esj-reading-scope-hint"></p>
+              <p class="esj-setting-hint" id="esj-reading-scope-hint"></p>
               <div class="esj-reading-details" data-reading-modes hidden>
                 <div class="esj-setting-modes">${modeOptions('readingMode', ['auto', 'override'])}</div>
                 <p class="esj-setting-hint" id="esj-reading-mode-hint"></p>
               </div>
-              <fieldset class="esj-setting-options esj-reading-details" data-reading-options hidden>
+              <fieldset class="esj-setting-options" data-reading-options hidden>
                 <label class="esj-setting-row">
                   <span data-label="readingLanguage"></span>
                   <select class="form-control" name="readingScript">
