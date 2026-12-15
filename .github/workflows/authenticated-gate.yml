@@ -1,0 +1,63 @@
+name: Authenticated release gate
+on:
+  workflow_call:
+    inputs:
+      level:
+        required: true
+        type: string
+      digest:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  verify:
+    name: Trusted check
+    continue-on-error: ${{ inputs.level == 'alpha' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Bind the trusted check to this successful guest run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRUST: ${{ vars.ESJ_AUTH_TRUSTED_SHA }}
+          DIGEST: ${{ inputs.digest }}
+          CHECK_LEVEL: ${{ inputs.level }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Mr-233333/ESJ-Helper
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          if [[ ! "$TRUST" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'Authenticated checks BLOCKED (trusted revision missing)' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/branches/ci-auth" --jq .commit.sha)" = "$TRUST"
+          workflow=authenticated-acceptance.yml
+          child=$(gh api --method POST "$repo/actions/workflows/$workflow/dispatches" \
+            -f ref=ci-auth -F return_run_details=true -f "inputs[source]=$GITHUB_RUN_ID" \
+            -f "inputs[level]=$CHECK_LEVEL" -f "inputs[commit]=$GITHUB_SHA" -f "inputs[digest]=$DIGEST" --jq .workflow_run_id)
+          [[ "$child" =~ ^[1-9][0-9]+$ ]]
+          echo "[Trusted run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$child)" >> "$GITHUB_STEP_SUMMARY"
+          expected="AUTH $CHECK_LEVEL $GITHUB_RUN_ID $GITHUB_SHA $DIGEST"
+          for attempt in {1..80}; do
+            sleep 15
+            run=$(gh api "$repo/actions/runs/$child")
+            jq -e --arg title "$expected" --arg sha "$TRUST" '
+              .head_branch=="ci-auth" and .head_sha==$sha and .run_attempt==1 and
+              .event=="workflow_dispatch" and .actor.login=="github-actions[bot]" and
+              .path==".github/workflows/authenticated-acceptance.yml" and .display_title==$title
+            ' <<<"$run" >/dev/null
+            if [[ "$(jq -r .status <<<"$run")" == completed ]]; then
+              test "$(jq -r .conclusion <<<"$run")" = success
+              gh api "$repo/actions/runs/$child/attempts/1/jobs" | jq -e --arg name "$expected PASS" \
+                '[.jobs[] | select(.name==$name and .conclusion=="success")] | length==1' >/dev/null
+              echo "Guest and authenticated checks PASS · $GITHUB_SHA · $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          exit 1

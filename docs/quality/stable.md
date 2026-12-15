@@ -8,6 +8,12 @@ Stable 各 Job 使用 `ESJ_ACCEPTANCE_CANDIDATE=stable`。验收从同一 `dev` 
 
 2.7.0 的升级基准为 [v2.6.1](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.6.1)。业务逻辑对照使用维护者已实测的 [v2.7.0-beta.1](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.0-beta.1)，对应 [Beta 验收记录](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48992747711)。
 
+2.7.1 的 SP02 升级基准为 [v2.7.0](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.0)。SP03 等待新 Beta 正式通过并发布后再固定提交、运行与摘要。在此之前仅允许非发布演练。
+
+## 独立授权样本
+
+继承 AUTH01–08，扩展至圣女约 9 章、恶党含 527872 周边约 12 章、回归者 1711139277 约 20 章。合计按 ID 去重，连续选区各自核对正文、目录、字体和插图，另取回归者已读普通章做 TXT 对照。扩展 ID、真实图片和特殊标题尚待审核，缺失时阻断，禁止猜号或全书遍历。282156 排除在常规清单外。无密码提交。演练不计为正式验收。
+
 ## 发布前检查
 
 | 编号 | 内容 |

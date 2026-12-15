@@ -92,6 +92,7 @@ test('SP02 ' + stableOfflineCases.SP02, async t => {
 });
 
 test('SP03 ' + stableOfflineCases.SP03, () => {
+  assert.equal(acceptedBeta.version.split('-')[0], stableVersion, 'No accepted public Beta pinned for this Stable version');
   assert.equal(git(root, 'rev-parse', 'refs/tags/v' + acceptedBeta.version + '^{commit}'), acceptedBeta.commit);
   const beta = publicScript(acceptedBeta, publicBeta);
   const stable = readFileSync(candidatePath(root, 'stable'), 'utf8');

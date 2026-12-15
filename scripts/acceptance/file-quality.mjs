@@ -102,7 +102,7 @@ export function chapterProjections({ chapters, synopsis, beta }) {
         block.before('\u0001');
         block.after('\u0001');
       }
-      txt = copy.textContent.replace(/\n\0/g, '\n').replaceAll('\0', ' ')
+      txt = copy.textContent.replace(/\n\0+/g, '\n').replaceAll('\0', ' ')
         .split('\u0001').map(part => part.trim()).filter(Boolean)
         .join('\n\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
     }

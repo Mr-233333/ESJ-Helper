@@ -52,6 +52,7 @@ export function createDownloadMotion(dialog) {
   function begin(message) {
     if (!dialog.open || document.hidden || reduced.matches || !body.animate) return () => {};
     const from = body.getBoundingClientRect().height;
+    stopRegions();
     const previous = active();
     const before = message?.getBoundingClientRect().height;
     const previousMessage = message?.textContent;
@@ -80,5 +81,68 @@ export function createDownloadMotion(dialog) {
       reduced.addEventListener?.('change', clear);
     };
   }
+  // Settings regions change independently of the task/secret transitions.
+  // A single measurement pair covers the whole engine (including idioms).
+  const regions = new Map();
+  function stopRegions() {
+    for (const stop of regions.values()) stop();
+  }
+  function change(node, update, message) {
+    if (!dialog.open || document.hidden || reduced.matches || !node.animate || active() !== options || body.hasAttribute('data-moving')) {
+      update();
+      return;
+    }
+    const before = node.getBoundingClientRect().height;
+    const visible = message && node.querySelector('[data-status-fade]');
+    const source = visible && +getComputedStyle(visible).opacity > +getComputedStyle(message).opacity ? visible : message;
+    const alpha = Number(getComputedStyle(source || node).opacity);
+    const previous = source?.textContent;
+    const color = source && getComputedStyle(source).color;
+    regions.get(node)?.();
+    update();
+    const after = node.getBoundingClientRect().height;
+    const effects = [];
+    const play = (target, frames, duration) => effects.push(target.animate(frames, { duration, easing: 'ease' }));
+    if (before !== after) {
+      const frame = value => ({ height: value + 'px', overflow: 'hidden', visibility: 'visible', gridTemplateRows: '1fr' });
+      play(node, [frame(before), frame(after)], 290);
+    }
+    let label;
+    if (previous && previous !== message.textContent && alpha) {
+      label = document.createElement('p');
+      label.className = 'esj-status';
+      label.dataset.statusFade = '';
+      label.setAttribute('aria-hidden', 'true');
+      label.inert = true;
+      label.style.cssText = 'position:absolute;inset:0 0 auto;color:' + color;
+      label.textContent = previous;
+      node.append(label);
+      play(label, [{ opacity: alpha }, { opacity: 0 }], 180);
+      effects[effects.length - 1].onfinish = () => label.remove();
+    }
+    if (message ? message.textContent : node.matches('.esj-motion')) {
+      play(message || node, [{ opacity: message ? 0 : alpha },
+        { opacity: message ? 1 : Number(getComputedStyle(node).opacity) }], 180);
+    }
+    if (!effects.length) return;
+    function stop() {
+      for (const effect of effects) effect.cancel();
+      label?.remove();
+      if (regions.get(node) !== stop) return;
+      regions.delete(node);
+      if (!regions.size) {
+        window.removeEventListener('resize', stopRegions);
+        document.removeEventListener('visibilitychange', stopRegions);
+        reduced.removeEventListener?.('change', stopRegions);
+      }
+    }
+    regions.set(node, stop);
+    effects[0].addEventListener('finish', stop, { once: true });
+    window.addEventListener('resize', stopRegions);
+    document.addEventListener('visibilitychange', stopRegions);
+    reduced.addEventListener?.('change', stopRegions);
+  }
+  dialog.addEventListener('close', stopRegions);
+  begin.change = change;
   return begin;
 }

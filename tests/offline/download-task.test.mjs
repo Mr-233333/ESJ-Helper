@@ -1,3 +1,4 @@
+import { settingsMotion } from './settings-motion.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
@@ -507,6 +508,7 @@ function assertTipTurns({ groups }, language = 0) {
 }
 
 test('O32 Download interaction keeps real progress, focus and bilingual rotating tips scoped to the task', async t => {
+  await settingsMotion(t, browser);
   assert.equal(downloadTips.length, 32);
   for (const column of [0, 1]) assert.equal(new Set(downloadTips.map(pair => pair[column])).size, downloadTips.length);
   let hold = true;

@@ -126,7 +126,7 @@ export function createDialogView(actions) {
       .esj-password-actions button { flex:1; }
       .esj-password button[data-confirm] { background:#4f755d; color:white; border-color:#4f755d; }
       .esj-password [role=alert] { overflow:hidden; font-size:13px; color:#a43131; }
-      .esj-outcome { display:flex; align-items:baseline; gap:8px; justify-content:space-between; }
+      .esj-outcome { position: relative; display:flex; align-items:baseline; gap:8px; justify-content:space-between; }
       .esj-outcome[data-result-state] { align-items:center; margin:0 0 14px; color:#465f50; }
       .esj-outcome[data-result-state] .esj-status { color:inherit; font-size:16px; font-weight:600; margin:0; flex:1; }
       .esj-outcome[data-result-state="partial"] { color:#946529; }
@@ -160,6 +160,7 @@ export function createDialogView(actions) {
         grid-template-rows: 1fr; opacity: 1; visibility: visible;
         transition: grid-template-rows 290ms ease, opacity 180ms ease, visibility 0s;
       }
+      .esj-motion.esj-engine-motion, .esj-motion.esj-idioms-motion { transition: none; }
       .esj-motion > div { min-height: 0; overflow: hidden; }
       .esj-motion :focus-visible { outline-offset: -2px; }
       .esj-progress-box { padding: 8px 1px 1px; }

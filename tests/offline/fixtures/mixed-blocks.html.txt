@@ -5,6 +5,9 @@
 <div>並列文字<section>內層文字<p>內層段落。</p>尾部文字</section></div>
 <p></p><p>A <em>B</em> C<br><br>
     😀<ruby>字<rp>(</rp><rt>zi</rt><rp>)</rp></ruby><img src=""></p>
+<p>A<br><span>
+</span><span>
+B</span> C</p>
 <p>末段。</p>結尾文字
 <div hidden><p>不應出現的隱藏文字</p><img src="/images/shared.png"></div>
 <script>/* 不應出現的腳本 */</script><style>.unused{color:red}</style>

@@ -43,6 +43,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   let rangeDetection;
   let originalPending;
   let originalBlocked;
+  let originalNotice;
   let helperConverted;
   const beginMotion = createDownloadMotion(dialog);
   const options = form.querySelector('.esj-options');
@@ -98,8 +99,13 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   function setStatus(render = () => '', error = false) {
     statusMessage = render;
     const message = render();
-    if (status.textContent !== message) status.textContent = message;
-    status.toggleAttribute('data-error', error);
+    const update = () => {
+      status.textContent = message;
+      status.toggleAttribute('data-error', error);
+    };
+    if (status.textContent === message) status.toggleAttribute('data-error', error);
+    else if (!task && dialog.open && !outcome) beginMotion.change(status.parentElement, update, status);
+    else update();
   }
 
   function readRange() {
@@ -200,8 +206,14 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const showIdioms = showEngine && engineOptions.value === 'opencc';
     if ((!showEngine && enginePanel.contains(root.activeElement)) ||
         (!showIdioms && idiomsPanel.contains(root.activeElement))) scriptOption.focus();
-    setExpanded(enginePanel, showEngine);
-    setExpanded(idiomsPanel, showIdioms);
+    const update = () => {
+      setExpanded(enginePanel, showEngine);
+      setExpanded(idiomsPanel, showIdioms);
+    };
+    const toggle = showEngine !== enginePanel.hasAttribute('data-expanded');
+    if (toggle || showIdioms !== idiomsPanel.hasAttribute('data-expanded')) {
+      beginMotion.change(toggle ? enginePanel : idiomsPanel, update);
+    }
     for (const radio of engineOptions) radio.disabled = !showEngine || radio.value === 'fanhuaji';
     idiomsOption.disabled = !showIdioms;
   }
@@ -250,9 +262,11 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       }
       if (authorInput.value === previous.author) authorInput.value = original.book.author;
       bookInfo = { ...original.book, descriptionSource: original.book.synopsis };
-      updateRangeHint();
+      if (task) updateRangeHint();
+      else beginMotion.change(rangeHint.parentElement, updateRangeHint);
     }
-    return originalBlocked ? 'originalRequired' : missing ? 'originalUnavailable' : undefined;
+    originalNotice = originalBlocked ? 'originalRequired' : missing ? 'originalUnavailable' : undefined;
+    return originalNotice;
   }
 
   trigger.addEventListener('click', async () => {
@@ -280,6 +294,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const total = catalog.chapters.length;
     originalPending = Boolean(total && !snapshot && needsOriginal);
     originalBlocked = false;
+    originalNotice = undefined;
     form.toggleAttribute('data-original-pending', originalPending);
     showBookDetails(snapshot?.book ?? getBookInfo(), !originalPending);
     fields.disabled = true;
@@ -301,7 +316,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       const key = before && rangeKey(before);
       const message = applyOriginalDetail(detail);
       fields.disabled = originalBlocked;
-      setStatus(message ? () => text(message) : undefined, originalBlocked);
+      if (message || scriptOption.value === 'original') restorePreviewStatus();
       if (originalBlocked) return stopRangeDetection();
       const after = readRange();
       if (key !== (after && rangeKey(after))) detectSelectedRange();
@@ -332,23 +347,29 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     input.addEventListener('input', () => {
       updateRangeHint();
       detectSelectedRange();
-      setStatus();
+      restorePreviewStatus();
     });
   }
   for (const input of [titleInput, authorInput]) {
-    input.addEventListener('input', () => setStatus());
+    input.addEventListener('input', restorePreviewStatus);
   }
+  function restorePreviewStatus() {
+    const key = originalPending ? 'loadingOriginal' : originalNotice;
+    setStatus(key ? () => text(key) : undefined, originalBlocked);
+  }
+
   async function previewTitle() {
     updateEngineControls();
     const request = ++previewRequest;
     const needsOpenCC = scriptOption.value !== 'original' && engineOptions.value === 'opencc' && !isOpenCCLoaded();
-    setStatus(needsOpenCC ? () => text('loadingOpenCC') : undefined);
+    if (needsOpenCC && !originalNotice) setStatus(() => text('loadingOpenCC'));
+    else restorePreviewStatus();
     try {
       const convert = await readSelectedConverter();
       if (!dialog.open || task || request !== previewRequest) return;
       if (titleInput.value !== lastPreviewedTitle) titleDraft = titleInput.value;
       titleInput.value = lastPreviewedTitle = convert ? convert(titleDraft) : titleDraft;
-      setStatus();
+      restorePreviewStatus();
     } catch (error) {
       if (dialog.open && !task && request === previewRequest) setStatus(() => error.message, true);
     }

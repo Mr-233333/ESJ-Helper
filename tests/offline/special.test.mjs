@@ -762,7 +762,8 @@ test('O54 EPUB preserves root, inherited and nested mappings, drops only carrier
   assert.deepEqual(embeddedWoff(epub, 8, '圖'), optimized);
   assert.ok(optimized.length < source.length);
   assert.deepEqual(tables(optimized).cmap, tables(source).cmap);
-  const keep = await setup(t, [templateCarrier, ordinaryChapter, alertCarrier], { fontMode: 'keep' });
+  const keep = await setup(t, [templateCarrier, ordinaryChapter, alertCarrier], { fontMode: 'keep', embedSynopsis: false });
+  await keep.locator('.book-cover').evaluate(node => node.remove());
   const option = exportField(keep, 'option[value=original]');
   assert.equal(await option.getAttribute('data-text'), 'originalUnknown');
   await exportField(keep, '[name=end]').fill('1');
@@ -773,6 +774,8 @@ test('O54 EPUB preserves root, inherited and nested mappings, drops only carrier
   await exportField(keep, '[name=engine][value=opencc]').check();
   await exportField(keep, '[name=idioms]').check();
   const converted = openEpub(await download(keep, 'epub'));
+  assert.equal(await exportField(keep, '.esj-details').getAttribute('data-cover'), 'coverMissing');
+  assert.equal(await exportField(keep, '[data-result=artwork], .esj-warning').count(), 0);
   assert.deepEqual(embeddedWoff(converted, 1), source);
   assert.deepEqual(embeddedWoff(converted, 3, '圖'), source);
   assert.match(converted.xml('chapter2.xhtml'), /云图恶/);

@@ -333,7 +333,7 @@ test('O10 TXT candidate download matches the complete golden text and UTF-8 BOM'
   const header = [book.title, '作者：' + book.author, '共 2 章', '来源：' + source, '='.repeat(40)].join('\n');
   const bodies = [
     ['開頭文字', '第一段粗體\n第二行[图]圖後文字。', '[图]', '並列文字', '內層文字', '內層段落。',
-      '尾部文字', 'A B C\n\n😀字(zi)', '末段。', '結尾文字'].join('\n\n'),
+      '尾部文字', 'A B C\n\n😀字(zi)', 'A\nB C', '末段。', '結尾文字'].join('\n\n'),
     '根文字\n\n第一塊\n換行\n\n[图]\n\n第二塊行內。',
   ];
   const expected = header + '\n\n' + titles.map((title, i) => title + '\n\n' + bodies[i]).join('\n\n\n');

@@ -155,8 +155,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     }
     if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
     documents.push(...chapterItems);
-    const resources = cover.data ? [COVER_IMAGE, ...imgItems] : imgItems;
-    resources.push(...fonts.resources);
+    const resources = (cover.data ? [COVER_IMAGE] : []).concat(imgItems, fonts.resources);
     const navigation = buildEpubNavigation(documents, convert);
     // 侧栏导航单独存档，「目录」入口指向阅读顺序中的普通页面。
     if (embedContents) zip.add('OEBPS/' + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
