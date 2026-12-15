@@ -1,0 +1,6 @@
+{
+  "alpha-acceptance.yml": "67ee8e1b7388493a540a00d538ea3f0c1499efe6225e4179156757e0efe0945a",
+  "beta-acceptance.yml": "d31ef46ab2a081b08fe75e2126e2018cea59cfbad609d90fc962da00c4521408",
+  "stable-acceptance.yml": "f02decf3cf8aa361092c981d8569368eae584606e35a53e165636e816c83c56d",
+  "authenticated-gate.yml": "adf2cf3f628445ca6692ae7528bcb997c9354873471046090ce126e2200929a1"
+}

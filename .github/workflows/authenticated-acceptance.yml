@@ -1,0 +1,87 @@
+name: Trusted authenticated acceptance
+run-name: AUTH ${{ inputs.level }} ${{ inputs.source }} ${{ inputs.commit }} ${{ inputs.digest }}
+on:
+  workflow_dispatch:
+    inputs:
+      level:
+        type: choice
+        options: [alpha, beta, stable-drill, stable]
+        required: true
+      source:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      digest:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: esj-authenticated
+  cancel-in-progress: false
+
+jobs:
+  authenticate:
+    if: >-
+      github.repository == 'Mr-233333/ESJ-Helper' &&
+      github.ref == 'refs/heads/ci-auth' &&
+      github.sha == vars.ESJ_AUTH_TRUSTED_SHA &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 21
+    environment: ESJ-authenticated-auto
+    outputs:
+      status: ${{ steps.audit.outputs.status }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Validate source run and immutable candidate as data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node auth/identity.mjs
+      - name: Prepare locked observer without caches
+        run: |
+          npm ci --prefix tests/offline --ignore-scripts --no-audit --no-fund
+          npm exec --prefix tests/offline -- playwright install --only-shell --with-deps chromium
+          node auth/contract.test.mjs
+      - name: Build offline verifier before opening the session
+        if: inputs.level != 'alpha'
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/locked-data
+        run: |
+          node scripts/acceptance/test-data.mjs
+          node scripts/acceptance/install-quality-tools.mjs
+          bash auth/image.sh
+      - name: Read approved responses and verify offline
+        id: audit
+        env:
+          ESJ_TEST_STORAGE_STATE: ${{ secrets.ESJ_TEST_STORAGE_STATE }}
+        run: node auth/run.mjs
+      - name: Remove transient candidate
+        if: always()
+        run: node -e "require('node:fs').rmSync(process.env.RUNNER_TEMP + '/candidate.bin', { force:true })"
+
+  gate:
+    needs: authenticate
+    if: always() && !cancelled()
+    name: AUTH ${{ inputs.level }} ${{ inputs.source }} ${{ inputs.commit }} ${{ inputs.digest }} ${{ needs.authenticate.outputs.status }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require complete trusted evidence
+        env:
+          OUTCOME: ${{ needs.authenticate.result }}
+          STATUS: ${{ needs.authenticate.outputs.status }}
+        run: test "$OUTCOME" = success && test "$STATUS" = PASS
