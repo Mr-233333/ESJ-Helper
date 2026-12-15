@@ -3,7 +3,7 @@ import test from 'node:test';
 import { hash, identity, verifyCandidate, verifySource } from './identity.mjs';
 import { origin, plan } from './plan.mjs';
 import { readOnly } from './reader.mjs';
-import { report } from './run.mjs';
+import { blockedAt, report } from './run.mjs';
 
 const commit = 'a'.repeat(40), trusted = 'b'.repeat(40);
 const bytes = Buffer.from('// @version 2.7.1-beta.1\nconst v="2.7.1-beta.1"');
@@ -138,7 +138,7 @@ test('Offline DOM distinguishes p.non from details and a font declaration from a
     const artwork = n => page.evaluate(extract, { check: { text: 'unknown', images: true },
       url: origin + '/forum/1711139277/268402.html', html: '<div class="forum-content">' +
         '<img src="https://images.novelpia.com/fixture.jpg">'.repeat(n) + '</div>' });
-    assert.equal(await artwork(2), undefined);
+    assert.deepEqual(await artwork(2), { reason: 'THREE_IMAGES' });
     assert.equal((await artwork(3)).images.length, 3);
   } finally { await browser.close(); }
 });
@@ -169,4 +169,11 @@ test('Octet-stream requires a recognized raster on the exact approved host', asy
     await assert.rejects(sample(bytes), { status: 'BLOCKED' });
   }
   await assert.rejects(sample(png, 'https://sub.images.novelpia.com/fixture'), { status: 'BLOCKED' });
+});
+
+test('Blocked locations expose only fixed plan slots and reason codes', () => {
+  assert.equal(blockedAt('stable-drill', 'AUTH11.4', 'FONT_EVIDENCE'), 'AUTH11.4/FONT_EVIDENCE');
+  assert.equal(blockedAt('stable-drill', 'IMAGES', 'IMAGE_SIZE'), 'IMAGES/IMAGE_SIZE');
+  assert.equal(blockedAt('beta', 'AUTH11.4', 'private'), 'PREFLIGHT/RESPONSE');
+  assert.equal(blockedAt('stable-drill', 'AUTH11.10', 'url\n::warning::'), 'PREFLIGHT/RESPONSE');
 });

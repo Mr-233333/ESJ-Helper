@@ -5,14 +5,14 @@ import { blocked } from './reader.mjs';
 // reviewed host exactly, without redirects, query strings or session headers.
 export function imageAddress(value) {
   let url;
-  try { url = new URL(value); } catch { throw blocked(); }
+  try { url = new URL(value); } catch { throw blocked('IMAGE_URL'); }
   if (url.hostname !== 'images.novelpia.com') {
-    const error = blocked();
+    const error = blocked('IMAGE_HOST');
     if (safeHost(url.hostname)) error.imageHost = url.hostname;
     throw error;
   }
   if (url.href !== value || url.protocol !== 'https:' || url.username || url.password ||
-      url.port || url.search || url.hash || value.length > 1024 || url.pathname === '/') throw blocked();
+      url.port || url.search || url.hash || value.length > 1024 || url.pathname === '/') throw blocked('IMAGE_URL');
   return url;
 }
 
@@ -33,7 +33,7 @@ export function rasterType(bytes) {
   if (bytes.length > 13 && ['GIF87a', 'GIF89a'].includes(tag(0, 6)) && bytes.at(-1) === 0x3b) return 'image/gif';
   if (bytes.length >= 20 && tag(0, 4) === 'RIFF' && bytes.readUInt32LE(4) === bytes.length - 8 &&
       tag(8, 12) === 'WEBP' && ['VP8 ', 'VP8L', 'VP8X'].includes(tag(12, 16))) return 'image/webp';
-  throw blocked();
+  throw blocked('IMAGE_SIGNATURE');
 }
 
 function anonymous(url, timeout) {
@@ -45,34 +45,35 @@ function anonymous(url, timeout) {
       if (res.statusCode !== 200 || (mime !== 'application/octet-stream' && !/^image\/(png|jpeg|gif|webp)$/.test(mime)) ||
           Number(res.headers['content-length']) > maxBytes || res.headers['content-encoding']) {
         res.destroy();
-        return res.statusCode >= 500 ? fail() : reject(blocked());
+        return res.statusCode >= 500 ? fail() : reject(blocked(res.statusCode !== 200 ? 'IMAGE_HTTP' :
+          Number(res.headers['content-length']) > maxBytes ? 'IMAGE_SIZE' : 'IMAGE_TYPE'));
       }
       const chunks = [];
       let size = 0;
       res.on('error', fail);
       res.on('data', chunk => {
         size += chunk.length;
-        if (size > maxBytes) { reject(blocked()); res.destroy(); }
+        if (size > maxBytes) { reject(blocked('IMAGE_SIZE')); res.destroy(); }
         else chunks.push(chunk);
       });
-      res.on('end', () => res.complete && size ? resolve({ mime, bytes: Buffer.concat(chunks) }) : reject(blocked()));
+      res.on('end', () => res.complete && size ? resolve({ mime, bytes: Buffer.concat(chunks) }) : reject(blocked('IMAGE_BODY')));
     });
     req.on('error', fail);
   });
 }
 
 export async function illustrations(addresses, read = anonymous) {
-  if (addresses.size > 36) throw blocked();
+  if (addresses.size > 36) throw blocked('IMAGE_COUNT');
   const urls = [...addresses].map(imageAddress);
   const images = [];
   let total = 0;
   const deadline = Date.now() + 180000;
   for (const url of urls) {
     const remaining = deadline - Date.now();
-    if (remaining <= 0) throw blocked();
+    if (remaining <= 0) throw blocked('IMAGE_TIME');
     const { mime, bytes } = await read(url, Math.min(30000, remaining));
     total += bytes.length;
-    if (total > 96 * 1024 ** 2 || !bytes.length || bytes.length > maxBytes) throw blocked();
+    if (total > 96 * 1024 ** 2 || !bytes.length || bytes.length > maxBytes) throw blocked('IMAGE_TOTAL');
     const type = mime === 'application/octet-stream' ? rasterType(bytes) : mime;
     images.push({ url: url.href, mime: type, payload: bytes.toString('base64') });
   }

@@ -33,7 +33,17 @@ export function sandbox(input) {
   return { inspection, images, compressed, kept };
 }
 
-async function run(input, state, counters) {
+// Never forward exception text, HTTP headers or addresses to Actions.
+export function blockedAt(level, sample, reason) {
+  const allowed = ['PREFLIGHT', 'IMAGES'];
+  for (const { id, ids } of plan(level).exports) allowed.push(id, ...ids.map((_, i) => id + '.' + (i + 1)));
+  const codes = ['CATALOG', 'POSITION', 'GROUP', 'UNREADABLE', 'CANONICAL', 'ARTWORK', 'THREE_IMAGES', 'TEXT',
+    'FONT_EVIDENCE', 'IMAGE_URL', 'IMAGE_HOST', 'IMAGE_SIGNATURE', 'IMAGE_HTTP', 'IMAGE_SIZE', 'IMAGE_TYPE',
+    'IMAGE_BODY', 'IMAGE_COUNT', 'IMAGE_TIME', 'IMAGE_TOTAL'];
+  return (allowed.includes(sample) ? sample : 'PREFLIGHT') + '/' + (codes.includes(reason) ? reason : 'RESPONSE');
+}
+
+async function run(input, state, counters, progress) {
   const { exports, allowed } = plan(input.level);
   if (!state) return 'AUTH_REQUIRED';
   const script = await readFile(process.env.RUNNER_TEMP + '/candidate.bin', 'utf8');
@@ -45,7 +55,7 @@ async function run(input, state, counters) {
   let approved;
   try {
     const page = await browser.newPage({ offline: true, serviceWorkers: 'block' });
-    approved = await prepare(page, read, exports);
+    approved = await prepare(page, read, exports, progress);
   } finally { await browser.close(); }
   if (exports.length) Object.assign(counters, sandbox({ script, digest: input.digest, ...approved }));
   return 'PASS';
@@ -82,11 +92,17 @@ if (import.meta.main) {
   delete process.env.ESJ_TEST_STORAGE_STATE;
   const input = identity(JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH)).inputs);
   const counters = {};
-  const status = await run(input, state, counters).catch(error => {
+  const progress = {};
+  const status = await run(input, state, counters, progress).catch(error => {
+    if (error.status === 'BLOCKED') progress.reason = error.reason;
     if (error.status === 'BLOCKED' && safeHost(error.imageHost)) counters.imageHost = error.imageHost;
     return error.network ? 'NETWORK_ERROR' : ['BLOCKED', 'AUTH_REQUIRED'].includes(error.status) ? error.status : 'FAIL';
   });
   const result = report(input, process.env.GITHUB_SHA, status, Date.now() - start, counters);
+  if (status === 'BLOCKED') {
+    result.blockedAt = blockedAt(input.level, progress.sample, progress.reason);
+    console.log('Blocked check ' + result.blockedAt);
+  }
   await appendFile(process.env.GITHUB_STEP_SUMMARY, '    ' + JSON.stringify(result) + '\n');
   await appendFile(process.env.GITHUB_OUTPUT, 'status=' + status + '\n');
   if (status !== 'PASS') process.exitCode = 1;

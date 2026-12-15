@@ -3,7 +3,7 @@ import { get } from 'node:https';
 import { origin } from './plan.mjs';
 
 const target = new URL(origin).hostname;
-export const blocked = () => Object.assign(new Error(), { status: 'BLOCKED' });
+export const blocked = (reason = 'RESPONSE') => Object.assign(new Error(), { status: 'BLOCKED', reason });
 export function readOnly(state, allowed, send = request) {
   let cookies;
   try {

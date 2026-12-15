@@ -39,20 +39,20 @@ export function extract({ html, url, check }) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const { body, state } = window.inspectChapter(doc);
   if (state !== 'readable' || !window.matchesChapter(doc, url) || doc.querySelector('#oops') ||
-      body.querySelector('form,input,button,[role=alert]')) return;
+      body.querySelector('form,input,button,[role=alert]')) return { reason: 'UNREADABLE' };
   for (const node of doc.querySelectorAll('link[rel=canonical], meta[property="og:url"]')) {
-    if (new URL(node.getAttribute('href') || node.content, url).href !== url) return;
+    if (new URL(node.getAttribute('href') || node.content, url).href !== url) return { reason: 'CANONICAL' };
   }
   body.querySelectorAll('script,iframe,object,embed,noscript,template,[hidden]').forEach(n => n.remove());
   const images = [...body.querySelectorAll('img:not(.decrypt_hack):not(#decrypt_hack)')].map(node => {
     const src = node.getAttribute('src') || node.getAttribute('data-src') || node.getAttribute('data-original');
     return src && new URL(src, url).href;
   });
-  if (check.images !== 'unknown' && Boolean(images.length) !== check.images) return;
-  if (url.endsWith('/1711139277/268402.html') && images.length !== 3) return;
+  if (check.images !== 'unknown' && Boolean(images.length) !== check.images) return { reason: 'ARTWORK' };
+  if (url.endsWith('/1711139277/268402.html') && images.length !== 3) return { reason: 'THREE_IMAGES' };
   const prose = body.cloneNode(true);
   prose.querySelectorAll('style,link').forEach(n => n.remove());
-  if (!images.length && !(prose.textContent.match(/[\p{L}\p{N}]/gu)?.length >= 20)) return;
+  if (!images.length && !(prose.textContent.match(/[\p{L}\p{N}]/gu)?.length >= 20)) return { reason: 'TEXT' };
   // A declaration on an empty wrapper does not bind chapter text. Only
   // classify a negative when the *same response* proves all of these facts.
   let dangling = false;
@@ -62,7 +62,7 @@ export function extract({ html, url, check }) {
     const missing = !/decrypt_hack|data:text\/css|@font-face|data:font\//i.test(html);
     if (missing && targets.some(el => /[^\s\u200b]/u.test(el.textContent))) {
       if (targets.length !== 1 || html.match(/EncryptedFont/gi)?.length !== 1 ||
-          body.querySelector('link[rel~=stylesheet]') || !prose.querySelector('p')) return;
+          body.querySelector('link[rel~=stylesheet]') || !prose.querySelector('p')) return { reason: 'FONT_EVIDENCE' };
       dangling = true;
     }
   }
@@ -78,7 +78,8 @@ export function extract({ html, url, check }) {
   return { images, dangling, html: '<!doctype html><head>' + styles + '</head><body>' + body.outerHTML + '</body>' };
 }
 
-export async function prepare(page, fetchPage, exports) {
+export async function prepare(page, fetchPage, exports, progress = {}) {
+  progress.sample = 'PREFLIGHT';
   const audit = await preflight(page, fetchPage);
   if (audit.status !== 'PASS') throw Object.assign(new Error(), { status: audit.status });
   const read = async path => {
@@ -93,10 +94,11 @@ export async function prepare(page, fetchPage, exports) {
   };
   const books = new Map(), chapters = {}, selections = [], addresses = new Set();
   for (const sample of exports) {
+    progress.sample = sample.id;
     const { book, ids } = sample;
     if (!books.has(book)) {
       const value = await page.evaluate(catalog, { ...await read(pathFor(book)), book });
-      if (!value) throw blocked();
+      if (!value) throw blocked('CATALOG');
       books.set(book, value);
     }
     const { title, links } = books.get(book);
@@ -106,13 +108,15 @@ export async function prepare(page, fetchPage, exports) {
   }
   for (const sample of selections) for (const [i, entry] of sample.entries.entries()) {
     if (chapters[entry.href]) continue;
+    progress.sample = sample.id + '.' + (i + 1);
     const projected = await page.evaluate(extract, { ...await read(entry.href), check: sample.checks[i] });
-    if (!projected) throw blocked();
+    if (!projected?.html) throw blocked(projected?.reason);
     for (const address of projected.images) addresses.add(address);
     entry.images = projected.images;
     entry.dangling = projected.dangling;
     chapters[entry.href] = projected.html;
   }
+  progress.sample = 'IMAGES';
   return { chapters, selections, images: await illustrations(addresses) };
 }
 
@@ -120,13 +124,13 @@ export function selectEntries(sample, links, paths = sample.ids.map(id => pathFo
   const normalize = label => label.replaceAll('貧', '贫').replaceAll('话', '話').replace(/\s+/g, '');
   return sample.checks.map(({ pos, groups }, i) => {
     const entry = links[pos - 1];
-    if (!entry?.title || entry.href !== paths[i] || links.filter(e => e.href === entry.href).length !== 1) throw blocked();
+    if (!entry?.title || entry.href !== paths[i] || links.filter(e => e.href === entry.href).length !== 1) throw blocked('POSITION');
     const labels = entry.path.map(g => g.label);
     if (sample.book === saint) {
-      if (!entry.subsection || labels.length !== 1) throw blocked();
+      if (!entry.subsection || labels.length !== 1) throw blocked('GROUP');
       labels.push(entry.subsection);
     }
-    if (labels.length !== groups.length || labels.some((label, j) => !label || normalize(label) !== normalize(groups[j]))) throw blocked();
+    if (labels.length !== groups.length || labels.some((label, j) => !label || normalize(label) !== normalize(groups[j]))) throw blocked('GROUP');
     return entry;
   });
 }
