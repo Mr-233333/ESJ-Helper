@@ -1,10 +1,11 @@
 import { preflight } from '../scripts/acceptance/authenticated.mjs';
 import { blocked } from './reader.mjs';
+import { illustrations } from './images.mjs';
 import { origin, pathFor, saint } from './plan.mjs';
 
 // These projections run on a blank, offline observer. No site page is mounted.
 // Only text labels and their ancestor paths leave the catalog parser.
-function catalog({ html, url, book }) {
+export function catalog({ html, url, book }) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const title = doc.querySelector('.book-detail h2')?.textContent.trim();
   if (!title || doc.querySelector('#oops,form[action*="/my/login"]')) return;
@@ -13,20 +14,28 @@ function catalog({ html, url, book }) {
     if (new URL(node.getAttribute('href') || node.content, url).href !== url) return;
   }
   const groups = [...doc.querySelectorAll('#chapterList details')];
-  const links = [...doc.querySelectorAll('#chapterList a[href]')].map(a => {
+  const links = [];
+  const sections = new Map();
+  for (const a of doc.querySelectorAll('#chapterList p.non, #chapterList a[href]')) {
+    const parent = a.closest('details');
+    if (a.matches('p.non')) {
+      if (!a.querySelector('a[href]')) sections.set(parent, a.textContent.trim());
+      continue;
+    }
     const link = new URL(a.getAttribute('href'), url);
-    if (link.origin !== base.origin || link.search || link.username || link.password ||
-        !link.pathname.startsWith('/forum/' + book + '/')) return null;
+    if (link.origin !== base.origin || !link.pathname.startsWith('/forum/' + book + '/')) continue;
+    if (link.search || link.username || link.password || link.hash) return;
     const path = [];
     for (let g = a.closest('details'); g && groups.includes(g); g = g.parentElement.closest('details')) {
       path.unshift({ label: g.querySelector(':scope > summary')?.textContent.trim(), index: groups.indexOf(g) });
     }
-    return { path, href: link.pathname, title: (a.textContent.trim() || a.dataset.title || '').trim() };
-  });
+    links.push({ path, subsection: sections.get(parent), href: link.pathname,
+      title: (a.textContent.trim() || a.dataset.title || '').trim() });
+  }
   return { title, links };
 }
 
-function extract({ html, url }) {
+export function extract({ html, url, check }) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const { body, state } = window.inspectChapter(doc);
   if (state !== 'readable' || !window.matchesChapter(doc, url) || doc.querySelector('#oops') ||
@@ -35,7 +44,28 @@ function extract({ html, url }) {
     if (new URL(node.getAttribute('href') || node.content, url).href !== url) return;
   }
   body.querySelectorAll('script,iframe,object,embed,noscript,template,[hidden]').forEach(n => n.remove());
-  if (!(body.textContent.match(/[\p{L}\p{N}]/gu)?.length >= 20)) return;
+  const images = [...body.querySelectorAll('img:not(.decrypt_hack):not(#decrypt_hack)')].map(node => {
+    const src = node.getAttribute('src') || node.getAttribute('data-src') || node.getAttribute('data-original');
+    return src && new URL(src, url).href;
+  });
+  if (check.images !== 'unknown' && Boolean(images.length) !== check.images) return;
+  if (url.endsWith('/1711139277/268402.html') && images.length !== 3) return;
+  const prose = body.cloneNode(true);
+  prose.querySelectorAll('style,link').forEach(n => n.remove());
+  if (!images.length && !(prose.textContent.match(/[\p{L}\p{N}]/gu)?.length >= 20)) return;
+  // A declaration on an empty wrapper does not bind chapter text. Only
+  // classify a negative when the *same response* proves all of these facts.
+  let dangling = false;
+  if (check.text === 'inspect') {
+    const targets = [body, ...body.querySelectorAll('[style]')].filter(n =>
+      /^['"]?EncryptedFont['"]?\s*,\s*sans-serif$/i.test(n.style.fontFamily));
+    const missing = !/decrypt_hack|data:text\/css|@font-face|data:font\//i.test(html);
+    if (missing && targets.some(el => /[^\s\u200b]/u.test(el.textContent))) {
+      if (targets.length !== 1 || html.match(/EncryptedFont/gi)?.length !== 1 ||
+          body.querySelector('link[rel~=stylesheet]') || !prose.querySelector('p')) return;
+      dangling = true;
+    }
+  }
   // The fixed event carrier remains inert response data for DOMParser only.
   for (const el of [body, ...body.querySelectorAll('*')]) {
     for (const name of el.getAttributeNames()) {
@@ -45,7 +75,7 @@ function extract({ html, url }) {
   const styles = [...doc.querySelectorAll('style,link[rel=stylesheet]')].filter(el =>
     !body.contains(el) && (el.localName === 'style' ? /@font-face/.test(el.textContent) :
       /^data:text\/css/i.test(el.getAttribute('href')))).map(el => el.outerHTML).join('');
-  return '<!doctype html><head>' + styles + '</head><body>' + body.outerHTML + '</body>';
+  return { images, dangling, html: '<!doctype html><head>' + styles + '</head><body>' + body.outerHTML + '</body>' };
 }
 
 export async function prepare(page, fetchPage, exports) {
@@ -61,7 +91,7 @@ export async function prepare(page, fetchPage, exports) {
     if (result.status !== 200 || result.challenge || result.redirect) throw blocked();
     return { html: result.html, url };
   };
-  const books = new Map(), chapters = {}, selections = [];
+  const books = new Map(), chapters = {}, selections = [], addresses = new Set();
   for (const sample of exports) {
     const { book, ids } = sample;
     if (!books.has(book)) {
@@ -71,19 +101,32 @@ export async function prepare(page, fetchPage, exports) {
     }
     const { title, links } = books.get(book);
     const paths = ids.map(id => pathFor(book, id));
-    const start = links.findIndex(el => el?.href === paths[0]);
-    const entries = links.slice(start, start + ids.length);
-    if (start < 0 || paths.some((path, i) => entries[i]?.href !== path || !entries[i].title ||
-        links.filter(el => el?.href === path).length !== 1)) throw blocked();
-    if (book === saint && ids.length === 2 && (!entries[0].path.some(g => g.label === '序章') ||
-        !entries[1].path.some(g => /^[貧贫]民窟的天使$/.test(g.label)))) throw blocked();
+    const entries = selectEntries(sample, links, paths);
     selections.push({ ...sample, title, entries });
   }
-  for (const sample of selections) for (const { href } of sample.entries) {
-    if (chapters[href]) continue;
-    const body = await page.evaluate(extract, await read(href));
-    if (!body) throw blocked();
-    chapters[href] = body;
+  for (const sample of selections) for (const [i, entry] of sample.entries.entries()) {
+    if (chapters[entry.href]) continue;
+    const projected = await page.evaluate(extract, { ...await read(entry.href), check: sample.checks[i] });
+    if (!projected) throw blocked();
+    for (const address of projected.images) addresses.add(address);
+    entry.images = projected.images;
+    entry.dangling = projected.dangling;
+    chapters[entry.href] = projected.html;
   }
-  return { chapters, selections };
+  return { chapters, selections, images: await illustrations(addresses) };
+}
+
+export function selectEntries(sample, links, paths = sample.ids.map(id => pathFor(sample.book, id))) {
+  const normalize = label => label.replaceAll('貧', '贫').replaceAll('话', '話').replace(/\s+/g, '');
+  return sample.checks.map(({ pos, groups }, i) => {
+    const entry = links[pos - 1];
+    if (!entry?.title || entry.href !== paths[i] || links.filter(e => e.href === entry.href).length !== 1) throw blocked();
+    const labels = entry.path.map(g => g.label);
+    if (sample.book === saint) {
+      if (!entry.subsection || labels.length !== 1) throw blocked();
+      labels.push(entry.subsection);
+    }
+    if (labels.length !== groups.length || labels.some((label, j) => !label || normalize(label) !== normalize(groups[j]))) throw blocked();
+    return entry;
+  });
 }

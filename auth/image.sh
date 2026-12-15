@@ -22,9 +22,8 @@ node --input-type=module -e '
 chmod -R a+rX "$dir"
 docker build --no-cache --network=none -t esj-auth-local -f - "$dir" <<'IMAGE'
 FROM mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
-WORKDIR /audit
-COPY . .
+COPY . /audit/
 ENV ESJ_QUALITY_TOOLS=/audit/tools XDG_CACHE_HOME=/audit HOME=/tmp
 USER 1000:1000
-ENTRYPOINT ["node","auth/sandbox.mjs"]
+ENTRYPOINT ["/bin/sh","-c","cd /audit && exec node auth/sandbox.mjs"]
 IMAGE

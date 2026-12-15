@@ -36,7 +36,12 @@ test('Reject forged runs, reports, attempts and candidate substitution', () => {
   for (const status of ['BLOCKED', 'FAIL', 'SKIP', 'NETWORK_ERROR', 'AUTH_REQUIRED']) {
     assert.deepEqual(report(input, trusted, status, 1).passed, []);
   }
-  const result = report(input, trusted, 'PASS', 1);
+  const counts = { inspection: 'NONE', compressed: 2, kept: 1, images: 0 };
+  assert.throws(() => report(input, trusted, 'PASS', 1, { ...counts, inspection: 'forged' }));
+  const stable = report({ ...input, level: 'stable-drill' }, trusted, 'PASS', 1,
+    { ...counts, inspection: 'MISSING_SOURCE', images: 31 });
+  assert.deepEqual([stable.chapters, stable.exported, stable.rejected, stable.epubs, stable.txts], [41,40,1,13,1]);
+  const result = report(input, trusted, 'PASS', 1, counts);
   assert.deepEqual([result.epubs, result.chapters, result.passed.length], [5, 6, 8]);
 });
 
@@ -71,4 +76,84 @@ test('An unexpected address, challenge, timeout or expired account stops the pre
     assert.equal(output.status, expected);
     assert(!JSON.stringify(output).includes('NEVER_LOG_BODY'));
   }
+});
+
+test('Fixed groups and positions, no intervening or locked chapters, bounded anonymous images', async () => {
+  const { imageAddress, illustrations } = await import('./images.mjs');
+  const { selectEntries } = await import('./prepare.mjs');
+  const { allowed, exports: samples } = plan('stable-drill');
+  assert.deepEqual(plan('stable').exports, samples);
+  assert.deepEqual(samples.slice(0, 5), plan('beta').exports);
+  assert.equal(allowed.size, 46);
+  assert(![...allowed].some(url => url.includes('282156')));
+  assert.deepEqual(samples.slice(5).map(s => s.checks.map(c => c.pos)), [
+    [1,2,3,4,5,6,7,8,9], [1,2,3], [610,611,612,613,614,615,616,617,618],
+    [1,2,3,4,5,6], [8,9,10,11,12,13], [14,15,16,17,18], [30], [60], [100],
+  ]);
+  const links = samples[0].ids.map((id, i) => ({ title: 'fixture', href: '/forum/1796840387/' + id + '.html',
+    path: [{ label: '第一卷' }], subsection: i ? '2.貧民窟的天使' : '1.序章' }));
+  selectEntries(samples[0], links);
+  assert.throws(() => selectEntries(samples[0], links.toReversed()));
+  links[1].subsection = '1.序章';
+  assert.throws(() => selectEntries(samples[0], links));
+  for (const bad of ['http://images.novelpia.com/a.png','https://other.invalid/a.jpg','https://sub.images.novelpia.com/a.jpg',
+    'https://u@images.novelpia.com/a.png','https://images.novelpia.com:444/a.jpg','https://images.novelpia.com/a.png?token=bad',
+    'https://127.0.0.1/a.png','https://images.novelpia.com/../a.png']) assert.throws(() => imageAddress(bad));
+  let calls = 0;
+  const read = async (...args) => {
+    calls++;
+    assert.equal(args.length, 2);
+    assert(args[1] <= 30000);
+    return { bytes: Buffer.from('fixture'), mime: 'image/png' };
+  };
+  const url = 'https://images.novelpia.com/a.png';
+  await assert.rejects(illustrations(new Set([url, 'https://other.invalid/b.png']), read));
+  await assert.rejects(illustrations(new Set(Array.from({ length: 37 }, (_, i) => url + i + '.png')), read));
+  await illustrations(new Set([url, url]), read);
+  assert.equal(calls, 1);
+});
+
+test('Offline DOM distinguishes p.non from details and a font declaration from a text binding', async () => {
+  const { catalog, extract, selectEntries } = await import('./prepare.mjs');
+  const { inspectChapter } = await import('../src/site/chapter-status.js');
+  const { matchesChapter } = await import('../src/site/password-frame.js');
+  const { createRequire } = await import('node:module');
+  const { chromium } = createRequire(new URL('../tests/offline/package.json', import.meta.url))('playwright');
+  const browser = await chromium.launch({ env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+  try {
+    const page = await browser.newPage({ offline: true, serviceWorkers: 'block' });
+    await page.evaluate('window.inspectChapter = (' + inspectChapter + ');window.matchesChapter = (' + matchesChapter + ');');
+    const sample = plan('beta').exports[0];
+    const { links } = await page.evaluate(catalog, { book: sample.book, url: origin + '/detail/1796840387.html',
+      html: '<div class="book-detail"><h2>fixture</h2></div><div id="chapterList"><details><summary>第一卷</summary>' +
+        '<p class="non">1.序章</p><a href="/forum/1796840387/633826.html">1</a><p class="non">2.贫民窟的天使</p>' +
+        '<a href="/forum/1796840387/633997.html">2</a><p class="non">6</p></details></div>' });
+    assert.equal(selectEntries(sample, links)[1].path.length, 1);
+    const inspect = text => page.evaluate(extract, { check: { text: 'inspect', images: false },
+      url: origin + '/forum/1747656708/527636.html',
+      html: '<div class="forum-content"><span style="font-family:EncryptedFont,sans-serif">' + text +
+        '</span><p>這是足夠長的普通正文對照，僅供離線測試使用。</p></div>' });
+    assert.equal((await inspect(' ')).dangling, false);
+    assert.equal((await inspect('正文')).dangling, true);
+    const artwork = n => page.evaluate(extract, { check: { text: 'unknown', images: true },
+      url: origin + '/forum/1711139277/268402.html', html: '<div class="forum-content">' +
+        '<img src="https://images.novelpia.com/fixture.jpg">'.repeat(n) + '</div>' });
+    assert.equal(await artwork(2), undefined);
+    assert.equal((await artwork(3)).images.length, 3);
+  } finally { await browser.close(); }
+});
+
+test('Only the verified Alpha.6 digest can reuse its pinned guest checks', () => {
+  const digest = '298d45a1f70c4014b14c4a7e32110f75abceff950798b7d5e4d4fb58e211b750';
+  const alpha = { ...input, level: 'alpha', digest };
+  const prior = { ...run, path: '.github/workflows/alpha-acceptance.yml' };
+  const evidence = [jobs[0], { ...jobs[1], conclusion: 'skipped' },
+    { ...jobs[2], name: 'AUTH alpha ' + digest + ' / Trusted check' },
+    { ...jobs[0], name: 'Verify pinned Alpha evidence' }];
+  verifySource(alpha, prior, evidence, signed);
+  assert.throws(() => verifySource(alpha, prior, evidence.slice(0, 3), signed));
+  assert.throws(() => verifySource({ ...alpha, digest: input.digest }, prior, evidence, signed));
+  assert.throws(() => verifySource(alpha, { ...prior, event: 'push' }, evidence, signed));
+  assert.throws(() => report(alpha, trusted, 'BLOCKED', 1, { imageHost: 'bad.invalid/private' }));
+  assert.equal(report(alpha, trusted, 'BLOCKED', 1, { imageHost: 'other.invalid' }).imageHost, 'other.invalid');
 });

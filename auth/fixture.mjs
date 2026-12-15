@@ -13,10 +13,10 @@ export async function synthetic(file) {
   for (const sample of plan('beta').exports) {
     const entries = sample.ids.map((id, i) => {
       const href = pathFor(sample.book, id);
-      chapters[href] = sample.kind === 'mapped' ? (id === '527872' ?
+      chapters[href] = sample.checks[i].text === 'mapped' ? (id === '527872' ?
         template.replace('var style', "alert('解密中...'); var style").replace('this.parentNode.removeChild', "alert('解密成功！'); this.parentNode.removeChild") : template)
         : '<div class="forum-content"><p>雲圖測試軟體與滑鼠完整合成正文，第二行與標題對照。</p></div>';
-      return { href, title: '章節標題' + i, path: [{ index: i, label: i ? '貧民窟的天使' : '序章' }] };
+      return { href, title: '章節標題' + i, path: [{ index: 0, label: '第一卷' }], subsection: sample.checks[i].groups[1] };
     });
     selections.push({ ...sample, title: '離線測試', entries });
   }

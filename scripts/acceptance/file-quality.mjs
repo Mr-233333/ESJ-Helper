@@ -316,7 +316,7 @@ export function assertChapterContent(expected, actual, convert) {
     const output = actual.chapters[index];
     const actualText = projectedText(output.runs);
     const expectedText = projectedText(chapter.runs, chapter.mapped ? undefined : convert);
-    assert(actualText && !actualText.includes('\ufffd') && !actualText.includes('[抓取失败:') &&
+    assert((actualText || chapter.images.length && !expectedText) && !actualText.includes('\ufffd') && !actualText.includes('[抓取失败:') &&
       actualText === validXml(expectedText), 'EPUB chapter ' + (index + 1) + ' text is incomplete, duplicated, garbled or incorrectly converted');
     assert(!output.hasInjectedMarkup && equal(output.blocks, chapter.blocks) && output.separators === chapter.separators,
       'EPUB chapter ' + (index + 1) + ' lost paragraph, line-break or formatting structure');
@@ -444,4 +444,4 @@ export async function inspectOnlineQuality(root, check, files) {
   }
 }
 
-export { epubPackage, compareNavigation };
+export { epubPackage, compareNavigation, checkReferences };

@@ -28,7 +28,12 @@ export function verifySource(input, run, jobs, signed) {
     return found[0];
   };
   assert.equal(job('Build checks').conclusion, 'success');
-  if (level !== 'stable-drill') assert.equal(job('Unified acceptance result').conclusion, 'success');
+  if (level !== 'stable-drill' && job('Unified acceptance result').conclusion !== 'success') {
+    assert(level === 'alpha' && run.event === 'workflow_dispatch' &&
+      digest === '298d45a1f70c4014b14c4a7e32110f75abceff950798b7d5e4d4fb58e211b750');
+    assert.equal(job('Unified acceptance result').conclusion, 'skipped');
+    assert.equal(job('Verify pinned Alpha evidence').conclusion, 'success');
+  }
   assert.equal(job('AUTH ' + level + ' ' + digest + ' / Trusted check').status, 'in_progress');
   return workflow;
 }

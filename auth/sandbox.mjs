@@ -8,7 +8,8 @@ import { inspectChapter } from '../src/site/chapter-status.js';
 import { openccData, brotliData } from '../src/platform/data-sources.js';
 import { offlineBytes } from '../scripts/acceptance/test-data.mjs';
 import { checkEpubCompliance } from '../scripts/acceptance/epubcheck.mjs';
-import { chapterProjections, assertChapterContent, compareNavigation, epubPackage } from '../scripts/acceptance/file-quality.mjs';
+import { verifyIllustrations } from '../scripts/acceptance/cover.mjs';
+import { checkReferences, chapterProjections, assertChapterContent, compareNavigation, epubPackage } from '../scripts/acceptance/file-quality.mjs';
 import { readBomTxt } from '../scripts/acceptance/download-files.mjs';
 import { origin, pathFor } from './plan.mjs';
 
@@ -23,12 +24,16 @@ const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').r
 // Reproduce only the approved consecutive range. Rebuild the nesting from
 // observed catalog indices. Never mount a site page, script or event attribute.
 function detail({ title, entries }) {
-  let html = '', previous = [];
-  for (const { href, title, path } of entries) {
+  let html = '', previous = [], section;
+  for (const { href, title, path, subsection } of entries) {
     let common = 0;
     while (common < path.length && previous[common]?.index === path[common].index) common++;
     html += '</details>'.repeat(previous.length - common);
     for (const group of path.slice(common)) html += '<details open><summary>' + escape(group.label) + '</summary>';
+    if (subsection && (subsection !== section || common !== previous.length)) {
+      html += '<p class="non">' + escape(subsection) + '</p>';
+    }
+    section = subsection;
     html += '<a href="' + href + '">' + escape(title) + '</a>';
     previous = path;
   }
@@ -40,7 +45,9 @@ function detail({ title, entries }) {
     '</div></div></body></html>';
 }
 
-async function drive(browser, script, sample, chapters) {
+async function drive(browser, script, sample, chapters, images) {
+  const permitted = new Map(images.filter(im => sample.entries.some(e => e.images?.includes(im.url)))
+    .map(im => [im.url, im]));
   const page = await browser.newPage({ offline: true, serviceWorkers: 'block', acceptDownloads: true });
   const selected = new Set(sample.entries.map(e => origin + e.href));
   const reads = new Set();
@@ -56,6 +63,11 @@ async function drive(browser, script, sample, chapters) {
         reads.add(address);
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body: chapters[new URL(address).pathname] });
       }
+      if (permitted.has(address) && request.resourceType() === 'fetch') {
+        const image = permitted.get(address);
+        return route.fulfill({ body: image.bytes, contentType: image.record.mime,
+          headers: { 'access-control-allow-origin': origin } });
+      }
       if (resources.has(address)) return route.fulfill({ body: resources.get(address),
         headers: { 'access-control-allow-origin': origin }, contentType: 'application/octet-stream' });
     }
@@ -65,7 +77,7 @@ async function drive(browser, script, sample, chapters) {
   await page.addInitScript(({ script, font }) => {
     localStorage.setItem('esj-helper-preferences', JSON.stringify({ exportMode: 'override', script, fontMode: font,
       engine: 'opencc', idioms: true, embedContents: true, embedSynopsis: false }));
-  }, sample);
+  }, { script: sample.script, font: sample.font });
   await page.addInitScript({ content: script });
   page.setDefaultTimeout(10000);
   await page.goto(url);
@@ -84,11 +96,17 @@ async function drive(browser, script, sample, chapters) {
   const file = await (await pending).path();
   assert(!denied && (await stat(file)).size < 96 * 1024 ** 2);
   assert.deepEqual(reads, selected);
-  assert.equal(await dialog.locator('.esj-warning').count(), 0);
+  await dialog.locator('[data-result=chapters]').waitFor({ state: 'attached' });
+  const negative = sample.entries.some(e => e.dangling);
+  assert.equal(await dialog.locator('.esj-warning').count(), negative ? 2 : 0);
+  if (negative) {
+    assert.equal(await dialog.locator('[data-result=chapters] .esj-warning').textContent(), '缺失 1 章');
+    assert.match(await dialog.locator('[data-result=fonts] .esj-warning').textContent(), /^(字体|字型)不可用 1 章$/);
+  }
   return { file, context: page.context() };
 }
 
-async function verify(page, sample, chapters, file) {
+async function verify(page, sample, chapters, file, images, counts) {
   const convert = sample.script === 'original' ? s => s : simplify;
   const ids = sample.entries.map((_, i) => 'chapter' + (i + 1));
   const titles = sample.entries.map(e => convert(e.title));
@@ -97,7 +115,12 @@ async function verify(page, sample, chapters, file) {
     const body = new DOMParser().parseFromString(html, 'text/html').querySelector('.forum-content');
     const bindings = new Map();
     const state = window.detect(body, bindings);
-    if (state === 'uncertain') throw new Error();
+    if (state === 'uncertain') {
+      const binding = bindings.get('encryptedfont');
+      if (!bindings.unresolved || bindings.size !== 1 || binding?.source !== undefined ||
+          binding?.nodes.size !== 1 || bindings.carriers.size !== 0) throw new Error();
+      return { body: body.outerHTML, faces: [], missing: true };
+    }
     for (const node of bindings.carriers ?? []) node.remove();
     body.querySelectorAll('link,style').forEach(node => node.remove());
     return { body: body.outerHTML, faces: [...bindings.values()].map(({ source, nodes }) => ({
@@ -107,7 +130,15 @@ async function verify(page, sample, chapters, file) {
   const expected = await page.evaluate(chapterProjections, { chapters: raw.map((ch, i) => ({ ...ch, html: fonts[i].body })) });
   expected.chapters.forEach((ch, i) => {
     ch.mapped = Boolean(fonts[i].faces.length);
-    if (sample.kind !== 'auto') assert.equal(ch.mapped, sample.kind === 'mapped');
+    const check = sample.checks[i];
+    assert.equal(Boolean(fonts[i].missing), Boolean(sample.entries[i].dangling));
+    if (check.text === 'normal' || check.text === 'mapped') assert.equal(ch.mapped, check.text === 'mapped');
+    if (check.text === 'inspect') {
+      assert.equal(sample.ids[i], '527636');
+      counts.inspection = fonts[i].missing ? 'MISSING_SOURCE' : ch.mapped ? 'MAPPED' : 'NORMAL';
+    }
+    if (fonts[i].missing) assert.equal(check.text, 'inspect');
+    assert.deepEqual(ch.images, sample.entries[i].images ?? []);
   });
   if (sample.format === 'txt') {
     const text = await readBomTxt(file);
@@ -130,11 +161,24 @@ async function verify(page, sample, chapters, file) {
   assert.deepEqual(pkg.source, [origin + pathFor(sample.book)]);
   const entries = ids.map(id => ({ html: docs['OEBPS/' + id + '.xhtml'] }));
   const output = await page.evaluate(chapterProjections, { chapters: entries, beta: true });
-  assertChapterContent(expected, output, convert);
+  const archive = { entries: Object.keys(zip), entry: path => Buffer.from(zip[path]) };
+  checkReferences(archive, pkg, 'absent');
+  const success = (_, i) => !fonts[i].missing;
+  assertChapterContent({ chapters: expected.chapters.filter(success) }, { chapters: output.chapters.filter(success) }, convert);
+  const verified = await verifyIllustrations(page, { bodies: images, readings: [] }, archive,
+    expected.chapters, output.chapters, pkg.manifest);
+  counts.images += verified.length;
   assert.deepEqual(output.chapters.map(ch => ch.title), titles);
   compareNavigation(pkg, { groups: sample.entries.map(e => e.path) }, titles, convert, pkg.navTree[0].label === '目錄');
   const references = new Map();
   for (const [i, { html }] of entries.entries()) {
+    if (fonts[i].missing) {
+      const ch = output.chapters[i];
+      assert.equal(ch.runs.map(run => run.value).join('').trim(),
+        '[抓取失败: 字体不可用（字体绑定） ' + raw[i].url + ']');
+      assert(!ch.hasInjectedMarkup && !ch.images.length && !/@font-face|decrypt_hack|\son\w+=/i.test(html));
+      continue;
+    }
     assert(!/decrypt_hack|\son\w+=|@import|<link\b|抓取失败|图片下载失败/i.test(html));
     const rules = [...html.matchAll(/@font-face\{font-family:(font\d+);src:url\("(fonts\/font\d+\.\w+)"\)/g)];
     assert.equal(rules.length, fonts[i].faces.length);
@@ -145,6 +189,8 @@ async function verify(page, sample, chapters, file) {
       const source = Buffer.from(base64, 'base64');
       assert.equal(references.get(sha(source)) ?? href, href);
       references.set(sha(source), href);
+      if (source.equals(font)) counts.kept++;
+      else counts.compressed++;
       if (sample.font === 'keep') assert(source.equals(font));
       else assert(font.length < source.length || source.equals(font));
       for (const fallback of fallbacks) assert(html.replaceAll('&quot;', '"').includes(name + (fallback ? ', ' + fallback : '') + ' !important'));
@@ -162,8 +208,13 @@ async function verify(page, sample, chapters, file) {
 async function main() {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
-  const { script, digest, chapters, selections } = JSON.parse(Buffer.concat(chunks));
+  const { script, digest, chapters, selections, images: inputImages = [] } = JSON.parse(Buffer.concat(chunks));
   assert.equal(sha(script), digest);
+  const counts = { inspection: 'NONE', images: 0, kept: 0, compressed: 0 };
+  const images = inputImages.map(({ url, mime, payload }) => {
+    const bytes = Buffer.from(payload, 'base64');
+    return { url, bytes, record: { mime, sha256: sha(bytes) } };
+  });
   for (const spec of [openccData, brotliData]) for (const url of spec.sources) resources.set(url, Buffer.from(await offlineBytes(spec)));
   // The sampling classifier reads the table as text. This fixture is never executed.
   resources.set(origin + '/assets/js/chinese_convert.js', await readFile('tests/offline/fixtures/chinese_convert.js'));
@@ -174,11 +225,11 @@ async function main() {
     const detector = await readFile('src/site/mapped-text.js', 'utf8');
     await observer.addScriptTag({ content: detector.replace(/^export /gm, '') + '\nwindow.detect = detectMappedText;' });
     for (const sample of selections) {
-      const { file, context } = await drive(browser, script, sample, chapters);
-      await verify(observer, sample, chapters, file);
+      const { file, context } = await drive(browser, script, sample, chapters, images);
+      await verify(observer, sample, chapters, file, images, counts);
       await context.close();
     }
   } finally { await browser.close(); }
-  process.stdout.write('VERIFIED');
+  process.stdout.write(JSON.stringify(counts));
 }
 await main().catch(() => { process.exitCode = 1; });

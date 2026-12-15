@@ -5,6 +5,7 @@ import { appendFile, readFile } from 'node:fs/promises';
 import { hash, identity } from './identity.mjs';
 import { plan } from './plan.mjs';
 import { prepare } from './prepare.mjs';
+import { safeHost } from './images.mjs';
 import { readOnly } from './reader.mjs';
 
 export const limits = ['run', '--rm', '-i', '--pull=never',
@@ -19,10 +20,20 @@ export function sandbox(input) {
   { input: JSON.stringify(input), env, timeout: 600000, maxBuffer: 1024, encoding: 'utf8' });
   if (result.error) spawnSync('docker', ['rm', '-f', name], { env, timeout: 10000, stdio: 'ignore' });
   if (result.status !== 0 && result.status !== 1) throw new Error('Isolation unavailable');
-  assert(result.status === 0 && result.stdout === 'VERIFIED' && !result.stderr && !result.error);
+  assert(result.status === 0 && !result.stderr && !result.error);
+  const { inspection, images, compressed, kept } = JSON.parse(result.stdout);
+  const entries = input.selections.flatMap(s => s.entries);
+  const inspected = entries.find(e => e.href === '/forum/1747656708/527636.html');
+  if (!inspected) assert.equal(inspection, 'NONE');
+  else if (inspected.dangling) assert.equal(inspection, 'MISSING_SOURCE');
+  else assert(['NORMAL', 'MAPPED'].includes(inspection));
+  assert([images, compressed, kept].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 512));
+  assert.equal(images, input.selections.reduce((n, s) => n + (s.format === 'txt' ? 0 :
+    new Set(s.entries.flatMap(e => e.images ?? [])).size), 0));
+  return { inspection, images, compressed, kept };
 }
 
-async function run(input, state) {
+async function run(input, state, counters) {
   const { exports, allowed } = plan(input.level);
   if (!state) return 'AUTH_REQUIRED';
   const script = await readFile(process.env.RUNNER_TEMP + '/candidate.bin', 'utf8');
@@ -36,19 +47,33 @@ async function run(input, state) {
     const page = await browser.newPage({ offline: true, serviceWorkers: 'block' });
     approved = await prepare(page, read, exports);
   } finally { await browser.close(); }
-  if (exports.length) sandbox({ script, digest: input.digest, ...approved });
+  if (exports.length) Object.assign(counters, sandbox({ script, digest: input.digest, ...approved }));
   return 'PASS';
 }
 
-export function report(input, trusted, status, elapsed) {
+export function report(input, trusted, status, elapsed, counters = {}) {
   const binding = identity(input);
   assert(/^[a-f0-9]{40}$/.test(trusted));
   assert(['PASS', 'BLOCKED', 'AUTH_REQUIRED', 'NETWORK_ERROR', 'FAIL', 'SKIP'].includes(status));
   assert(Number.isSafeInteger(elapsed) && elapsed >= 0);
   const ranges = status === 'PASS' ? plan(binding.level).exports : [];
-  return { schema: 1, ...binding, sourceAttempt: 1, trusted, attempt: 1, status, elapsed,
+  const chapters = new Set(ranges.flatMap(x => x.ids)).size;
+  if (ranges.length) {
+    if (binding.level.startsWith('stable')) {
+      assert(['NORMAL', 'MAPPED', 'MISSING_SOURCE'].includes(counters.inspection));
+      assert(counters.images >= 8);
+    } else assert.equal(counters.inspection, 'NONE');
+    assert([counters.images, counters.compressed, counters.kept].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 512));
+    assert(counters.kept >= 1 && counters.compressed + counters.kept >= 3);
+  } else if (status === 'BLOCKED' && safeHost(counters.imageHost)) {
+    assert.deepEqual(Object.keys(counters), ['imageHost']);
+  } else assert.deepEqual(counters, {});
+  const rejected = Number(counters.inspection === 'MISSING_SOURCE');
+  return { schema: 2, ...binding, imageHost: counters.imageHost, sourceAttempt: 1, trusted, attempt: 1, status, elapsed,
     passed: status === 'PASS' ? ['AUTH01', 'AUTH02', 'AUTH03', ...ranges.map(sample => sample.id)] : [],
-    chapters: new Set(ranges.flatMap(x => x.ids)).size, epubs: ranges.filter(x => x.format === 'epub').length };
+    chapters, exported: chapters - rejected, rejected, inspection: counters.inspection, images: counters.images,
+    kept: counters.kept, compressed: counters.compressed, txts: ranges.filter(x => x.format === 'txt').length,
+    epubs: ranges.filter(x => x.format === 'epub').length };
 }
 
 if (import.meta.main) {
@@ -56,9 +81,12 @@ if (import.meta.main) {
   const state = process.env.ESJ_TEST_STORAGE_STATE;
   delete process.env.ESJ_TEST_STORAGE_STATE;
   const input = identity(JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH)).inputs);
-  const status = await run(input, state).catch(error => error.network ? 'NETWORK_ERROR' :
-    ['BLOCKED', 'AUTH_REQUIRED'].includes(error.status) ? error.status : 'FAIL');
-  const result = report(input, process.env.GITHUB_SHA, status, Date.now() - start);
+  const counters = {};
+  const status = await run(input, state, counters).catch(error => {
+    if (error.status === 'BLOCKED' && safeHost(error.imageHost)) counters.imageHost = error.imageHost;
+    return error.network ? 'NETWORK_ERROR' : ['BLOCKED', 'AUTH_REQUIRED'].includes(error.status) ? error.status : 'FAIL';
+  });
+  const result = report(input, process.env.GITHUB_SHA, status, Date.now() - start, counters);
   await appendFile(process.env.GITHUB_STEP_SUMMARY, '    ' + JSON.stringify(result) + '\n');
   await appendFile(process.env.GITHUB_OUTPUT, 'status=' + status + '\n');
   if (status !== 'PASS') process.exitCode = 1;
