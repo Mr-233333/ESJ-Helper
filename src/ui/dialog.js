@@ -1,3 +1,4 @@
+import { keepScreenAwake } from '../platform/wake-lock.js';
 import { exportBusy } from '../platform/data-idle.js';
 import { createDownloadMotion } from './download-motion.js';
 import { passwordPanel, renderDetails } from './download-details.js';
@@ -457,6 +458,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     task = current;
     exportBusy(true, scriptOption.value !== 'original' && engineOptions.value === 'opencc');
     const { signal } = current.controller;
+    keepScreenAwake(signal);
     const txt = event.submitter?.value === 'txt';
     const interfaceLanguage = locale;
     const useAutomatic = preferences.exportMode === 'auto' && !manualConversion;

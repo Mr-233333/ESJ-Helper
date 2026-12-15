@@ -157,10 +157,10 @@ export function createDialogView(actions) {
       .esj-motion :focus-visible { outline-offset: -2px; }
       .esj-progress-box { padding: 8px 1px 1px; }
       .esj-progress-track {
-        height: 8px; margin-bottom: 10px; border-radius: 8px; background: #e8ebe8; position: relative; overflow: hidden;
+        --track-height: 8px; height: var(--track-height); margin-bottom: 10px; border-radius: var(--track-height); background: #e8ebe8; position: relative; overflow: hidden;
       }
       .esj-progress-capsule {
-        position: absolute; inset: 0 auto 0 0; width: 30%;
+        position: absolute; inset: 0 auto 0 0; width: 30%; min-width: min(100%, var(--track-height));
         border-radius: inherit; background: #4f755d;
       }
       .esj-progress-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -229,6 +229,8 @@ export function createDialogView(actions) {
         .esj-meta-row label, .esj-password small, .esj-status, .esj-hint, .esj-preview, .esj-elapsed, .esj-separator,
         .esj-outcome[data-result-state], .esj-details [data-result], .esj-details span:last-of-type,
         .esj-details small, .esj-tip, .esj-size { color:#c0ccc5; }
+        .esj-progress-track { background:#414d46; }
+        .esj-progress-capsule { background:#98c6a9; }
         .esj-password .esj-unlock input[aria-invalid=true] { background:#422c2c; border-color:#ff9999; outline-color:#ff9999; }
         .esj-unlock a { color:#d8f6e0; background:#304839; }
         .esj-password [role=alert], .esj-status[data-error], .esj-progress-actions button[data-cancel-download] { color:#ffa8a8; }

@@ -1,3 +1,4 @@
+import { pageContext } from '../site/original-page.js';
 import { chapterRead } from '../site/chapter-network.js';
 import { checkAbort, shareRead } from '../platform/abort.js';
 import { readResponse, SAMPLE_TIMEOUT, sleep } from '../platform/request.js';
@@ -9,7 +10,9 @@ function classifyChapterScript(html, response, tables) {
   const { state, body: content } = inspectChapter(new DOMParser().parseFromString(html, 'text/html'), {
     url: response.url, challenge: response.headers.get('cf-mitigated') === 'challenge'
   });
-  if (state !== 'readable' || detectMappedText(content) !== 'normal') return null;
+  if (state !== 'readable') return null;
+  const type = detectMappedText(content);
+  if (type !== 'normal') return type === 'mapped' ? { mapped: true } : null;
   content.querySelectorAll('script, style, noscript, template, [hidden], form, button').forEach(node => node.remove());
   const text = content.textContent.slice(0, 6000);
   return { script: classifyTextScript(text, tables), length: text.match(/\p{Script=Han}/gu)?.length ?? 0 };
@@ -35,11 +38,30 @@ export function classifyTextScript(text, tables) {
   return simplified > traditional ? 'originalSimplified' : 'originalTraditional';
 }
 
-const chapterScriptSamples = new Map();
+// Page-local classifications only. Never retain text, CSS or font bytes.
+let cache;
+function sampleCache() {
+  const key = pageContext();
+  if (cache?.key !== key || Date.now() >= cache.expires) {
+    cache = { key, expires: Date.now() + 300000, languages: new Map(), mapped: new Set(), pending: new Map() };
+  }
+  return cache;
+}
 
-const pendingSamples = new Map();
+function remember(samples, url, sample) {
+  const { languages, mapped } = samples;
+  if (sample.mapped) {
+    languages.delete(url);
+    mapped.add(url);
+    if (mapped.size > 512) mapped.delete(mapped.values().next().value);
+  } else {
+    mapped.delete(url);
+    languages.set(url, sample);
+    if (languages.size > 512) languages.delete(languages.keys().next().value);
+  }
+}
 
-function readSample(url, runChapterTask, tables, signal) {
+function readSample(pendingSamples, url, runChapterTask, tables, signal) {
   let read = pendingSamples.get(url);
   if (!read) {
     const remove = () => {
@@ -47,7 +69,7 @@ function readSample(url, runChapterTask, tables, signal) {
     };
     read = shareRead(sampleSignal => runChapterTask(() => chapterRead(sampleSignal, () =>
       readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT, async response => {
-        if (response.url && new URL(response.url).pathname !== new URL(url).pathname) return null;
+        if (response.status !== 200 || (response.url && response.url !== url)) return null;
         return classifyChapterScript(await response.text(), response, tables);
       })), sampleSignal).finally(remove), remove);
     pendingSamples.set(url, read);
@@ -72,33 +94,44 @@ function sampleOrder(urls) {
 
 export async function detectOriginalScript(chapters, runChapterTask, signal, slots = 3) {
   checkAbort(signal);
-  const urls = [...new Set(chapters.map(ch => ch.url))].filter(url => new URL(url).origin === location.origin);
+  const samples = sampleCache();
+  const candidates = new Set();
+  let complete = true;
+  for (const chapter of chapters) {
+    const url = new URL(chapter.url, location.href);
+    if (url.origin !== location.origin || url.username || url.password) { complete = false; continue; }
+    url.hash = '';
+    candidates.add(url.href);
+  }
+  const urls = [...candidates];
   if (!urls.length) return 'originalUnknown';
-  const minimum = urls.length <= 3 ? 20 : 80;
+  const minimum = chapters.length <= 3 ? 20 : 80;
   const controller = new AbortController();
   const abort = () => controller.abort();
   const timer = setTimeout(abort, SAMPLE_TIMEOUT);
   signal?.addEventListener('abort', abort, { once: true });
   const valid = [];
   try {
-    const order = sampleOrder(urls).filter(url => {
-      const sample = chapterScriptSamples.get(url);
-      if (!sample || sample.length < minimum) return true;
-      if (valid.length < 3) valid.push(sample.script);
-      return false;
-    });
-    if (valid.length < 3 && order.length) {
+    const remaining = urls.filter(url => !samples.mapped.has(url));
+    const eligible = url => samples.languages.get(url)?.length >= minimum;
+    const known = remaining.filter(eligible);
+    if (known.length) {
+      for (const url of sampleOrder(known).slice(0, 3)) valid.push(samples.languages.get(url).script);
+    }
+    if (valid.length < 3 && remaining.length > known.length) {
+      const order = sampleOrder(remaining).filter(url => !eligible(url)).slice(0, 9 - valid.length);
       const tables = await getConversionTables(controller.signal);
       let active = 0;
       async function worker() {
         while (order.length && !controller.signal.aborted) {
           const url = order.shift();
           active++;
-          const sample = await readSample(url, runChapterTask, tables, controller.signal).catch(() => null);
+          const sample = await readSample(samples.pending, url, runChapterTask, tables, controller.signal).catch(() => null);
           active--;
           if (controller.signal.aborted) break;
-          if (!sample || sample.length < minimum || sample.script === 'originalUnknown') continue;
-          chapterScriptSamples.set(url, sample);
+          if (!sample || (!sample.mapped && (sample.length < minimum || sample.script === 'originalUnknown'))) continue;
+          remember(samples, url, sample);
+          if (sample.mapped) continue;
           valid.push(sample.script);
           if (valid.length === 3) return abort();
           // Give healthy initial reads a chance to finish before hedging a slow one.
@@ -114,6 +147,8 @@ export async function detectOriginalScript(chapters, runChapterTask, signal, slo
     abort();
   }
   checkAbort(signal);
-  if (valid.length < Math.min(2, urls.length)) return 'originalUnknown';
+  if (samples.key !== pageContext()) return 'originalUnknown';
+  if (complete && urls.every(url => samples.mapped.has(url))) return 'originalMapped';
+  if (valid.length < Math.min(2, chapters.length)) return 'originalUnknown';
   return new Set(valid).size > 1 ? 'originalMixed' : valid[0];
 }

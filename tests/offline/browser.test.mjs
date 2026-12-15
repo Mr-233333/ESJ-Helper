@@ -165,6 +165,53 @@ test('O06 Detect traditional, simplified, mixed, Japanese and mapped original te
   assert.deepEqual(timing.aborted, [0, 0]);
   assert.deepEqual(timing.reads.slice(0, 3), [0, 4, 8]);
   assert.equal(timing.reads.filter(i => i === 8).length, 1);
+  const cached = await page.evaluate(async ({ template, markerOnly }) => {
+    const { detectOriginalScript } = await import('/__src/conversion/detect.js');
+    const fetch = window.fetch, now = Date.now;
+    const reads = [];
+    const body = content => '<div class="forum-content">' + content + '</div>';
+    const ordinary = body('雲圖測試軟體'.repeat(20));
+    const samples = { 11: ordinary, 12: markerOnly, 13: body('<div id="oops"><input id="pw"><button>送出</button></div>'),
+      14: null, 15: '<title>Just a moment...</title>' + template, 16: '<form action="/my/login"><input type="password"></form>' };
+    const detect = (...ids) => detectOriginalScript(ids.map(id => ({ url: location.origin + '/mapped/' + id })), task => task());
+    window.fetch = async url => {
+      const index = Number(url.split('/').at(-1));
+      reads.push(index);
+      if (samples[index] === null) throw new Error('offline');
+      return new Response(samples[index] ?? template);
+    };
+    try {
+      const range = Array.from({ length: 10 }, (_, i) => i + 1);
+      const partial = await detect(...range);
+      const first = reads.splice(0);
+      const all = await detect(...range);
+      const single = await detect('1#fragment');
+      const repeat = reads.splice(0);
+      const mixed = await detect(1, 11);
+      const retry = [12, 13, 14, 15, 16];
+      const failed = await detect(1, ...retry);
+      for (const id of retry) samples[id] = template;
+      const recovered = await detect(1, ...retry);
+      const retried = reads.splice(0).sort();
+      samples[1] = ordinary;
+      Date.now = () => now() + 301000;
+      const changed = await detect(1);
+      history.replaceState({}, '', location.pathname + '?session=2');
+      samples[1] = template;
+      const isolated = await detect(1);
+      return { partial, all, first, single, repeat, mixed, failed, recovered, retried, changed, isolated, reads };
+    } finally { window.fetch = fetch; Date.now = now; }
+  }, { template: bindingSamples.template, markerOnly: fontSamples.markerOnly });
+  assert.equal(cached.partial, 'originalUnknown');
+  assert.equal(cached.first.length, 9);
+  assert.equal(cached.repeat.length, 1);
+  assert.equal(new Set([...cached.first, ...cached.repeat]).size, 10);
+  assert.deepEqual([cached.all, cached.single, cached.recovered, cached.isolated], Array(4).fill('originalMapped'));
+  assert.equal(cached.mixed, 'originalUnknown');
+  assert.equal(cached.failed, 'originalUnknown');
+  assert.deepEqual(cached.retried, [11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 16]);
+  assert.equal(cached.changed, 'originalTraditional');
+  assert.deepEqual(cached.reads, [1, 1]);
   const states = await page.evaluate(async samples => {
     const { detectMappedText } = await import('/__src/site/mapped-text.js');
     const parser = new DOMParser();
@@ -345,6 +392,48 @@ test('O14 EPUB converts an idiom across bold and italic without removing their m
     return parseChapterContent(body, { n: 0 }, {}, convert).html;
   });
   assert.match(result, /还有<strong>软<\/strong><em>件<\/em>与鼠标。/);
+
+  const label = '網路漫畫 粉絲藝術';
+  const simple = '网路漫画 粉丝艺术';
+  const idiomatic = '网络漫画 粉丝艺术';
+  const raw = (await readFile(new URL('./fixtures/detail.html', import.meta.url), 'utf8'))
+    .replaceAll('測試書：雲端地圖', label).replace('第三章：歸途', label);
+  const simplified = raw.replaceAll(label, simple).replace('trans active', 'trans')
+    .replace('trans" data-encode="1', 'trans active" data-encode="1');
+  const { page: titles } = await checkout(t, { candidate: true, respond: async (route, url) => {
+    if (url.pathname !== bookPath) return false;
+    const live = route.request().isNavigationRequest() && url.search === '?simplified';
+    await route.fulfill({ contentType: 'text/html; charset=utf-8', body: live ? simplified : raw });
+    return true;
+  } });
+  await titles.emulateMedia({ reducedMotion: 'reduce' });
+  for (const [native, script, idioms, expected] of [
+    [false, 'original', false, label], [false, 'simplified', false, simple],
+    [false, 'simplified', true, idiomatic], [true, 'simplified', true, idiomatic]
+  ]) {
+    if (script === 'original' || native) {
+      await openExport(titles, bookPath + (native ? '?simplified' : ''));
+      await exportField(titles, '[name=start]').fill('3');
+    }
+    if (native) {
+      assert.equal(await titles.locator('.book-detail h2').textContent(), simple);
+      await exportField(titles, '[name=title]').fill('自訂' + label);
+    }
+    await setScript(titles, script, 'opencc', idioms);
+    const bookTitle = native ? '自订' + expected : expected;
+    const txt = await readBomTxt(await download(titles, 'txt'));
+    assert.equal(txt.split('\n')[0], bookTitle);
+    assert.ok(txt.includes('\n\n' + expected + '\n\n'));
+    const epub = openEpub(await download(titles, 'epub'));
+    const xml = epub.xml('chapter1.xhtml');
+    assert.ok(xml.includes('<title>' + expected + '</title>') && xml.includes('<h1>' + expected + '</h1>'));
+    for (const file of ['navigation.xhtml', 'contents.xhtml']) {
+      assert.ok(epub.xml(file).includes('href="chapter1.xhtml">' + expected + '</a>'));
+    }
+    assert.ok(epub.xml('toc.ncx').includes('<navLabel><text>' + expected + '</text></navLabel>'));
+    assert.ok(epub.xml('toc.ncx').includes('<docTitle><text>' + bookTitle + '</text></docTitle>'));
+    assert.ok(epub.xml('package.opf').includes('<dc:title>' + bookTitle + '</dc:title>'));
+  }
 });
 
 test('O15 EPUB metadata cleans XML controls, deduplicates converted tags and honors embedding switches', async t => {
@@ -804,7 +893,8 @@ test('O53 Static font carriers, ambiguous bindings and late body styles protect 
     }
     return { ...states, executed: Boolean(window.carrierRan) };
   }, bindingSamples);
-  assert.deepEqual(states, { carrier: 'mapped', sibling: 'mapped', raw: 'mapped', missing: 'uncertain', broken: 'uncertain', conflict: 'uncertain',
+  assert.deepEqual(states, { template: 'mapped', plain: 'normal', interpolation: 'uncertain', concatenation: 'uncertain',
+    expressionTemplate: 'uncertain', damagedTemplate: 'uncertain', conflictTemplate: 'uncertain', carrier: 'mapped', sibling: 'mapped', raw: 'mapped', missing: 'uncertain', broken: 'uncertain', conflict: 'uncertain',
     ordinary: 'normal', privateUse: 'normal', expression: 'uncertain', ttf: 'mapped', woff: 'mapped',
     woff2: 'mapped', executed: false });
   const expectBody = text => page.waitForFunction(value => document.querySelector('.glyphs').textContent === value, text);

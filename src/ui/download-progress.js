@@ -27,7 +27,11 @@ export function createDownloadProgress(capsule) {
   let width;
 
   function draw(nextLeft, nextWidth) {
-    if (nextLeft !== left) capsule.style.left = (left = nextLeft) * 100 + '%';
+    if (nextLeft !== left) {
+      left = nextLeft;
+      // Keep the rounded end inside a narrow track even during a stage change.
+      capsule.style.left = 'min(' + left * 100 + '%, max(0px, 100% - var(--track-height)))';
+    }
     if (nextWidth !== width) capsule.style.width = (width = nextWidth) * 100 + '%';
   }
 

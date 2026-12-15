@@ -88,7 +88,7 @@ async function stressPage(t, engine, preferences, fault = {}) {
     return true;
   } });
   await openExport(result.page);
-  await exportField(result.page, 'option[value=original]:is([data-text=originalTraditional],[data-text=originalSimplified],[data-text=originalMixed],[data-text=originalUnknown])')
+  await exportField(result.page, 'option[value=original]:is([data-text=originalTraditional],[data-text=originalSimplified],[data-text=originalMixed],[data-text=originalMapped],[data-text=originalUnknown])')
     .waitFor({ state: 'attached' });
   return { ...result, browser, tracking, begin() {
     Object.assign(tracking, { chapters: counters(), images: counters() });

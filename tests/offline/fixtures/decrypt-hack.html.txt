@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>decrypt_hack 载体脱敏样本（合成内容）</title>
+</head>
+<body>
+<div class="forum-content mt-3" id="">
+<p><link href="https://cdn.jsdelivr.net/gh/Halsey888/font@main/font4.css" rel="stylesheet"></p>
+<p><img class="decrypt_hack fr-fic fr-dii" src="none" alt="解密文章中..." onerror="if (this.parentNode.parentNode.className === 'forum-content mt-3') { var style = document.createElement('style'); style.innerHTML = ` @font-face { font-family: 'EncryptedFont'; src: url('data:font/woff;base64,__SYNTHETIC_WOFF_BASE64__') format('woff'); font-style: normal; } .my-encrypted-content, .my-encrypted-content p { font-family: 'EncryptedFont', sans-serif !important; } .comment-text, .comment-text *, .forum-comment, .comment-content { font-family: -apple-system, BlinkMacSystemFont, 'Microsoft JhengHei', 'PingFang TC', sans-serif !important; } `; document.head.appendChild(style); this.parentNode.removeChild(this); }"></p>
+<section style="font-family: 'EncryptedFont', sans-serif; white-space: pre-wrap; -webkit-font-smoothing: antialiased;">
+    <p>雲圖惡</p>
+    <p>远。</p>
+</section>
+</div>
+</body>
+</html>

@@ -14,6 +14,25 @@ const status = page => exportField(page, '.esj-status');
 const cancel = page => exportField(page, '[data-cancel-download]');
 const back = page => exportField(page, '[data-return-download]');
 
+function mockWakeLock({ delayFirst = false } = {}) {
+  window.wake = { calls: [], released: [] };
+  Object.defineProperty(navigator, 'wakeLock', { value: {
+    async request(kind) {
+      const id = wake.calls.push(kind);
+      if (wake.deny) throw new DOMException('Unavailable', 'NotAllowedError');
+      if (id === 1 && delayFirst) await new Promise(resolve => { wake.grant = resolve; });
+      const lock = new EventTarget();
+      lock.release = async () => {
+        wake.released.push(id);
+        lock.released = true;
+        lock.dispatchEvent(new Event('release'));
+      };
+      wake.current = lock;
+      return lock;
+    }
+  } });
+}
+
 function trackDownloads(page) {
   const downloads = [];
   page.on('download', file => downloads.push(file));
@@ -52,11 +71,8 @@ test('O30 Cancellation releases the raw detail fetch and chapter retry without a
     return false;
   } });
   const files = trackDownloads(page);
-  await page.goto(origin + bookPath);
-  await page.evaluate(() => {
-    // Simulate an active site preference and record transport cancellation.
-    const control = document.querySelector('.trans.active');
-    control.dataset.encode = '1';
+  await page.addInitScript(mockWakeLock, { delayFirst: true });
+  await page.addInitScript(() => {
     window.abortedPaths = [];
     const fetch = window.fetch;
     window.fetch = (input, options) => {
@@ -64,10 +80,15 @@ test('O30 Cancellation releases the raw detail fetch and chapter retry without a
       return fetch(input, options);
     };
   });
+  await page.goto(origin + bookPath);
+  // Submit inside the preview debounce even on busy runners. The 503 belongs
+  // to the export retry test, not a speculative language sample.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 500)));
   await page.locator('#esj-download-trigger').click();
   await exportField(page, '[name=end]').fill('1');
   await exportField(page, '[name=title]').fill('自訂書名');
   await exportField(page, 'button[value=txt]').click();
+  await page.clock.resume();
   assert.match(await status(page).textContent(), /原始書名|原始书名/);
   await cancelExport(page);
   assert.deepEqual(await page.evaluate(() => window.abortedPaths), [bookPath]);
@@ -79,7 +100,11 @@ test('O30 Cancellation releases the raw detail fetch and chapter retry without a
   const response = page.waitForResponse(res => res.url().endsWith(chapter(101)) && res.status() === 503);
   await exportField(page, 'button[value=txt]').click();
   await response;
+  assert.deepEqual(await page.evaluate(() => wake.calls), ['screen', 'screen']);
+  await page.evaluate(() => wake.grant());
+  assert.deepEqual(await page.evaluate(() => wake.released), [1], 'late lock cannot replace the new task lock');
   await cancelExport(page);
+  assert.deepEqual(await page.evaluate(() => wake.released), [1, 2]);
   await page.clock.runFor(1700);
   assert.equal(requests.get(chapter(101)), 1, 'Cancellation must not retry a failed chapter');
   assert.equal(files.length, 0);
@@ -89,6 +114,7 @@ test('O30 Cancellation releases the raw detail fetch and chapter retry without a
   assert.match(output, /^\ufeff自訂書名/);
   assert.match(output, /雲端地圖 & 測試/);
   assert.doesNotMatch(output, /抓取失败/);
+  assert.deepEqual(await page.evaluate(() => wake.released), [1, 2, 3]);
 });
 
 test('O31 EPUB cancellation aborts a live GM image and compression Worker before browser handoff', async t => {
@@ -226,6 +252,21 @@ async function sampleProgressMotion(track) {
       const redirected = geometry();
       step(400);
       const low = geometry();
+      const ratio = capsule.style.width;
+      probe.style.width = '16px';
+      motion.update(1, 10000, 'tiny');
+      step(0);
+      step(400);
+      const tiny = geometry();
+      motion.update(0, 0, 'switch');
+      step(0);
+      step(800);
+      const edge = geometry();
+      motion.update(1, 1, 'finish');
+      step(0);
+      step(1200);
+      const full = geometry();
+      probe.style.width = '200px';
       radii.push(pill());
 
       motion.update(0, 0, 'next');
@@ -250,7 +291,7 @@ async function sampleProgressMotion(track) {
 
       return {
         sliding, before, after, firstFrame, determinate, burst, stale, high, settled,
-        reverseStart, reverseFrame, redirected, low, radii, queued, stopped,
+        reverseStart, reverseFrame, redirected, low, ratio, tiny, edge, full, radii, queued, stopped,
         cadence: [followAt([40, 40, 40]), followAt([13, 7, 37, 15, 48])],
       };
     } finally {
@@ -287,7 +328,11 @@ function assertProgressMotion(samples) {
   assert.ok(samples.reverseFrame[1] < samples.high[1] && samples.reverseFrame[1] > .3);
   assert.deepEqual(samples.redirected, samples.reverseFrame);
   near(samples.low[0], 0);
-  near(samples.low[1], .01);
+  near(parseFloat(samples.ratio) / 100, .01);
+  near(samples.low[1], 8 / 200);
+  assert.deepEqual(samples.tiny, [0, .5]);
+  assert.ok(samples.edge[0] > 0 && samples.edge[0] + samples.edge[1] <= 1);
+  assert.deepEqual(samples.full, [0, 1]);
   assert.deepEqual(samples.radii, Array(3).fill(['8px', '8px', 8]));
   assert.deepEqual([samples.queued, samples.stopped], [1, 0]);
   near(samples.cadence[0], .2 + .6 * (1 - Math.exp(-1)));
@@ -470,6 +515,7 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
     return false;
   } });
   const files = trackDownloads(page);
+  await page.addInitScript(mockWakeLock);
   await page.addInitScript(() => { Math.random = () => 0; });
   await page.goto(origin + bookPath);
   await page.locator('#esj-download-trigger').focus();
@@ -492,6 +538,12 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   const track = exportField(page, '[role=progressbar]');
   const capsule = track.locator('.esj-progress-capsule');
   assertProgressMotion(await sampleProgressMotion(track));
+  assert.deepEqual(await page.evaluate(() => wake.calls), []);
+  const colors = () => track.evaluate(el => [el, el.firstElementChild].map(n => getComputedStyle(n).backgroundColor));
+  assert.deepEqual(await colors(), ['rgb(232, 235, 232)', 'rgb(79, 117, 93)']);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  assert.deepEqual(await colors(), ['rgb(65, 77, 70)', 'rgb(152, 198, 169)']);
+  await page.emulateMedia({ colorScheme: 'light' });
   const options = exportField(page, '.esj-options');
   const engine = exportField(page, '.esj-engine-motion');
   const idioms = exportField(page, '.esj-idioms-motion');
@@ -530,6 +582,7 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
+  assert.deepEqual(await page.evaluate(() => wake.released), [1]);
   const hiddenStyle = await capsule.getAttribute('style');
   await page.clock.runFor(128);
   assert.equal(await capsule.getAttribute('style'), hiddenStyle);
@@ -539,6 +592,8 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   });
   await page.clock.runFor(128);
   assert.notEqual(await capsule.getAttribute('style'), hiddenStyle);
+  assert.deepEqual(await page.evaluate(() => wake.calls), ['screen', 'screen']);
+  await page.evaluate(() => wake.current.release());
   const normal = await sampleTipTurns(tipRow, { distances: [6, 0, .5, 2, 4, 10, 18, null] });
   assertTipTurns(normal);
   await page.setViewportSize({ width: 235, height: 840 });
@@ -595,6 +650,7 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
+  assert.deepEqual(await page.evaluate(() => wake.released), [1, 2, 3]);
   const paused = await tip.textContent();
   await page.clock.runFor(6200);
   assert.equal(await tip.textContent(), paused);
@@ -620,11 +676,14 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   assert.equal(await exportField(page, '[name=end]').inputValue(), '1');
   assert.equal(await exportField(page, '[name=title]').isEnabled(), true);
   assert.equal(await exportField(page, '[role=timer]').isHidden(), true);
+  assert.deepEqual(await page.evaluate(() => wake.released), [1, 2, 3, 4]);
+  await page.evaluate(() => { wake.deny = true; });
   hold = false;
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await download(page, 'txt');
   assert.match(await status(page).textContent(), /^TXT 已[匯导]出/);
   assert.equal(files.length, 1);
+  assert.deepEqual(await page.evaluate(() => wake.calls), Array(5).fill('screen'));
   const completedStyle = await capsule.getAttribute('style');
   await page.clock.runFor(800);
   assert.equal(await capsule.getAttribute('style'), completedStyle);

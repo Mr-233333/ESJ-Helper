@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import { shapes } from './shapes.mjs';
+
 // Synthetic container headers for the detector. These carry no glyphs or mappings.
 function fontData(format, sfnt = 'OTTO') {
   const data = Buffer.alloc(80);
@@ -59,7 +62,18 @@ export const fontSamples = {
 export const sheetUrl = css => 'data:text/css;base64,' + Buffer.from(css).toString('base64');
 export const carrier = css => `<img id="decrypt_hack" src="/placeholder" onerror="window.carrierRan=true;link.href='${sheetUrl(css)}';">`;
 export const lateCss = face(numeric, fontData('woff2', 'true')) + bind('.glyphs', numeric);
+// Detached input only. The observed handler is never mounted or evaluated.
+export const templateCarrier = (await readFile(new URL('./decrypt-hack.html.txt', import.meta.url), 'utf8'))
+  .replace('__SYNTHETIC_WOFF_BASE64__', shapes.woff);
+export const ordinaryChapter = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>普通章节对照样本（合成内容）</title><style>.pagination{margin-bottom: 0px;}</style></head><body><div class="forum-content mt-3" id="">    <p>雲圖惡</p></div></body></html>';
 export const bindingSamples = {
+  template: templateCarrier,
+  plain: ordinaryChapter,
+  interpolation: templateCarrier.replace('@font-face', '${window.carrierRan=true} @font-face'),
+  concatenation: templateCarrier.replace('`; document.head', '` + window.extra; document.head'),
+  expressionTemplate: templateCarrier.replace('= `', '= window.fn(`').replace('`; document.head', '`); document.head'),
+  damagedTemplate: templateCarrier.replace(shapes.woff, 'AAAA'),
+  conflictTemplate: templateCarrier.replace('</head>', style(ttf) + '</head>'),
   carrier: chapter('', carrier(lateCss) + '<p class="glyphs">雲</p>'),
   sibling: chapter(carrier(lateCss)),
   raw: chapter('', '<img class="decrypt_hack" data-css="' + lateCss.replaceAll('"', '&quot;') + '"><p class="glyphs">雲</p>'),

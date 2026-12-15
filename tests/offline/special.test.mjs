@@ -8,7 +8,7 @@ import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { readBomTxt } from '../../scripts/acceptance/download-files.mjs';
 import { bookPath, download, exportField, fixturePage, launchBrowser, openEpub, openExport,
   origin, preferencesKey, settingsHash, returnToDownloadSettings } from './browser-fixtures.mjs';
-import { carrier, sheetUrl } from './fixtures/chapter-fonts.mjs';
+import { carrier, sheetUrl, templateCarrier, ordinaryChapter } from './fixtures/chapter-fonts.mjs';
 import { shapes } from './fixtures/shapes.mjs';
 
 let browser;
@@ -702,7 +702,7 @@ test('O54 EPUB preserves root, inherited and nested mappings, drops only carrier
   const fallback = Buffer.from(shapes.ttf, 'base64');
   fallback[16] ^= 1;
   const page = await setup(t, [content, inherited, conflict, invalid, mapped('ttf').replace(shapes.ttf, fallback.toString('base64')),
-    chapter('<p>正常</p><img class="decrypt_hack" src="/images/shared.png" alt="normal">')]);
+    chapter('<p>正常</p><img class="decrypt_hack" src="/images/shared.png" alt="normal">'), templateCarrier]);
   const epub = await fontEpub(t, page);
   const xml = epub.xml('chapter1.xhtml');
   assert.doesNotMatch(xml, /decrypt_hack|onerror|placeholder|data:text|抓取失败/);
@@ -725,10 +725,41 @@ test('O54 EPUB preserves root, inherited and nested mappings, drops only carrier
     assert.match(epub.xml('chapter' + n + '.xhtml'), /字体不可用/);
     assert.doesNotMatch(epub.xml('chapter' + n + '.xhtml'), /雲|圖|惡/);
   }
-  assert.match(await result(page, 'fonts'), /保留 3 章.*不可用 2 章/);
+  assert.match(await result(page, 'fonts'), /1 章 · 保留 3 章.*不可用 2 章/);
   const txt = await readBomTxt(await download(page, 'txt'));
-  assert.equal(txt.split('TXT 无法嵌入混淆字体').length - 1, 5);
+  assert.equal(txt.split('TXT 无法嵌入混淆字体').length - 1, 6);
   assert.doesNotMatch(txt.split('合成章 1').at(-1), /雲|圖|惡/);
+  function embeddedWoff(book, n) {
+    const xml = book.xml('chapter' + n + '.xhtml');
+    const [, family, href] = xml.match(/@font-face\{font-family:(font\d+);src:url\("(fonts\/[^"]+\.woff)"\)/) ?? [];
+    assert.ok(family && xml.includes('font-family: ' + family + ', sans-serif !important'));
+    assert.ok(book.xml('package.opf').includes('href="' + href + '" media-type="font/woff"'));
+    assert.match(xml, /<section [^>]*white-space: pre-wrap[^>]*>\s*<p>雲圖惡<\/p>\s*<p>远。<\/p>/);
+    assert.doesNotMatch(xml, /decrypt_hack|font4\.css|onerror|src="none"|抓取失败/);
+    return book.entry('OEBPS/' + href);
+  }
+  const source = Buffer.from(shapes.woff, 'base64');
+  assert.equal(source.toString('ascii', 0, 4), 'wOFF');
+  const optimized = embeddedWoff(epub, 7);
+  assert.ok(optimized.length < source.length);
+  assert.deepEqual(tables(optimized).cmap, tables(source).cmap);
+  const keep = await setup(t, [templateCarrier, ordinaryChapter], { fontMode: 'keep' });
+  const option = exportField(keep, 'option[value=original]');
+  assert.equal(await option.getAttribute('data-text'), 'originalUnknown');
+  await exportField(keep, '[name=end]').fill('1');
+  await exportField(keep, 'option[data-text=originalMapped]').waitFor({ state: 'attached' });
+  assert.equal(await option.textContent(), '原文（混淆字體）');
+  await exportField(keep, '[name=end]').fill('2');
+  await exportField(keep, '[name=script]').selectOption('simplified');
+  await exportField(keep, '[name=engine][value=opencc]').check();
+  await exportField(keep, '[name=idioms]').check();
+  const converted = openEpub(await download(keep, 'epub'));
+  assert.deepEqual(embeddedWoff(converted, 1), source);
+  assert.match(converted.xml('chapter2.xhtml'), /云图恶/);
+  const skip = await setup(t, [templateCarrier], { fontMode: 'skip' });
+  const omitted = openEpub(await download(skip, 'epub'));
+  assert.match(omitted.xml('chapter1.xhtml'), /按设置跳过混淆章节/);
+  assert.ok(!omitted.entries.some(path => path.includes('/fonts/')));
 });
 
 // Reassign the three singleton format-4 segments of the CC0 fixture.
