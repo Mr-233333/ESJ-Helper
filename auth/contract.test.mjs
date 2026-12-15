@@ -157,3 +157,16 @@ test('Only the verified Alpha.6 digest can reuse its pinned guest checks', () =>
   assert.throws(() => report(alpha, trusted, 'BLOCKED', 1, { imageHost: 'bad.invalid/private' }));
   assert.equal(report(alpha, trusted, 'BLOCKED', 1, { imageHost: 'other.invalid' }).imageHost, 'other.invalid');
 });
+
+test('Octet-stream requires a recognized raster on the exact approved host', async () => {
+  const { illustrations } = await import('./images.mjs');
+  const url = 'https://images.novelpia.com/fixture';
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVQI12P8z8DAwMDAxMDAwMDAAAANHQEDK+mmyAAAAABJRU5ErkJggg==', 'base64');
+  const sample = (bytes, address = url) => illustrations(new Set([address]), async () =>
+    ({ mime: 'application/octet-stream', bytes }));
+  assert.deepEqual(await sample(png), [{ url, mime: 'image/png', payload: png.toString('base64') }]);
+  for (const bytes of [png.subarray(0, -12), Buffer.from('<html>challenge</html>'), Buffer.from('<svg/>')]) {
+    await assert.rejects(sample(bytes), { status: 'BLOCKED' });
+  }
+  await assert.rejects(sample(png, 'https://sub.images.novelpia.com/fixture'), { status: 'BLOCKED' });
+});

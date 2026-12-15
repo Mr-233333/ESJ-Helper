@@ -22,13 +22,27 @@ export function safeHost(host) {
 }
 
 const maxBytes = 12 * 1024 ** 2;
+// Generic responses must identify as a supported raster format first.
+// The isolated verifier still decodes and compares the packaged image.
+export function rasterType(bytes) {
+  const tag = (start, end) => bytes.toString('latin1', start, end);
+  if (bytes.length >= 45 && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+      tag(12, 16) === 'IHDR' && tag(bytes.length - 8, bytes.length - 4) === 'IEND') return 'image/png';
+  if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff &&
+      bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9) return 'image/jpeg';
+  if (bytes.length > 13 && ['GIF87a', 'GIF89a'].includes(tag(0, 6)) && bytes.at(-1) === 0x3b) return 'image/gif';
+  if (bytes.length >= 20 && tag(0, 4) === 'RIFF' && bytes.readUInt32LE(4) === bytes.length - 8 &&
+      tag(8, 12) === 'WEBP' && ['VP8 ', 'VP8L', 'VP8X'].includes(tag(12, 16))) return 'image/webp';
+  throw blocked();
+}
+
 function anonymous(url, timeout) {
   return new Promise((resolve, reject) => {
     const fail = () => reject(Object.assign(new Error(), { network: true }));
     const req = get(url, { method: 'GET', agent: false, rejectUnauthorized: true, signal: AbortSignal.timeout(timeout),
       headers: { Accept: 'image/png,image/jpeg,image/gif,image/webp', 'Accept-Encoding': 'identity' } }, res => {
-      const mime = res.headers['content-type']?.split(';')[0];
-      if (res.statusCode !== 200 || !/^image\/(png|jpeg|gif|webp)$/.test(mime) ||
+      const mime = res.headers['content-type']?.split(';')[0].trim().toLowerCase();
+      if (res.statusCode !== 200 || (mime !== 'application/octet-stream' && !/^image\/(png|jpeg|gif|webp)$/.test(mime)) ||
           Number(res.headers['content-length']) > maxBytes || res.headers['content-encoding']) {
         res.destroy();
         return res.statusCode >= 500 ? fail() : reject(blocked());
@@ -59,7 +73,8 @@ export async function illustrations(addresses, read = anonymous) {
     const { mime, bytes } = await read(url, Math.min(30000, remaining));
     total += bytes.length;
     if (total > 96 * 1024 ** 2 || !bytes.length || bytes.length > maxBytes) throw blocked();
-    images.push({ url: url.href, mime, payload: bytes.toString('base64') });
+    const type = mime === 'application/octet-stream' ? rasterType(bytes) : mime;
+    images.push({ url: url.href, mime: type, payload: bytes.toString('base64') });
   }
   return images;
 }
