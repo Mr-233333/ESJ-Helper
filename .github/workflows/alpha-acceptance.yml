@@ -5,6 +5,10 @@ on:
     branches: [dev]
   workflow_dispatch:
     inputs:
+      auth_only:
+        description: Verify login only for the unchanged Alpha.6 candidate with pinned guest evidence
+        type: boolean
+        default: false
       online_platform:
         description: Platform for live ESJ Zone checks
         type: choice
@@ -51,7 +55,7 @@ jobs:
 
   network:
     name: External service connectivity
-    if: github.ref == 'refs/heads/dev'
+    if: inputs.auth_only != true && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -80,7 +84,7 @@ jobs:
 
   offline:
     name: Offline regression
-    if: github.ref == 'refs/heads/dev'
+    if: inputs.auth_only != true && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     outputs:
@@ -108,7 +112,7 @@ jobs:
 
   online:
     name: Online acceptance
-    if: github.ref == 'refs/heads/dev' && (github.event_name != 'workflow_dispatch' || inputs.online_platform == 'github')
+    if: inputs.auth_only != true && github.ref == 'refs/heads/dev' && (github.event_name != 'workflow_dispatch' || inputs.online_platform == 'github')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     outputs:
@@ -136,7 +140,7 @@ jobs:
 
   circleci:
     name: CircleCI online acceptance
-    if: github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' && inputs.online_platform == 'circleci'
+    if: inputs.auth_only != true && github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' && inputs.online_platform == 'circleci'
     runs-on: ubuntu-24.04
     timeout-minutes: 17
     outputs:
@@ -176,7 +180,7 @@ jobs:
   summary:
     name: Unified acceptance result
     needs: [build, network, offline, online, circleci]
-    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/dev' }}
+    if: ${{ !inputs.auth_only && always() && !cancelled() && github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -212,9 +216,38 @@ jobs:
           overwrite: true
           retention-days: 14
 
+  prior:
+    name: Verify pinned Alpha evidence
+    needs: build
+    if: inputs.auth_only && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require the signed Alpha.6 bytes and original successful guest jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ fromJSON(needs.build.outputs.report).artifacts.alpha.sha256 }}
+        run: |
+          set -euo pipefail
+          test "$DIGEST" = 298d45a1f70c4014b14c4a7e32110f75abceff950798b7d5e4d4fb58e211b750
+          repo=repos/Mr-233333/ESJ-Helper
+          prior=97fb856b68e2288d51a73916977059127e679f73
+          run="$repo/actions/runs/49487096640"
+          gh api "$run" | jq -e --arg sha "$prior" '
+            .path==".github/workflows/alpha-acceptance.yml" and .head_sha==$sha and
+            .event=="push" and .head_branch=="dev" and .run_attempt==1 and .actor.login=="Mr-233333"'
+          gh api "$repo/commits/$prior" | jq -e '.commit.verification.verified and .author.login=="Mr-233333"'
+          gh api "$run/attempts/1/jobs" | jq -e --arg sha "$prior" '
+            [.jobs[] | select(.head_sha==$sha and .run_attempt==1 and .conclusion=="success") | .name] as $passed |
+            (["Build checks","Offline regression","Online acceptance","External service connectivity","Unified acceptance result"] - $passed)==[]'
+          echo 'Guest evidence from [Alpha.6](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49487096640). Login only.' >> "$GITHUB_STEP_SUMMARY"
+
   authenticated:
-    needs: [build, summary]
-    if: ${{ always() && !cancelled() && needs.summary.result == 'success' && github.ref == 'refs/heads/dev' }}
+    needs: [build, summary, prior]
+    if: ${{ always() && !cancelled() && needs.build.result == 'success' && (needs.summary.result == 'success' || needs.prior.result == 'success') && github.ref == 'refs/heads/dev' }}
     name: AUTH alpha ${{ fromJSON(needs.build.outputs.report).artifacts.alpha.sha256 }}
     permissions:
       actions: write
