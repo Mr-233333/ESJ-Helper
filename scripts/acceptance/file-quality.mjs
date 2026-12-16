@@ -82,12 +82,29 @@ export function chapterProjections({ chapters, synopsis, beta }) {
     const mapped = source && Boolean(body.closest(protection) || body.querySelector(protection));
     let txt;
     if (source) {
-      txt = [...body.querySelectorAll('p')].map(p => {
-        const content = p.cloneNode(true);
-        content.querySelectorAll('br').forEach(node => node.replaceWith('\n'));
-        content.querySelectorAll('img').forEach(node => node.replaceWith('[图]'));
-        return content.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
-      }).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+      // Independent reference: mark block boundaries on a private clone, then
+      // flatten it. Leave the source tree intact for the EPUB checks below.
+      const copy = body.cloneNode(true);
+      copy.querySelectorAll('script,style,noscript,template,form,button,textarea,select,[hidden]').forEach(node => node.remove());
+      const walker = doc.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        node.data = node.data.replace(/\u00a0/g, ' ');
+        if (!node.parentElement.closest('pre')) {
+          node.data = node.data.replace(/[ \t\r\n]+/g, space => space.includes('\n') ? '\0' : space);
+        }
+      }
+      for (const img of copy.querySelectorAll('img')) {
+        img.replaceWith(img.getAttribute('src')?.trim() || img.dataset.src?.trim() || img.dataset.original?.trim() ? '[图]' : '');
+      }
+      copy.querySelectorAll('br').forEach(node => node.replaceWith('\n'));
+      for (const block of copy.querySelectorAll('div,p,section,blockquote,article,aside,header,footer,main,nav,hr,figure,figcaption,pre,ul,ol,li,dl,dt,dd,table,tr,td,th,h1,h2,h3,h4,h5,h6')) {
+        block.before('\u0001');
+        block.after('\u0001');
+      }
+      txt = copy.textContent.replace(/\n\0+/g, '\n').replaceAll('\0', ' ')
+        .split('\u0001').map(part => part.trim()).filter(Boolean)
+        .join('\n\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
     }
     const hasInjectedMarkup = !source && Boolean(body.querySelector('script,style'));
     body.querySelectorAll('script,style').forEach(node => node.remove());
@@ -351,7 +368,7 @@ export async function inspectOnlineQuality(root, check, files) {
         (convert ? convert(reference.titles[index]) : reference.titles[index]) + '\n\n' +
         (convert && !chapter.mapped ? convert(chapter.txt) : chapter.txt)).join('\n\n\n');
       assert(!actual.includes('\ufffd') && !actual.includes('[抓取失败:'), 'TXT contains a replacement character or a fetch-failure placeholder');
-      assert(actual.normalize('NFC') === expected.normalize('NFC'), 'TXT differs from the complete original paragraphs, chapter order, headers or image placeholders');
+      assert(actual.normalize('NFC') === expected.normalize('NFC'), 'TXT differs from the complete original chapter bodies, chapter order, headers or image placeholders');
       if (profile) Object.assign(entry.details, { lines: actual.split('\n').length,
         imagePlaceholders: (actual.match(/\[图\]/g) ?? []).length });
     });

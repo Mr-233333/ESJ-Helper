@@ -1,5 +1,6 @@
 import { checkAbort } from '../platform/abort.js';
-import { readOriginalPage } from './original-page.js';
+import { inspectChapter } from './chapter-status.js';
+import { discardOriginalPage, pageContext, readOriginalPage } from './original-page.js';
 
 const SITE_HOSTS = new Set(['www.esjzone.one', 'esjzone.one', 'www.esjzone.cc', 'esjzone.cc']);
 
@@ -78,31 +79,100 @@ export function collectChapters(page = document, originals = new Map()) {
 }
 
 let originalDetail;
+let stopPrefetch;
 
 function extractOriginalDetail(page) {
+  const source = getBookSource();
+  if (!source || !page.querySelector('.book-detail h2')?.textContent.trim() ||
+      ['login', 'restricted', 'request-error'].includes(inspectChapter(page).state)) return;
+  for (const node of page.querySelectorAll('link[rel=canonical], meta[property="og:url"]')) {
+    const declared = node.getAttribute('href') || node.getAttribute('content');
+    try { if (declared && new URL(declared, source).pathname !== location.pathname) return; }
+    catch { return; }
+  }
   const { chapters, extras } = collectChapters(page);
-  if (!(chapters.length || extras.length) || !page.querySelector('.book-detail h2')) return null;
-  return { book: getBookInfo(page), chapters: new Map([...chapters, ...extras].map(chapter => [chapter.url, chapter])) };
+  const entries = [...chapters, ...extras];
+  const prefix = '/forum/' + location.pathname.match(/\d+/)[0] + '/';
+  if (!entries.some(ch => ch.url.startsWith(location.origin + prefix)) ||
+      entries.length !== page.querySelectorAll('#chapterList a[href*="/forum/"]').length) return;
+  const book = getBookInfo(page);
+  if (page !== document) {
+    const live = getBookInfo();
+    if ((live.author && !book.author) || (live.synopsis && !book.synopsis) || (live.tags.length && !book.tags.length)) return;
+  }
+  return { key: pageContext(), book, chapters: new Map(entries.map(ch => [ch.url, ch])) };
+}
+
+export function cachedOriginalDetail(catalog) {
+  if (!originalDetail || originalDetail.key !== pageContext()) return;
+  catalog ||= collectChapters();
+  if (catalog.chapters.length && [...catalog.chapters, ...catalog.extras].every(ch => originalDetail.chapters.has(ch.url))) {
+    return originalDetail;
+  }
 }
 
 export function rememberOriginalDetail() {
-  if (originalDetail) return;
-  const detail = extractOriginalDetail(document);
-  if (detail) originalDetail = detail;
+  if (!cachedOriginalDetail()) originalDetail = extractOriginalDetail(document);
 }
 
-export async function readOriginalDetail(signal) {
+export async function readOriginalDetail(signal, background = false) {
   checkAbort(signal);
-  if (originalDetail) return originalDetail;
+  const cached = cachedOriginalDetail();
+  if (cached) return cached;
+  let page;
   try {
-    const page = await readOriginalPage(signal);
+    const pending = readOriginalPage(signal, background ? 'low' : 'auto');
+    // Register the foreground reader before releasing the idle reader.
+    if (!background) stopPrefetch?.();
+    page = await pending;
     checkAbort(signal);
-    originalDetail ||= extractOriginalDetail(page);
-    return originalDetail;
+    originalDetail = extractOriginalDetail(page);
+    if (cachedOriginalDetail()) return originalDetail;
+    originalDetail = undefined;
+    discardOriginalPage(page);
   } catch {
     checkAbort(signal);
-    return null;
+    if (page) discardOriginalPage(page);
   }
+  return null;
+}
+
+export function prepareOriginalDetail(isOriginal) {
+  if (!getBookSource()) return;
+  if (isOriginal) rememberOriginalDetail();
+  if (cachedOriginalDetail() || isOriginal) return;
+  let idle, timer, controller;
+  function stop() {
+    window.removeEventListener('load', schedule);
+    window.removeEventListener('pagehide', stop);
+    document.removeEventListener('visibilitychange', schedule);
+    clearTimeout(timer);
+    if (idle !== undefined) window.cancelIdleCallback?.(idle);
+    controller?.abort();
+    stopPrefetch = undefined;
+  }
+  function schedule() {
+    if (document.readyState !== 'complete') return;
+    if (document.hidden) {
+      if (controller) stop();
+      return;
+    }
+    if (timer !== undefined || idle !== undefined) return;
+    if (window.requestIdleCallback) idle = requestIdleCallback(run);
+    else timer = setTimeout(run, 300);
+  }
+  function run() {
+    timer = idle = undefined;
+    if (document.hidden) return;
+    if (controller || cachedOriginalDetail() || navigator.connection?.saveData) return stop();
+    controller = new AbortController();
+    void readOriginalDetail(controller.signal, true).catch(() => {}).finally(stop);
+  }
+  stopPrefetch = stop;
+  document.addEventListener('visibilitychange', schedule);
+  window.addEventListener('pagehide', stop);
+  if (document.readyState === 'complete') schedule();
+  else window.addEventListener('load', schedule, { once: true });
 }
 
 export function selectChapters(catalog, range, format) {

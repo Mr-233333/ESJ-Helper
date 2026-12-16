@@ -110,7 +110,7 @@ export async function fixturePage(t, browser, {
     if (prefs && !localStorage.getItem(storageKey)) localStorage.setItem(storageKey, JSON.stringify(prefs));
     window.fixtureImageRequests = [];
     window.GM_xmlhttpRequest = request => {
-      window.fixtureImageRequests.push({ url: request.url, anonymous: request.anonymous });
+      window.fixtureImageRequests.push({ url: request.url, anonymous: request.anonymous, range: request.headers?.Range ?? null });
       queueMicrotask(() => request.onerror());
     };
   }, { prefs: preferences, storageKey: preferencesKey });

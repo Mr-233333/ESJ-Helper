@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>527872 载体脱敏样本（合成内容）</title>
+</head>
+<body>
+<div class="forum-content mt-3" id="">
+<p><img class="decrypt_hack fr-fic fr-dii" src="none" alt="解密文章中..." onerror="if (this.parentNode.parentNode.className === 'forum-content mt-3') { alert('解密中...'); var style = document.createElement('style'); style.innerHTML = ` @font-face { font-family: 'EncryptedFont'; src: url('data:font/woff;base64,__SYNTHETIC_WOFF_BASE64__') format('woff'); font-weight: normal; font-style: normal; } `; document.head.appendChild(style); alert('解密成功！'); this.parentNode.removeChild(this);    }"></p>
+<section style="font-family: 'EncryptedFont', sans-serif; white-space: pre-wrap;">
+    <p>雲圖惡</p>
+    <p>圖</p>
+</section>
+</div>
+</body>
+</html>

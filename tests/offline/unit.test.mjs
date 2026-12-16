@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import test from 'node:test';
-import { readResponse, requestExternalImage } from '../../src/platform/request.js';
+import { fetchImage, imageBudget, readResponse, requestExternalImage } from '../../src/platform/request.js';
 import { fetchChapter } from '../../src/site/chapters.js';
 import { createElapsedTimer } from '../../src/ui/elapsed-time.js';
 
@@ -84,7 +84,7 @@ test('O04 The timer uses elapsed monotonic time, preserves the final value and r
 test('O05 Legacy local settings migrate once and shared values win across mirrors', async t => {
   const key = 'esj-helper-preferences';
   const local = new Map([[key, JSON.stringify({ readingMode: 'override', readingScript: 'traditional',
-    chapterConcurrency: 5, imageConcurrency: 2, hideComments: true })]]);
+    embedTags: false, compressEpub: false, chapterConcurrency: 5, imageConcurrency: 2, hideComments: true })]]);
   let shared, writes = 0;
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -114,4 +114,187 @@ test('O05 Legacy local settings migrate once and shared values win across mirror
   assert.deepEqual(JSON.parse(shared), defaultPreferences);
   assert.deepEqual(await readPreferences(), defaultPreferences);
   assert.equal(readEarlyStylePreferences().hideComments, false);
+});
+
+test('O55 Image body limits fall back once to serial validated byte ranges', async t => {
+  const chunk = 4 * 1024 * 1024;
+  const bytes = new Uint8Array(chunk * 2 + 1);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+  const source = new Blob([bytes], { type: 'image/png' });
+  const load = signal => requestExternalImage('https://art.invalid/large.png', 100, signal);
+  t.after(() => { delete globalThis.GM_xmlhttpRequest; });
+  for (const length of [123, chunk * 2, source.size]) {
+    const ranges = [];
+    let active = false;
+    globalThis.GM_xmlhttpRequest = request => {
+      assert.equal(active, false);
+      active = true;
+      const range = request.headers?.Range;
+      ranges.push(range);
+      queueMicrotask(() => {
+        active = false;
+        if (!range) {
+          if (length > chunk * 2) return request.onerror();
+          return request.onload({ status: 200, response: source.slice(0, length) });
+        }
+        const [, start, end] = range.match(/bytes=(\d+)-(\d+)/).map(Number);
+        if (start) assert.equal(request.headers['If-Range'], '"v1"');
+        request.onload({ status: 206, response: source.slice(start, end + 1, source.type),
+          responseHeaders: 'ETag: "v1"\r\nContent-Range: bytes ' + start + '-' + end + '/' + length });
+      });
+    };
+    const result = await load();
+    assert.deepEqual(ranges, length <= chunk * 2 ? [undefined] :
+      [undefined, 'bytes=0-4194303', 'bytes=4194304-8388607', 'bytes=8388608-8388608']);
+    assert.deepEqual(new Uint8Array(await result.arrayBuffer()), bytes.subarray(0, length));
+  }
+
+  // A failed fetch body is distinct from CORS denial before headers.
+  const date = 'Wed, 21 Oct 2015 07:28:00 GMT';
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+    requests++;
+    if (!headers) return { ok: true, status: 200, blob: async () => { throw new TypeError('body'); } };
+    const [, start, end] = headers.Range.match(/bytes=(\d+)-(\d+)/).map(Number);
+    assert.equal(headers['If-Range'], start ? date : undefined);
+    return new Response(source.slice(start, end + 1, source.type), { status: 206, headers: {
+      'Content-Range': 'bytes ' + start + '-' + end + '/' + source.size,
+      'Last-Modified': date, ETag: 'W/"weak"'
+    } });
+  });
+  const result = await fetchImage('https://art.invalid/fetch.png', {}, 1000);
+  assert.equal(requests, 4);
+  assert.deepEqual(new Uint8Array(await result.arrayBuffer()), bytes);
+
+  for (const fault of ['200', '416', 'header', 'start', 'end', 'total', 'truncated', 'etag', 'lost', 'error', 'recover', 'timeout', 'abort']) {
+    let calls = 0, stopped = false;
+    const controller = new AbortController();
+    globalThis.GM_xmlhttpRequest = req => {
+      calls++;
+      if (!req.headers) return req.onerror();
+      const first = calls === 2;
+      if (!first) {
+        if (fault === 'error' || (fault === 'recover' && calls === 3)) return req.onerror();
+        if (fault === 'timeout') return req.ontimeout();
+        if (fault === 'abort') {
+          queueMicrotask(() => controller.abort());
+          return { abort() { stopped = true; } };
+        }
+      }
+      const start = first ? 0 : chunk;
+      const end = first ? chunk - 1 : chunk;
+      const bad = key => !first && fault === key;
+      const range = 'bytes ' + (start + bad('start')) + '-' + (end + bad('end')) + '/' + (chunk + 1 + bad('total'));
+      req.onload({ status: !first && Number(fault) || 206,
+        response: source.slice(start, end + 1 - bad('truncated')),
+        responseHeaders: (bad('lost') ? '' : 'ETag: "' + (bad('etag') ? 'b' : 'a') + '"\n') +
+          'Content-Range: ' + (bad('header') ? 'invalid' : range) });
+    };
+    if (fault === 'recover') assert.equal((await load()).size, chunk + 1);
+    else await assert.rejects(load(controller.signal), fault === 'abort' ? { name: 'AbortError' } : /图片|分块/);
+    assert.equal(calls, ['error', 'recover'].includes(fault) ? 4 : 3, fault);
+    assert.equal(stopped, fault === 'abort');
+  }
+
+  // Exercise the actual image transport policy with a controlled clock.
+  const { downloadImage, retryImage } = await import('../../src/export/epub/images.js');
+  globalThis.location = new URL('https://book.invalid/');
+  t.after(() => { delete globalThis.location; });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  const advance = async ms => { t.mock.timers.tick(ms); await nextTurn(); };
+  const url = 'https://art.invalid/photo';
+  let gm, aborts = 0, gmCalls = 0;
+  globalThis.GM_xmlhttpRequest = request => {
+    gm = request;
+    gmCalls++;
+    return { abort() { aborts++; } };
+  };
+  let task = requestExternalImage(url, 90000);
+  await advance(30000);
+  gm.onprogress({ loaded: 10 });
+  await advance(10000);
+  gm.onprogress({ loaded: 10 });
+  const stalled = assert.rejects(task, { kind: 'timeout' });
+  await advance(5000);
+  await stalled;
+  assert.equal(aborts, 1);
+  assert.equal(gmCalls, 1);
+
+  task = requestExternalImage(url, 90000);
+  await advance(59999);
+  assert.equal(aborts, 1);
+  const noProgress = assert.rejects(task, { kind: 'timeout' });
+  await advance(1);
+  await noProgress;
+  task = requestExternalImage(url, 90000);
+  for (let i = 1; i < 9; i++) {
+    await advance(10000);
+    gm.onprogress({ loaded: i });
+  }
+  const hard = assert.rejects(task, { kind: 'timeout' });
+  await advance(10000);
+  await hard;
+  assert.equal(aborts, 3);
+
+  let stream;
+  globalThis.fetch = async () => new Response(new ReadableStream({ start(controller) { stream = controller; } }));
+  task = downloadImage(url);
+  for (let i = 0; i < 4; i++) {
+    await advance(10000);
+    stream.enqueue(Uint8Array.of(i));
+    await nextTurn();
+  }
+  stream.close();
+  assert.deepEqual([...new Uint8Array(await (await task).arrayBuffer())], [0, 1, 2, 3]);
+  const stopped = assert.rejects(downloadImage(url), { kind: 'timeout' });
+  await nextTurn();
+  await advance(15000);
+  await stopped;
+  stream.close();
+  let fetches = 0;
+  globalThis.fetch = async () => { fetches++; return new Promise(() => {}); };
+  const headers = assert.rejects(downloadImage(url), { kind: 'timeout' });
+  await advance(20000);
+  await headers;
+  assert.equal(fetches, 1);
+  assert.equal(gmCalls, 3);
+
+  globalThis.fetch = async (_, { headers }) => headers ? new Response('ignored') :
+    { status: 200, blob: async () => { throw new TypeError('body'); } };
+  task = downloadImage(url);
+  await nextTurn();
+  assert.equal(gmCalls, 4);
+  assert.equal(gm.anonymous, true);
+  gm.onload({ status: 200, response: source });
+  assert.equal(await task, source);
+  await assert.rejects(downloadImage('https://book.invalid/photo'), { kind: 'range' });
+  await assert.rejects(downloadImage('https://user@art.invalid/photo'), { kind: 'range' });
+  assert.equal(gmCalls, 4);
+  for (const status of [404, 410, 429, 503]) {
+    globalThis.fetch = async () => new Response('', { status, headers: { 'Retry-After': '2' } });
+    const error = await downloadImage(url).catch(e => e);
+    assert.equal(error.status, status);
+    const budget = imageBudget();
+    assert.equal(retryImage(error, budget), status === 429 || status === 503);
+    if (error.retryable) assert.equal(budget.retryAt, Date.now() + 2000);
+  }
+  globalThis.fetch = async () => new Response('', { status: 429, headers: { 'Retry-After': '3600' } });
+  await assert.rejects(downloadImage(url), { status: 429, retryable: false });
+  globalThis.fetch = async () => new Response('short', { headers: { 'Content-Length': '50' } });
+  await assert.rejects(downloadImage(url), { kind: 'truncated', retryable: true });
+  assert.equal(gmCalls, 4);
+
+  const budget = imageBudget();
+  budget.requests = 1;
+  globalThis.fetch = async () => { throw new TypeError('offline'); };
+  await assert.rejects(downloadImage(url, undefined, budget), { kind: 'budget' });
+  assert.equal(gmCalls, 4);
+  task = requestExternalImage(url, 90000);
+  gm.onerror({ status: 0 });
+  await nextTurn();
+  assert.equal(gm.timeout, 45000);
+  const rangeTimeout = assert.rejects(task, { kind: 'timeout', ranged: true });
+  await advance(45000);
+  await rangeTimeout;
+  assert.equal(aborts, 4);
 });

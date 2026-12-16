@@ -104,13 +104,13 @@ async function expectedConverter(page, options) {
 
 async function originalContentsTraditional(dialog) {
   const completed = dialog.locator('option[value=original]:is([data-text=originalTraditional],' +
-    '[data-text=originalSimplified],[data-text=originalUnknown],[data-text=originalMixed])');
+    '[data-text=originalSimplified],[data-text=originalUnknown],[data-text=originalMapped],[data-text=originalMixed])');
   // Preview may fetch the site table before sampling the selected chapter.
   // Allow for both request budgets and the debounced UI update.
   await completed.waitFor({ state: 'attached', timeout: CHAPTER_TIMEOUT + SAMPLE_TIMEOUT + 1000 });
   const detected = await completed.getAttribute('data-text');
   if (detected === 'originalTraditional' || detected === 'originalSimplified') return detected === 'originalTraditional';
-  assert(['originalUnknown', 'originalMixed'].includes(detected), 'Original language detection did not finish');
+  assert(['originalUnknown', 'originalMapped', 'originalMixed'].includes(detected), 'Original language detection did not finish');
   return await dialog.getAttribute('lang') === 'zh-Hant';
 }
 

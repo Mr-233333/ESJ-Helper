@@ -1,0 +1,2 @@
+<!doctype html>
+<html lang="zh-Hant"><body><div class="forum-content">根文字<div>第一塊<br>換行</div><img src="/images/shared.png"><section>第二塊<span>行內。</span></section><div hidden>不應出現</div></div></body></html>

@@ -12,6 +12,28 @@ export function matchesChapter(page, url) {
   return true;
 }
 
+function hiddenNotice(element) {
+  const view = element.ownerDocument.defaultView;
+  for (let node = element; node; node = node.parentElement) {
+    if (node.matches('script, style, template, [hidden], [aria-hidden=true], .swal2-hide')) return true;
+    if (view && node.isConnected) {
+      const css = view.getComputedStyle(node);
+      if (css.display === 'none' || css.visibility === 'hidden') return true;
+    }
+  }
+  return false;
+}
+
+export function passwordRejected(node) {
+  if (!node) return false;
+  const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  let notice = '';
+  for (let part = walker.nextNode(); part && notice.length < 256; part = walker.nextNode()) {
+    if (!hiddenNotice(part.parentElement)) notice += part.data.slice(0, 256);
+  }
+  return /[請请][確确][認认]您[輸输]入的密[碼码]是否正[確确]|密[碼码](?:不正確|不正确|錯誤|错误|有[誤误]|未通[過过])|(?:incorrect|wrong) password|password incorrect/i.test(notice);
+}
+
 export function siteControls(body) {
   if (body.querySelectorAll('#pw').length !== 1 || body.querySelectorAll('button.btn-send-pw').length !== 1) return;
   const input = body.querySelector('input#pw');
@@ -68,13 +90,21 @@ export function submitInChapter(url, value, signal) {
         const controls = state === 'locked' && siteControls(body);
         if (!controls || controls.button.disabled || controls.input.disabled || document.hidden) return finish('passwordProtocol');
         field = controls.input;
-        const errorSelector = '.swal2-popup, .alert-danger, [role=alert]';
-        observer = new MutationObserver(records => {
-          if (!page.querySelector('.forum-content #oops') || !field.isConnected ||
-              records.some(record => record.target.parentElement?.closest(errorSelector) ||
-                [...record.addedNodes].some(node => node.matches?.(errorSelector) || node.querySelector?.(errorSelector)))) finish();
+        const notices = () => new Set([...page.querySelectorAll(
+          '.swal2-container .swal2-modal.swal2-show[role=dialog] #swal2-content, .swal2-popup, .alert-danger, [role=alert]'
+        )].filter(passwordRejected));
+        let previous = notices();
+        observer = new MutationObserver(() => {
+          if (!submitted || finished) return;
+          const current = notices();
+          for (const node of current) if (!previous.has(node)) return finish('passwordMismatch');
+          previous = current;
+          if (!page.querySelector('.forum-content #oops') || !field.isConnected) finish();
         });
-        observer.observe(page.body, { childList: true, subtree: true, characterData: true });
+        observer.observe(page.body, {
+          childList: true, subtree: true, characterData: true,
+          attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'role', 'id']
+        });
         field.value = value;
         value = '';
         submitted = true;

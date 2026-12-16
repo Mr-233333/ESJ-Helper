@@ -10,8 +10,6 @@ export const downloadConcurrencyTiers = {
 export const defaultPreferences = Object.freeze({
   embedSynopsis: true,
   embedContents: true,
-  embedTags: true,
-  compressEpub: true,
   fontMode: 'optimize',
   exportMode: 'default',
   script: 'original',
@@ -63,9 +61,7 @@ function parsePreferences(value) {
     return {
       embedSynopsis: data.embedSynopsis !== false,
       embedContents: data.embedContents !== false,
-      embedTags: data.embedTags !== false,
       fontMode: ['keep', 'skip'].includes(data.fontMode) ? data.fontMode : defaultPreferences.fontMode,
-      compressEpub: data.compressEpub !== false,
       exportMode: ['override', 'auto'].includes(data.exportMode) ? data.exportMode : defaultPreferences.exportMode,
       script: ['simplified', 'traditional'].includes(data.script) ? data.script : defaultPreferences.script,
       engine: data.engine === 'opencc' ? 'opencc' : defaultPreferences.engine,

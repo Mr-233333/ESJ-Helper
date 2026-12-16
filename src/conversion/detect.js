@@ -1,6 +1,7 @@
+import { pageContext } from '../site/original-page.js';
 import { chapterRead } from '../site/chapter-network.js';
 import { checkAbort, shareRead } from '../platform/abort.js';
-import { readResponse, SAMPLE_TIMEOUT } from '../platform/request.js';
+import { readResponse, SAMPLE_TIMEOUT, sleep } from '../platform/request.js';
 import { inspectChapter } from '../site/chapter-status.js';
 import { detectMappedText } from '../site/mapped-text.js';
 import { getConversionTables } from './site.js';
@@ -9,9 +10,12 @@ function classifyChapterScript(html, response, tables) {
   const { state, body: content } = inspectChapter(new DOMParser().parseFromString(html, 'text/html'), {
     url: response.url, challenge: response.headers.get('cf-mitigated') === 'challenge'
   });
-  if (state !== 'readable' || detectMappedText(content) !== 'normal') return 'originalUnknown';
-  content.querySelectorAll('script, style, noscript').forEach(node => node.remove());
-  return classifyTextScript(content.textContent, tables);
+  if (state !== 'readable') return null;
+  const type = detectMappedText(content);
+  if (type !== 'normal') return type === 'mapped' ? { mapped: true } : null;
+  content.querySelectorAll('script, style, noscript, template, [hidden], form, button').forEach(node => node.remove());
+  const text = content.textContent.slice(0, 6000);
+  return { script: classifyTextScript(text, tables), length: text.match(/\p{Script=Han}/gu)?.length ?? 0 };
 }
 
 export function classifyTextScript(text, tables) {
@@ -34,29 +38,117 @@ export function classifyTextScript(text, tables) {
   return simplified > traditional ? 'originalSimplified' : 'originalTraditional';
 }
 
-const chapterScriptSamples = new Map();
-
-export async function detectOriginalScript(chapters, runChapterTask, signal) {
-  try {
-    const tables = await getConversionTables(signal);
-    checkAbort(signal);
-    const results = await Promise.all(chapters.map(({ url }) => {
-      if (new URL(url).origin !== location.origin) return 'originalUnknown';
-      if (!chapterScriptSamples.has(url)) {
-        chapterScriptSamples.set(url, shareRead(sampleSignal => runChapterTask(async () => {
-          return chapterRead(sampleSignal, () => readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT,
-            async response => classifyChapterScript(await response.text(), response, tables)));
-        }, sampleSignal)));
-      }
-      return chapterScriptSamples.get(url)(signal).catch(() => {
-        checkAbort(signal);
-        return 'originalUnknown';
-      });
-    }));
-    const detected = new Set(results.filter(result => result !== 'originalUnknown'));
-    return detected.size > 1 ? 'originalMixed' : detected.values().next().value || 'originalUnknown';
-  } catch {
-    checkAbort(signal);
-    return 'originalUnknown';
+// Page-local classifications only. Never retain text, CSS or font bytes.
+let cache;
+function sampleCache() {
+  const key = pageContext();
+  if (cache?.key !== key || Date.now() >= cache.expires) {
+    cache = { key, expires: Date.now() + 300000, languages: new Map(), mapped: new Set(), pending: new Map() };
   }
+  return cache;
+}
+
+function remember(samples, url, sample) {
+  const { languages, mapped } = samples;
+  if (sample.mapped) {
+    languages.delete(url);
+    mapped.add(url);
+    if (mapped.size > 512) mapped.delete(mapped.values().next().value);
+  } else {
+    mapped.delete(url);
+    languages.set(url, sample);
+    if (languages.size > 512) languages.delete(languages.keys().next().value);
+  }
+}
+
+function readSample(pendingSamples, url, runChapterTask, tables, signal) {
+  let read = pendingSamples.get(url);
+  if (!read) {
+    const remove = () => {
+      if (pendingSamples.get(url) === read) pendingSamples.delete(url);
+    };
+    read = shareRead(sampleSignal => runChapterTask(() => chapterRead(sampleSignal, () =>
+      readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT, async response => {
+        if (response.status !== 200 || (response.url && response.url !== url)) return null;
+        return classifyChapterScript(await response.text(), response, tables);
+      })), sampleSignal).finally(remove), remove);
+    pendingSamples.set(url, read);
+  }
+  return read(signal);
+}
+
+function sampleOrder(urls) {
+  const last = urls.length - 1;
+  const indices = new Set([0, Math.floor(last / 2), last]);
+  // Bisect the largest remaining gap, without scanning the entire book again.
+  while (indices.size < Math.min(9, urls.length)) {
+    let start = 0, width = 0, previous = 0;
+    for (const index of [...indices].sort((a, b) => a - b)) {
+      if (index - previous > width) { start = previous; width = index - previous; }
+      previous = index;
+    }
+    indices.add(start + Math.floor(width / 2));
+  }
+  return Array.from(indices, index => urls[index]);
+}
+
+export async function detectOriginalScript(chapters, runChapterTask, signal, slots = 3) {
+  checkAbort(signal);
+  const samples = sampleCache();
+  const candidates = new Set();
+  let complete = true;
+  for (const chapter of chapters) {
+    const url = new URL(chapter.url, location.href);
+    if (url.origin !== location.origin || url.username || url.password) { complete = false; continue; }
+    url.hash = '';
+    candidates.add(url.href);
+  }
+  const urls = [...candidates];
+  if (!urls.length) return 'originalUnknown';
+  const minimum = chapters.length <= 3 ? 20 : 80;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, SAMPLE_TIMEOUT);
+  signal?.addEventListener('abort', abort, { once: true });
+  const valid = [];
+  try {
+    const remaining = urls.filter(url => !samples.mapped.has(url));
+    const eligible = url => samples.languages.get(url)?.length >= minimum;
+    const known = remaining.filter(eligible);
+    if (known.length) {
+      for (const url of sampleOrder(known).slice(0, 3)) valid.push(samples.languages.get(url).script);
+    }
+    if (valid.length < 3 && remaining.length > known.length) {
+      const order = sampleOrder(remaining).filter(url => !eligible(url)).slice(0, 9 - valid.length);
+      const tables = await getConversionTables(controller.signal);
+      let active = 0;
+      async function worker() {
+        while (order.length && !controller.signal.aborted) {
+          const url = order.shift();
+          active++;
+          const sample = await readSample(samples.pending, url, runChapterTask, tables, controller.signal).catch(() => null);
+          active--;
+          if (controller.signal.aborted) break;
+          if (!sample || (!sample.mapped && (sample.length < minimum || sample.script === 'originalUnknown'))) continue;
+          remember(samples, url, sample);
+          if (sample.mapped) continue;
+          valid.push(sample.script);
+          if (valid.length === 3) return abort();
+          // Give healthy initial reads a chance to finish before hedging a slow one.
+          if (order.length && valid.length + active >= 3) await sleep(120, controller.signal);
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(slots, order.length, 3 - valid.length) }, worker));
+    }
+  } catch { /* Missing tables or the end of the shared deadline. */ }
+  finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+    abort();
+  }
+  checkAbort(signal);
+  if (samples.key !== pageContext()) return 'originalUnknown';
+  if (complete && urls.every(url => samples.mapped.has(url))) return 'originalMapped';
+  if (valid.length < Math.min(2, chapters.length)) return 'originalUnknown';
+  return new Set(valid).size > 1 ? 'originalMixed' : valid[0];
 }

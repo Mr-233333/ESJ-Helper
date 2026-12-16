@@ -39,28 +39,33 @@ async function checkOriginal(bytes, signal) {
   return { valid: true, glyphCount, cmap: await readTable(tables.get('cmap'), signal) };
 }
 
-function verifyText(body, nodes) {
+function verifyText(body, nodes, overrides) {
+  let missing = 0;
   const used = new Set();
   const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.parentElement.closest('style,script,noscript,template')) continue;
-    let item;
+    let binding;
     for (let parent = node.parentElement; parent; parent = parent.parentElement) {
-      item = nodes.get(parent);
-      const family = parent.style?.fontFamily;
-      if (item || parent === body || (family && family !== 'inherit' && family !== 'unset')) break;
+      binding = nodes.get(parent);
+      if (binding || parent === body || overrides.has(parent)) break;
     }
-    if (!item) {
+    if (!binding) {
       requireFont(!/\p{Co}/u.test(node.data));
       continue;
     }
+    const { item, fallback } = binding;
     for (const char of node.data) {
       if (/[\s\p{Cf}]/u.test(char)) continue;
-      requireFont(item.hasGlyph(char.codePointAt(0)));
+      if (!item.hasGlyph(char.codePointAt(0))) {
+        requireFont(fallback && !/\p{C}/u.test(char));
+        missing++;
+      }
       used.add(item);
     }
   }
-  for (const item of nodes.values()) requireFont(used.has(item));
+  for (const { item } of nodes.values()) requireFont(used.has(item));
+  return missing;
 }
 
 function fontProcessor(signal) {
@@ -145,7 +150,10 @@ export function chapterFonts(mode, signal, counts) {
     }
   }
 
+  // Font work is serialized per export. Only fixed stage names reach the placeholder.
+  let stage, fallbacks = 0;
   async function extract(source) {
+    stage = '字体解析';
     checkAbort(signal);
     const encoded = source.slice(source.indexOf(',') + 1);
     requireFont(encoded.length <= 6 * 1024 * 1024);
@@ -162,10 +170,15 @@ export function chapterFonts(mode, signal, counts) {
     checkAbort(signal);
     const woff2 = ext === 'woff2';
     // Bound WOFF2's transformed stream before handing it to the renderer.
+    stage = 'Worker';
     let reply = woff2 ? await process(bytes, true) : undefined;
+    stage = '字体解析';
     if (woff2) requireFont(reply?.valid);
+    stage = 'FontFace 加载';
     await bounded(new FontFace('ESJValidation', bytes).load(), signal);
+    stage = 'Worker';
     if (!woff2) reply = await process(bytes, false);
+    stage = '字体解析';
     requireFont(reply.valid);
     const hasGlyph = glyphLookup(reply.cmap, reply.glyphCount);
     let data = bytes;
@@ -183,24 +196,39 @@ export function chapterFonts(mode, signal, counts) {
   }
 
   async function attach(body, bindings) {
+    stage = '字体绑定';
     requireFont(!bindings.unresolved);
     const fonts = new Set();
     const nodes = new Map();
     for (const { source, nodes: targets } of bindings.values()) {
       const item = await extract(source);
       fonts.add(item);
-      for (const node of targets) {
-        requireFont(!nodes.has(node) || nodes.get(node) === item);
-        nodes.set(node, item);
+      stage = '字体绑定';
+      for (const [node, fallback] of targets) {
+        requireFont(!nodes.has(node));
+        nodes.set(node, { item, fallback });
       }
     }
     requireFont(fonts.size > 0);
-    verifyText(body, nodes);
+    // Stylesheets are removed during serialization. Retain explicit local
+    // overrides inside a mapped subtree so they still stop inheritance.
+    for (const [node, stack] of bindings.overrides) {
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        if (nodes.has(parent)) {
+          requireFont(stack.safe);
+          node.style.setProperty('font-family', stack.value, 'important');
+          break;
+        }
+      }
+    }
+    stage = 'cmap 覆盖';
+    fallbacks += verifyText(body, nodes, bindings.overrides);
     for (const carrier of bindings.carriers ?? []) carrier.remove();
     let css = '';
-    for (const [node, item] of nodes) {
-      if (node === body) css += '.chapter{font-family:' + item.id + ' !important}';
-      else node.style.setProperty('font-family', item.id, 'important');
+    for (const [node, { item, fallback }] of nodes) {
+      const family = item.id + (fallback ? ', ' + fallback : '');
+      if (node === body) css += '.chapter{font-family:' + family + ' !important}';
+      else node.style.setProperty('font-family', family, 'important');
     }
     body.querySelectorAll('link[rel~=stylesheet]').forEach(node => node.remove());
     for (const item of fonts) {
@@ -216,6 +244,8 @@ export function chapterFonts(mode, signal, counts) {
     resources,
     close() {
       processor.close();
+      if (fallbacks) console.info('[ESJ EPUB] cmap 普通字符回退次数', fallbacks);
+      fallbacks = 0;
       // Packaging needs the original resources, but not the cmap readers.
       for (const item of resources) item.hasGlyph = undefined;
       cache.clear();
@@ -235,7 +265,7 @@ export function chapterFonts(mode, signal, counts) {
       catch {
         checkAbort(signal);
         counts.invalid++;
-        throw new Error('字体不可用');
+        throw new Error('字体不可用（' + stage + '）');
       }
     }
   };

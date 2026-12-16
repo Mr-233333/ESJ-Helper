@@ -18,6 +18,37 @@ gh workflow run stable-acceptance.yml --ref dev -f online_platform=github
 
 按所需层级运行其中一条。真实站点受阻时先检查原因再定向重跑。可以在原始 GitHub Actions 运行页选择 Re-run job，复用同一次运行中其他已完成的报告。Re-run all jobs 会重验同一提交的全部检查。
 
+### 受保护的自动验收
+
+[独立登录态门禁](../.github/workflows/authenticated-gate.yml) 只用源运行的短期 Actions 令牌，唯一写权限为调度所需的 `actions: write`。源运行的游客汇总先完成，随后门禁调度固定 `ci-auth` 并等待结果。Alpha 单列登录状态。Beta 的 `candidate=beta` 和正式 Stable 必须另有可信运行成功记录。没有可信提交或报告时暂停晋升。CircleCI 只处理游客数据。
+
+1. 受信实现仅存放于独立分支的 `auth/` 和 `.github/workflows/authenticated-acceptance.yml`。默认分支只登记无密钥、无执行能力的入口。首次部署前审阅可信代码、离线攻击回归、分支和环境规则。用精确的 `refs/heads/ci-auth` 更新、强推、删除限制且无常规绕过。自动环境 `ESJ-authenticated-auto` 只允许该分支，禁止标签、管理员绕过及其他引用。保持旧手动环境不变。
+2. 经审核后将仓库变量 `ESJ_AUTH_TRUSTED_SHA` 固定到可信完整提交。凭据只能从可信设备私密输入环境 Secret，禁止从普通附件、其他工作流、旧 Secret 或日志转存。不使用个人 OAuth 令牌调度。维护者确认 CLI 临时授权已在服务端撤销，日常连接独立保留。
+3. 可信端只受理同仓库、正式源工作流、指定维护者、首轮运行、已签名 dev 提交及通过的构建和游客汇总。按源 SHA 核对工作流文件摘要及候选字节。Stable 演练从正式隔离构建取得摘要，可信端仅允许从相同提交的 Beta 替换两个版本字段且散列相符。由 Actions 返回的子运行 ID、执行尝试、受信提交、工作流路径、运行名称和必测完成 Job 共同绑定结论。更改源工作流后须重新审核并固定其摘要。
+4. 仅 GET 固定 HTTPS 源和精确路径。单次 30 秒，不重试，唯一允许的跳转为账户首页补斜杠。Alpha 最多 4 次，Beta 最多 10 次，Stable 上限 46 次。预检缓存仅当轮有效。预检和目录读取串行，随后先取章节，再取插图。两阶段各自去重、最多三路并发，按清单顺序汇合。异常时停止派发，等待在途请求结束，按清单顺序报告首个失败项。容器内导出和工作流间仍串行。获取合计最多 300 秒、80 MiB，单个正文 8 MiB、其他 HTML 4 MiB。目录、挑战或权限变化时停止，不自动扩大取样。仅在已选正文明确引用插图时允许额外的匿名 HTTPS GET，精确主机为 `images.novelpia.com`。拒绝跳转、其他主机、凭据和查询参数。去重后最多 36 张，每张最多 12 MiB、30 秒，合计最多 96 MiB、180 秒。未批准的图源停止取样，报告只列校验后的主机名。
+5. 只给沙箱传递所选条目的目录层级、正文投影、批准的插图与固定依赖。候选在只读、非特权、无宿主挂载和无外网的临时容器中驱动真实下载窗口。仅容器内读取产物、执行 EPUBCheck。此项是授权响应离线重放，完整登录浏览器会话仍由人工验证。报告仅包含固定状态、身份、计数和耗时，无私有附件。
+6. 仅做 Stable 接入演练时以 `auth_drill=true` 调度 Stable 入口。此模式只构建隔离候选，跳过整套正式版验收并明确标为 `stable-drill`，不得作为发行依据。[固定范围](quality/stable.md#独立授权样本)的可读性、次序或资源检查失败时阻断。正式验收沿用默认的 `false`。
+7. 仅当 Alpha.6 的登录子流程缺失且产品字节完全一致时，可用 `gh workflow run alpha-acceptance.yml --ref dev -f auth_only=true`。先重新核验构建、固定的 Alpha.6 摘要和[原游客运行](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49487096640)的首轮签名提交、工作流、五个作业，再调用 AUTH01–03。此模式不产生新的游客结论。普通推送和手动验收默认运行全部原有作业。
+
+### 独立登录态预检
+
+[Authenticated Preflight](../.github/workflows/authenticated-preflight.yml) 单独手动运行。默认分支只注册同名入口，选择 `main` 时任务跳过。允许执行的分支只有 `dev`，仅仓库维护者账号首次调度可运行，不接受输入参数、任意 ref、PR 或自动重跑。普通游客工作流、发布、徽章和 CircleCI 均不使用该凭据。
+
+1. 在 **Settings → Environments → ESJ-authenticated** 限定部署分支为 `dev`，指定维护者为 Required reviewer，关闭管理员绕过。只有一名维护者时允许发起者手动审批。
+2. 在可信设备正常登录专用测试账号，确认 `/my` 有退出入口且无登录表单。在隔离的 Playwright 上下文导出普通 storageState。只接受目标站点 Cookie、空 origins 的 JSON。使用环境内的 **Add environment secret** 或 **Update**，把完整 JSON 存入 `ESJ_TEST_STORAGE_STATE`。也可从受控文件经标准输入配置或更新。
+
+   ```sh
+   gh secret set ESJ_TEST_STORAGE_STATE --env ESJ-authenticated < /private/esj-test-auth.json
+   ```
+
+   文件放在仓库外，限制为本人可读，配置后清理临时副本。禁止把内容放进命令行参数、变量区、聊天、日志或附件。
+3. 在 **Actions → Authenticated Preflight → Run workflow** 选 `dev`，或执行 `gh workflow run authenticated-preflight.yml --ref dev`。在 **Review deployments** 核对提交 SHA、工作流和预检代码后才批准。拒绝任何未经审核的提交。需再次验证时重新手动发起。
+4. 读取该运行的 **Summary**。缺凭据显示 `SKIP`，凭据不可用或会话过期为 `AUTH_REQUIRED`，挑战或访问限制为 `BLOCKED`，传输或服务暂时异常为 `NETWORK_ERROR`，身份、内容或检查程序异常为 `FAIL`。仅三步均通过才为 `PASS`。非通过状态返回非零退出码，不影响游客验收。会话失效后正常登录更新 Secret，遇访问限制停止检查。
+
+[预检程序](../scripts/acceptance/authenticated.mjs) 通过 Playwright 请求上下文按顺序读取 `/my`、书籍 `1796840387`、章节 `633826`。检查退出入口、登录或挑战提示、目录目标链接、章节地址、声明身份、锁态和实质正文。每次限 30 秒，不自动重试，仅允许会话页规范化到同源 `/my/`。历史 9 个目录条目和 434 段仅供参考。程序启用 HTTPS 证书校验，在无网络的空白 Chromium 页解析返回 HTML。不会运行站点脚本、读取其它章节、提交密码或整书导出。报告仅保留分类、布尔值、计数及耗时。无截图、trace、HAR、凭据缓存或报告附件。
+
+已确认的仅登录样本不加入游客清单。将来按需检查密码章时，已可读的锁章记录为 `PREAUTHORIZED`，不计入密码提交成功。R 章仅按需检查锁定结构。真实密码提交不纳入自动化。合成授权范围、失效时机和成功正文仅用于回归，不能推断站点授权键或有效期。
+
 ### CircleCI 调度
 
 手动触发时把 `online_platform` 设为 `circleci`。GitHub 调度使用 `CIRCLECI_TOKEN`、`CIRCLECI_PROJECT_SLUG` 和 `CIRCLECI_PIPELINE_ID` 发起一次调用，默认每 8 秒查询一次。`404` 在 Workflow 尚未登记时最多容许五次，继续等待同一 Pipeline。调度器仍逐项校验远端项目、Pipeline、Workflow、Job 与 checkout 提交。报告使用 Pipeline ID、Workflow ID 和 Job 编号计算的 SHA-256 指纹绑定远端运行，汇总继续比对同一指纹。下载报告经 HTTPS 可信重定向，认证头限于初始受信地址。

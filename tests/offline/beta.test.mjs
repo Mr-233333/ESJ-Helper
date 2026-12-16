@@ -1,3 +1,4 @@
+import { settingsMotion } from './settings-motion.mjs';
 import assert from 'node:assert/strict';
 import { copyFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -88,7 +89,7 @@ async function stressPage(t, engine, preferences, fault = {}) {
     return true;
   } });
   await openExport(result.page);
-  await exportField(result.page, 'option[value=original]:is([data-text=originalTraditional],[data-text=originalSimplified],[data-text=originalMixed],[data-text=originalUnknown])')
+  await exportField(result.page, 'option[value=original]:is([data-text=originalTraditional],[data-text=originalSimplified],[data-text=originalMixed],[data-text=originalMapped],[data-text=originalUnknown])')
     .waitFor({ state: 'attached' });
   return { ...result, browser, tracking, begin() {
     Object.assign(tracking, { chapters: counters(), images: counters() });
@@ -181,6 +182,7 @@ for (const [engine, bulk, sequence] of [['chromium', 'BO01', 'BO02'], ['webkit',
 
   test(sequence + ' ' + betaOfflineCases[sequence], async t => {
     const fixture = await stressPage(t, engine, { chapterConcurrency: 2, imageConcurrency: 1 });
+    if (engine === 'webkit') await settingsMotion(t, browsers.get(engine));
     const first = await exportSample(t, sequence, fixture, 1, 6, { convert: true });
     assert.deepEqual([fixture.tracking.chapters.peak, fixture.tracking.images.peak], [2, 1]);
     assert.match(first.xml('chapter1.xhtml'), /雲圖軟體與滑鼠/);

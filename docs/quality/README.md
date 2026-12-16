@@ -19,6 +19,8 @@
 
 汇总只按必测项裁定，优先级为 `FAIL`、`BLOCKED`，其余情况只有全部必测项通过才为 `PASS`，否则为 `SKIP`。Alpha 的 N01 是非阻断的游客首页探测，Beta 沿用这一标志。命令退出码为 PASS 对应 0、BLOCKED 对应 2，FAIL 或 SKIP 对应 1。契约实现见 [report-contract.mjs](../../scripts/acceptance/report-contract.mjs)。
 
+登录态检查独立计数，使用 [可信门禁](../ci.md#受保护的自动验收)。另区分会话缺失或失效的 `AUTH_REQUIRED` 和传输异常的 `NETWORK_ERROR`。所有必测项仅接受 PASS，缺失、伪造、身份不符、阻塞或跳过均阻断晋升。登录态检查不增加原有游客核心数。
+
 ## 报告规范
 
 - CI 以汇总页及结构化 JSON 为准，保留分支、提交、候选版本与 SHA-256、执行平台、用例编号、状态、原因和时长。分列必测项、辅助检查和跳过，记录每个 Job 的独立重跑编号。

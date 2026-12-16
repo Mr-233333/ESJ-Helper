@@ -1,7 +1,7 @@
 export const offlineCaseIds = [
   'O01', 'O02', 'O03', 'O04', 'O05', 'O06', 'O07', 'O08', 'O09', 'O10', 'O11', 'O12',
   'O13', 'O14', 'O15', 'O16', 'O17', 'O18', 'O19', 'O20', 'O21', 'O22', 'O23', 'O24', 'O25', 'O26', 'O27', 'O28', 'O29', 'O30', 'O31', 'O32', 'O33', 'O34', 'O35', 'O36', 'O37', 'O38', 'O39', 'O40', 'O41',
-  'O42', 'O43', 'O44', 'O45', 'O46', 'O47', 'O48', 'O49', 'O50', 'O51', 'O52', 'O53', 'O54',
+  'O42', 'O43', 'O44', 'O45', 'O46', 'O47', 'O48', 'O49', 'O50', 'O51', 'O52', 'O53', 'O54', 'O55', 'O56', 'O57', 'O58', 'O59',
 ];
 
 export const browserCases = {
@@ -30,7 +30,7 @@ export const downloadCases = {
 
 export const qualityCases = {
   Q01: 'Offline EPUB passes official conformance validation',
-  Q02: 'Online TXT matches the original source and paragraph layout',
+  Q02: 'Online TXT matches complete source bodies, line breaks and image positions',
   Q03: 'Online EPUB metadata, navigation and resource graph match the source',
   Q04: 'Online EPUB chapter layouts and complete converted text match the source',
   Q05: 'Online EPUB passes official conformance validation',

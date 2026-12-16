@@ -1,3 +1,4 @@
+import { keepScreenAwake } from '../platform/wake-lock.js';
 import { exportBusy } from '../platform/data-idle.js';
 import { createDownloadMotion } from './download-motion.js';
 import { passwordPanel, renderDetails } from './download-details.js';
@@ -10,7 +11,7 @@ import { createElapsedTimer, formatClock } from './elapsed-time.js';
 import { getSettingsUrl } from './settings-navigation.js';
 import { translations } from './messages.js';
 import { activeSiteEncoding, observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
-import { collectChapters, getBookInfo, readOriginalDetail, selectChapters } from '../site/catalog.js';
+import { cachedOriginalDetail, collectChapters, getBookInfo, readOriginalDetail, selectChapters } from '../site/catalog.js';
 import { getConverter } from '../conversion/converter.js';
 import { isOpenCCLoaded } from '../conversion/opencc.js';
 import { detectOriginalScript } from '../conversion/detect.js';
@@ -42,6 +43,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   let rangeDetection;
   let originalPending;
   let originalBlocked;
+  let originalNotice;
   let helperConverted;
   const beginMotion = createDownloadMotion(dialog);
   const options = form.querySelector('.esj-options');
@@ -97,8 +99,13 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   function setStatus(render = () => '', error = false) {
     statusMessage = render;
     const message = render();
-    if (status.textContent !== message) status.textContent = message;
-    status.toggleAttribute('data-error', error);
+    const update = () => {
+      status.textContent = message;
+      status.toggleAttribute('data-error', error);
+    };
+    if (status.textContent === message) status.toggleAttribute('data-error', error);
+    else if (!task && dialog.open && !outcome) beginMotion.change(status.parentElement, update, status);
+    else update();
   }
 
   function readRange() {
@@ -128,40 +135,55 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     originalOption.textContent = text(key);
   }
 
-  function detectRangeScript({ start, end }, signal) {
-    // 只抽取选区的首章、中间一章和末章。
-    const indices = new Set([start - 1, Math.floor((start + end) / 2) - 1, end - 1]);
-    return detectOriginalScript(Array.from(indices, index => catalog.chapters[index]), runChapterTask, signal);
+  function rangeKey({ start, end }) {
+    return catalog.chapters.slice(start - 1, end).map(ch => ch.url).join('\n');
+  }
+
+  function detectRangeScript(range) {
+    const key = rangeKey(range);
+    if (rangeDetection?.key === key) return rangeDetection.promise;
+    const previous = rangeDetection;
+    const controller = new AbortController();
+    const slots = originalPending ? 2 : 3;
+    const promise = detectOriginalScript(catalog.chapters.slice(range.start - 1, range.end),
+      runChapterTask, controller.signal, slots);
+    const round = rangeDetection = { key, controller, promise };
+    promise.then(() => { round.complete = true; }, () => {});
+    // Let the next range attach to overlapping reads before releasing its predecessor.
+    if (previous) setTimeout(() => previous.controller.abort(), 0);
+    return promise;
   }
 
   function detectSelectedRange() {
-    stopRangeDetection(false);
-    const request = detectionRequest;
     const range = readRange();
     if (!range) {
+      stopRangeDetection();
       setOriginalLabel('original');
       return;
     }
-
+    if (rangeDetection?.key === rangeKey(range)) return;
+    stopRangeDetection(false);
+    const request = detectionRequest;
     setOriginalLabel('originalPending');
-    detectionTimer = setTimeout(async () => {
-      const controller = rangeDetection ??= new AbortController();
+    const preview = async () => {
       try {
-        const result = await detectRangeScript(range, controller.signal);
-        if (!dialog.open || request !== detectionRequest || task) return;
+        const result = await detectRangeScript(range);
+        if (!dialog.open || request !== detectionRequest || task || originalBlocked) return;
         setOriginalLabel(result);
-        if (applyAutomaticPreferences(result)) void previewTitle();
+        if (applyAutomaticPreferences(result) && !originalPending) void previewTitle();
       } catch (error) {
-        if (!controller.signal.aborted) throw error;
+        if (error.name !== 'AbortError') throw error;
       }
-    }, 250);
+    };
+    if (rangeDetection) void preview();
+    else detectionTimer = setTimeout(preview, 100);
   }
 
-  function stopRangeDetection(abort = true) {
+  function stopRangeDetection(abort = true, keepPreview = false) {
     clearTimeout(detectionTimer);
     detectionRequest++;
-    if (abort) {
-      rangeDetection?.abort();
+    if (abort && !(keepPreview && rangeDetection?.complete)) {
+      rangeDetection?.controller.abort();
       rangeDetection = undefined;
     }
   }
@@ -184,8 +206,14 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const showIdioms = showEngine && engineOptions.value === 'opencc';
     if ((!showEngine && enginePanel.contains(root.activeElement)) ||
         (!showIdioms && idiomsPanel.contains(root.activeElement))) scriptOption.focus();
-    setExpanded(enginePanel, showEngine);
-    setExpanded(idiomsPanel, showIdioms);
+    const update = () => {
+      setExpanded(enginePanel, showEngine);
+      setExpanded(idiomsPanel, showIdioms);
+    };
+    const toggle = showEngine !== enginePanel.hasAttribute('data-expanded');
+    if (toggle || showIdioms !== idiomsPanel.hasAttribute('data-expanded')) {
+      beginMotion.change(toggle ? enginePanel : idiomsPanel, update);
+    }
     for (const radio of engineOptions) radio.disabled = !showEngine || radio.value === 'fanhuaji';
     idiomsOption.disabled = !showIdioms;
   }
@@ -215,19 +243,30 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     originalPending = false;
     form.removeAttribute('data-original-pending');
     const missing = !original || [...catalog.chapters, ...catalog.extras].some(chapter => !original.chapters.has(chapter.url));
-    originalBlocked = missing && helperConverted;
-    if (original && !originalBlocked) {
-      // Recover original titles by URL, while preserving the current page order.
+    originalBlocked = missing && (helperConverted || hasSiteConversion());
+    if (!missing) {
       const previous = bookInfo;
+      const range = readRange();
+      const old = catalog.chapters;
       catalog = collectChapters(document, original.chapters);
+      const total = catalog.chapters.length;
+      from.max = to.max = String(total || 1);
+      if (range && total) {
+        const whole = range.start === 1 && range.end === old.length;
+        const index = n => catalog.chapters.findIndex(ch => ch.url === old[n - 1].url) + 1;
+        from.value = String(whole ? 1 : index(range.start) || Math.min(total, range.start));
+        to.value = String(whole ? total : index(range.end) || Math.min(total, range.end));
+      }
       if (titleDraft === previous.title && titleInput.value === lastPreviewedTitle) {
         titleInput.value = titleDraft = lastPreviewedTitle = original.book.title;
       }
       if (authorInput.value === previous.author) authorInput.value = original.book.author;
       bookInfo = { ...original.book, descriptionSource: original.book.synopsis };
-      updateRangeHint();
+      if (task) updateRangeHint();
+      else beginMotion.change(rangeHint.parentElement, updateRangeHint);
     }
-    return originalBlocked ? 'originalRequired' : missing ? 'originalUnavailable' : undefined;
+    originalNotice = originalBlocked ? 'originalRequired' : missing ? 'originalUnavailable' : undefined;
+    return originalNotice;
   }
 
   trigger.addEventListener('click', async () => {
@@ -244,15 +283,20 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     session = new AbortController();
     const opening = session;
     catalog = collectChapters();
+    helperConverted = hasSiteConversion();
+    // Native original pages can still receive late metadata and catalog updates.
+    const needsOriginal = helperConverted || activeSiteEncoding() !== '0';
+    const snapshot = needsOriginal && cachedOriginalDetail(catalog);
+    if (snapshot) catalog = collectChapters(document, snapshot.chapters);
     form.reset();
     manualConversion = false;
     applyConversionOptions(defaultPreferences);
     const total = catalog.chapters.length;
-    helperConverted = hasSiteConversion();
-    originalPending = Boolean(total && (helperConverted || activeSiteEncoding() !== '0'));
+    originalPending = Boolean(total && !snapshot && needsOriginal);
     originalBlocked = false;
+    originalNotice = undefined;
     form.toggleAttribute('data-original-pending', originalPending);
-    showBookDetails(getBookInfo(), !originalPending);
+    showBookDetails(snapshot?.book ?? getBookInfo(), !originalPending);
     fields.disabled = true;
     setStatus(total ? (originalPending ? () => text('loadingOriginal') : undefined) : () => text('noChapters'), !total);
     dialog.showModal();
@@ -264,16 +308,20 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     preferences = saved;
     applyConversionOptions(preferences.exportMode === 'override' ? preferences : defaultPreferences);
     fields.disabled = false;
+    detectSelectedRange();
     if (original) {
       const detail = await original;
       if (!dialog.open || opening.signal.aborted || task || !originalPending) return;
+      const before = readRange();
+      const key = before && rangeKey(before);
       const message = applyOriginalDetail(detail);
       fields.disabled = originalBlocked;
-      setStatus(message ? () => text(message) : undefined, originalBlocked);
-      if (originalBlocked) return;
+      if (message || scriptOption.value === 'original') restorePreviewStatus();
+      if (originalBlocked) return stopRangeDetection();
+      const after = readRange();
+      if (key !== (after && rangeKey(after))) detectSelectedRange();
     }
-    if (scriptOption.value !== 'original') void previewTitle();
-    detectSelectedRange();
+    if (scriptOption.value !== 'original' && !originalBlocked) void previewTitle();
   });
 
   close.addEventListener('click', () => dialog.close());
@@ -299,23 +347,29 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     input.addEventListener('input', () => {
       updateRangeHint();
       detectSelectedRange();
-      setStatus();
+      restorePreviewStatus();
     });
   }
   for (const input of [titleInput, authorInput]) {
-    input.addEventListener('input', () => setStatus());
+    input.addEventListener('input', restorePreviewStatus);
   }
+  function restorePreviewStatus() {
+    const key = originalPending ? 'loadingOriginal' : originalNotice;
+    setStatus(key ? () => text(key) : undefined, originalBlocked);
+  }
+
   async function previewTitle() {
     updateEngineControls();
     const request = ++previewRequest;
     const needsOpenCC = scriptOption.value !== 'original' && engineOptions.value === 'opencc' && !isOpenCCLoaded();
-    setStatus(needsOpenCC ? () => text('loadingOpenCC') : undefined);
+    if (needsOpenCC && !originalNotice) setStatus(() => text('loadingOpenCC'));
+    else restorePreviewStatus();
     try {
       const convert = await readSelectedConverter();
       if (!dialog.open || task || request !== previewRequest) return;
       if (titleInput.value !== lastPreviewedTitle) titleDraft = titleInput.value;
       titleInput.value = lastPreviewedTitle = convert ? convert(titleDraft) : titleDraft;
-      setStatus();
+      restorePreviewStatus();
     } catch (error) {
       if (dialog.open && !task && request === previewRequest) setStatus(() => error.message, true);
     }
@@ -324,7 +378,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   form.addEventListener('change', event => {
     if (['script', 'engine', 'idioms'].includes(event.target.name)) {
       manualConversion = true;
-      void previewTitle();
+      if (originalPending) updateEngineControls();
+      else void previewTitle();
     }
   });
 
@@ -414,7 +469,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       titleInput.focus();
       return;
     }
-    const range = readRange();
+    let range = readRange();
     if (!range) {
       setStatus(() => text('invalidRange', catalog.chapters.length), true);
       return;
@@ -424,6 +479,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     task = current;
     exportBusy(true, scriptOption.value !== 'original' && engineOptions.value === 'opencc');
     const { signal } = current.controller;
+    keepScreenAwake(signal);
     const txt = event.submitter?.value === 'txt';
     const interfaceLanguage = locale;
     const useAutomatic = preferences.exportMode === 'auto' && !manualConversion;
@@ -448,7 +504,9 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const entered = beginMotion();
     timer.start();
     previewRequest++;
-    stopRangeDetection(false);
+    const needsDetection = useAutomatic || (!txt && scriptOption.value === 'original');
+    stopRangeDetection(!needsDetection, true);
+    if (needsDetection) void detectRangeScript(range).catch(() => {});
     close.disabled = fields.disabled = true;
     moreSettings.setAttribute('tabindex', '-1');
     cancelDownload.disabled = cancelDownload.hidden = false;
@@ -481,12 +539,14 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
           setStatus(() => text(message), true);
           return;
         }
-        if (!readRange()) throw new Error(text('invalidRange', catalog.chapters.length));
+        range = readRange();
+        if (!range) throw new Error(text('invalidRange', catalog.chapters.length));
       }
       let detected;
       if (useAutomatic) {
         setProgress(0, 0, 'detectingPreferences');
-        detected = await detectRangeScript(range, signal);
+        detected = await detectRangeScript(range);
+        checkAbort(signal);
         setOriginalLabel(detected);
         applyAutomaticPreferences(detected);
       }
@@ -498,7 +558,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       const exportBook = { title: convert ? convert(originalTitle) : originalTitle, author: authorInput.value.trim(), language: languageCodes[script] };
       const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? 'txt' : 'epub');
       const contentsLanguage = !txt && script === 'original'
-        ? Promise.resolve(detected ?? detectRangeScript(range, signal)).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
+        ? Promise.resolve(detected ?? detectRangeScript(range)).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
         : exportBook.language;
       if (typeof contentsLanguage !== 'string') void contentsLanguage.catch(() => {});
       const counts = { unlocked: 0, lockSkipped: 0, optimized: 0, kept: 0, fontSkipped: 0, invalid: 0 };
@@ -515,10 +575,9 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         : await exportEpub(selection, { ...exportBook, source: bookInfo.source }, convert, setProgress, {
           contentsLanguage,
           embedContents: preferences.embedContents,
-          compress: preferences.compressEpub,
           synopsis: preferences.embedSynopsis ? bookInfo.synopsis : null,
           descriptionSource: bookInfo.descriptionSource,
-          tags: preferences.embedTags ? bookInfo.tags : [],
+          tags: bookInfo.tags,
           runChapterTask,
           imageConcurrency: preferences.imageConcurrency,
           signal, onHandoff, gate, counts, fontMode: preferences.fontMode
@@ -539,7 +598,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       else setStatus(() => text('exportError', error.message), true);
     } finally {
       finishMotion ??= beginMotion();
-      stopRangeDetection();
+      stopRangeDetection(true, true);
       if (originalOption.dataset.text === 'originalPending') setOriginalLabel('original');
       current.controller.abort();
       clearProgressFrame();

@@ -223,3 +223,15 @@ jobs:
           path: ${{ runner.temp }}/beta-acceptance.json
           overwrite: true
           retention-days: 14
+
+  authenticated:
+    needs: [build, summary]
+    if: ${{ always() && !cancelled() && needs.summary.result == 'success' && github.ref == 'refs/heads/dev' && inputs.candidate == 'beta' }}
+    name: AUTH beta ${{ fromJSON(needs.build.outputs.report).artifacts.beta.sha256 }}
+    permissions:
+      actions: write
+      contents: read
+    uses: ./.github/workflows/authenticated-gate.yml
+    with:
+      level: beta
+      digest: ${{ fromJSON(needs.build.outputs.report).artifacts.beta.sha256 }}

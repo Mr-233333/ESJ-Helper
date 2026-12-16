@@ -4,7 +4,8 @@ import { mountSettingsNavigation, mountSettingsNavigationStyles } from './ui/set
 import { mountDownloadDialog } from './ui/dialog.js';
 import { prepareIdleData } from './platform/data-idle.js';
 import { createUpdateChecker } from './updates.js';
-import { connectSiteLanguage, restoreSiteLanguage } from './site/language.js';
+import { prepareOriginalDetail } from './site/catalog.js';
+import { activeSiteEncoding, connectSiteLanguage, restoreSiteLanguage } from './site/language.js';
 import { chapterBookPath, chapterNavigationSelector, isNovelChapterLink, mountOnlineReading } from './site/reading.js';
 import { createPageTitle } from './site/page-title.js';
 import { mountEarlyStyles, mountLegacyCommunityWrappers } from './site/early-styles.js';
@@ -100,6 +101,7 @@ function start(finishSettingsRoute) {
       const trigger = document.getElementById('esj-download-trigger');
       if (trigger?.nextElementSibling) downloadActions.append(trigger);
 
+      if (isDetail) prepareOriginalDetail(activeSiteEncoding() === '0');
       reading.start();
       if (document.readyState === 'complete') prepareIdleData();
       else window.addEventListener('load', prepareIdleData, { once: true });

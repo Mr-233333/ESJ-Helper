@@ -135,7 +135,9 @@ try {
   else {
     report.candidate = candidateIdentity(root, versions[role], role);
     const online = mode === 'online';
-    report.alpha = child('alpha', [online ? '--site-online' : '--offline-only'], {}, online ? 450_000 : 120_000);
+    // The full Alpha offline suite shares one child process. Its aggregate
+    // budget must cover all 59 cases, including the individual EPUBCheck runs.
+    report.alpha = child('alpha', [online ? '--site-online' : '--offline-only'], {}, online ? 450_000 : 300_000);
     report.extended = online ? child('beta-online', [], {}, stable ? 860_000 : 620_000) : await offlineChecks();
     if (stable) report.stable = online ? { checks: report.extended.stable } : await stableOffline();
     report.conclusion = conclusion([...report.alpha.checks, ...report.extended.checks, ...report.stable?.checks ?? []]);

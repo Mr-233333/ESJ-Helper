@@ -83,12 +83,12 @@ export function mountSettingsPageStyles() {
       height: fit-content; padding: 0; margin: auto; overflow: auto;
     }
     #${settingsPageId} .esj-reset-dialog::backdrop { background-color: rgb(0 0 0 / 32%); }
-    #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
+    #${settingsPageId} .esj-setting-row small { display: block; margin-top: 4px; color: #677580; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
     #${settingsPageId} .esj-settings-card .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
-    #${settingsPageId} :is(.esj-export-choices, .esj-reading-choices) legend { width: auto; padding: 0; margin: 0 0 6px; font-size: 1rem; font-weight: 600; }
-    #${settingsPageId} .esj-reading-details { margin-top: 12px; }
+    #${settingsPageId} :is(.esj-export-choices, .esj-reading-choices) legend { width: auto; padding: 0; margin: 0 0 6px; font-size: 1rem; }
+    #${settingsPageId} .esj-settings-card :is(.esj-reading-details, [data-reading-options], [data-option-group]) { margin-top: 12px; }
     #${settingsPageId} .esj-setting-options { display: grid; gap: 10px; }
     #${settingsPageId} .esj-setting-modes { display: flex; flex-wrap: wrap; gap: 6px 18px; }
     #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
@@ -101,10 +101,8 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-setting-modes input:disabled { opacity: .45; }
     #${settingsPageId} .esj-setting-modes input:disabled:checked { border-color: #75838e; background-color: #75838e; }
     #${settingsPageId} .esj-setting-modes input:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
-    #${settingsPageId} .esj-setting-hint { margin: 6px 0 12px; color: #677580; font-size: .875rem; }
-    #${settingsPageId} #esj-font-hint { margin-bottom: 0; }
+    #${settingsPageId} .esj-setting-hint { margin: 6px 0 0; color: #677580; font-size: .875rem; }
     #${settingsPageId} .esj-setting-hint:empty { display: none; }
-    #${settingsPageId} [data-update-result] { margin-bottom: 0; }
     #${settingsPageId} [data-update-link] { margin-inline-start: .5em; }
     #${settingsPageId} .esj-setting-switch {
       -webkit-appearance: none; appearance: none; position: relative; flex: 0 0 38px;

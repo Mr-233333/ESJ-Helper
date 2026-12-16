@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Converter } from 'opencc-js';
+import { chapterProjections, inspectOnlineQuality } from '../../scripts/acceptance/file-quality.mjs';
 import { readBomTxt } from '../../scripts/acceptance/download-files.mjs';
 import { checkEpubCompliance } from '../../scripts/acceptance/epubcheck.mjs';
 import { after, before, test } from 'node:test';
@@ -86,6 +88,132 @@ test('O06 Detect traditional, simplified, mixed, Japanese and mapped original te
   assert.deepEqual(results, ['originalTraditional', 'originalSimplified', 'originalMixed', 'originalUnknown',
     'originalUnknown', 'originalTraditional', 'originalUnknown']);
 
+  const selection = await page.evaluate(async () => {
+    const { detectOriginalScript } = await import('/__src/conversion/detect.js');
+    const fetch = window.fetch;
+    const calls = [];
+    const prose = '雲圖測試軟體'.repeat(20);
+    const started = Promise.withResolvers();
+    const excluded = ['<img src="a">', '<span class="my-encrypted-content">' + prose + '</span>',
+      '<div id="oops"><input id="pw"><button>send</button></div>', '雲圖測試'];
+    window.fetch = async (url, options) => {
+      const index = Number(url.split('/').at(-1));
+      calls.push(index);
+      if (index === 200) started.resolve();
+      if (index === 200) return new Promise((_, reject) =>
+        options.signal.addEventListener('abort', () => reject(options.signal.reason)));
+      const body = index === 0 || [102, 106, 107].includes(index) ? prose : excluded[index % 4];
+      return new Response('<div class="forum-content">' + body + '</div>', { status: index === 4 ? 403 : 200 });
+    };
+    const detect = (from, count, signal) => detectOriginalScript(Array.from({ length: count },
+      (_, i) => ({ url: location.origin + '/test/' + (from + i) })), task => task(), signal);
+    try {
+      const onePreface = await detect(0, 17);
+      const again = await detect(0, 17);
+      const supplemented = await detect(100, 9);
+      const short = await detect(102, 1);
+      const controller = new AbortController();
+      const pending = detect(200, 1, controller.signal);
+      await started.promise;
+      controller.abort();
+      const cancelled = await pending.catch(error => error.name);
+      return { onePreface, again, supplemented, short, cancelled, calls };
+    } finally { window.fetch = fetch; }
+  });
+  assert.equal(selection.onePreface, 'originalUnknown');
+  assert.equal(selection.again, 'originalUnknown');
+  assert.equal(selection.supplemented, 'originalTraditional');
+  assert.equal(selection.short, 'originalTraditional');
+  assert.equal(selection.cancelled, 'AbortError');
+  assert.deepEqual(selection.calls.slice(0, 3), [0, 8, 16]);
+  const prefaceCalls = selection.calls.filter(id => id < 100);
+  assert.equal(prefaceCalls.length, 17);
+  assert.equal(new Set(prefaceCalls.slice(0, 9)).size, 9);
+  assert.equal(new Set(prefaceCalls.slice(9)).size, 8);
+  assert.equal(prefaceCalls.filter(id => id === 0).length, 1);
+  assert.equal(new Set(selection.calls.filter(id => id < 100)).size, 9);
+  assert.equal(selection.calls.filter(id => id === 102).length, 1);
+  const timing = await page.evaluate(async () => {
+    const { detectOriginalScript } = await import('/__src/conversion/detect.js');
+    const fetch = window.fetch;
+    const reads = [], aborted = [];
+    const selection = Array.from({ length: 9 }, (_, i) => ({ url: location.origin + '/slow/' + i }));
+    const run = (chapters, signal) => detectOriginalScript(chapters, task => task(), signal);
+    const start = performance.now();
+    window.fetch = async (url, { signal }) => {
+      const i = Number(url.split('/').at(-1));
+      reads.push(i);
+      if (!i) return new Promise((_, reject) => signal.addEventListener('abort', () => {
+        aborted.push(i);
+        reject(signal.reason);
+      }));
+      await new Promise(r => setTimeout(r, 40));
+      return new Response('<div class="forum-content">' + (i === 4 ? '短' : '雲圖測試軟體'.repeat(20)) + '</div>');
+    };
+    try {
+      const [result, shared] = await Promise.all([run(selection), run([selection[8]])]);
+      const elapsed = Math.round(performance.now() - start);
+      const before = reads.length;
+      const cached = await run([selection[8]]);
+      const hit = reads.length === before;
+      const timeout = await run([selection[0]]);
+      return { result, shared, cached, hit, timeout, elapsed, reads, aborted, total: Math.round(performance.now() - start) };
+    } finally { window.fetch = fetch; }
+  });
+  t.diagnostic(JSON.stringify(timing));
+  assert.deepEqual([timing.result, timing.shared, timing.cached], Array(3).fill('originalTraditional'));
+  assert.ok(timing.hit && timing.elapsed < 1500 && timing.total >= 5900 && timing.total < 8000);
+  assert.equal(timing.timeout, 'originalUnknown');
+  assert.deepEqual(timing.aborted, [0, 0]);
+  assert.deepEqual(timing.reads.slice(0, 3), [0, 4, 8]);
+  assert.equal(timing.reads.filter(i => i === 8).length, 1);
+  const cached = await page.evaluate(async ({ template, markerOnly }) => {
+    const { detectOriginalScript } = await import('/__src/conversion/detect.js');
+    const fetch = window.fetch, now = Date.now;
+    const reads = [];
+    const body = content => '<div class="forum-content">' + content + '</div>';
+    const ordinary = body('雲圖測試軟體'.repeat(20));
+    const samples = { 11: ordinary, 12: markerOnly, 13: body('<div id="oops"><input id="pw"><button>送出</button></div>'),
+      14: null, 15: '<title>Just a moment...</title>' + template, 16: '<form action="/my/login"><input type="password"></form>' };
+    const detect = (...ids) => detectOriginalScript(ids.map(id => ({ url: location.origin + '/mapped/' + id })), task => task());
+    window.fetch = async url => {
+      const index = Number(url.split('/').at(-1));
+      reads.push(index);
+      if (samples[index] === null) throw new Error('offline');
+      return new Response(samples[index] ?? template);
+    };
+    try {
+      const range = Array.from({ length: 10 }, (_, i) => i + 1);
+      const partial = await detect(...range);
+      const first = reads.splice(0);
+      const all = await detect(...range);
+      const single = await detect('1#fragment');
+      const repeat = reads.splice(0);
+      const mixed = await detect(1, 11);
+      const retry = [12, 13, 14, 15, 16];
+      const failed = await detect(1, ...retry);
+      for (const id of retry) samples[id] = template;
+      const recovered = await detect(1, ...retry);
+      const retried = reads.splice(0).sort();
+      samples[1] = ordinary;
+      Date.now = () => now() + 301000;
+      const changed = await detect(1);
+      history.replaceState({}, '', location.pathname + '?session=2');
+      samples[1] = template;
+      const isolated = await detect(1);
+      return { partial, all, first, single, repeat, mixed, failed, recovered, retried, changed, isolated, reads };
+    } finally { window.fetch = fetch; Date.now = now; }
+  }, { template: bindingSamples.template, markerOnly: fontSamples.markerOnly });
+  assert.equal(cached.partial, 'originalUnknown');
+  assert.equal(cached.first.length, 9);
+  assert.equal(cached.repeat.length, 1);
+  assert.equal(new Set([...cached.first, ...cached.repeat]).size, 10);
+  assert.deepEqual([cached.all, cached.single, cached.recovered, cached.isolated], Array(4).fill('originalMapped'));
+  assert.equal(cached.mixed, 'originalUnknown');
+  assert.equal(cached.failed, 'originalUnknown');
+  assert.deepEqual(cached.retried, [11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 16]);
+  assert.equal(cached.changed, 'originalTraditional');
+  assert.deepEqual(cached.reads, [1, 1]);
   const states = await page.evaluate(async samples => {
     const { detectMappedText } = await import('/__src/site/mapped-text.js');
     const parser = new DOMParser();
@@ -162,13 +290,75 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
     ],
     separate: true, sameAncestor: true, full: [101, 109, 102, 103].map(chapterPath), selected: [102, 103].map(chapterPath),
   });
+
+  const checks = await page.evaluate(async () => {
+    const { readOriginalDetail } = await import('/__src/site/catalog.js');
+    const fetch = window.fetch;
+    const raw = document.documentElement.outerHTML;
+    const pages = ['<div id="challenge-form"></div>' + raw, '<form action="/my/login"><input type=password></form>' + raw,
+      raw.replace('id="chapterList"', ''), raw.replace('101.html', '123.html'),
+      '<link rel="canonical" href="/detail/999.html">' + raw, raw];
+    let reads = 0;
+    window.fetch = async () => new Response(pages[reads++]);
+    try {
+      const accepted = [];
+      for (let i = 0; i < pages.length + 1; i++) accepted.push(Boolean(await readOriginalDetail()));
+      history.pushState({}, '', '/detail/999.html');
+      accepted.push(Boolean(await readOriginalDetail()));
+      return { reads, accepted };
+    } finally { window.fetch = fetch; }
+  });
+  assert.deepEqual(checks, { reads: 7, accepted: [false, false, false, false, false, true, true, false] });
 });
 
 test('O10 TXT candidate download matches the complete golden text and UTF-8 BOM', async t => {
   const { page } = await checkout(t, { candidate: true });
   await openExport(page);
   const text = await readBomTxt(await download(page, 'txt'));
-  assert.equal(text, (await golden('book.txt')).slice(0, -1));
+  const html = await Promise.all(['mixed-blocks', 'no-paragraphs'].map(name =>
+    readFile(new URL('./fixtures/' + name + '.html.txt', import.meta.url), 'utf8')));
+  const { page: mixed } = await checkout(t, { candidate: true, respond: async (route, url) => {
+    const index = [chapterPath(101), chapterPath(102)].indexOf(url.pathname);
+    if (index < 0) return false;
+    await route.fulfill({ contentType: 'text/html; charset=utf-8', body: html[index] });
+    return true;
+  } });
+  await openExport(mixed);
+  await exportField(mixed, '[name=end]').fill('2');
+  const file = await download(mixed, 'txt');
+  const original = await readBomTxt(file);
+  const source = origin + bookPath;
+  const titles = ['第一章：雲端', '第二章：橋樑'];
+  const book = { title: '測試書：雲端地圖', author: '測試作者' };
+  const header = [book.title, '作者：' + book.author, '共 2 章', '来源：' + source, '='.repeat(40)].join('\n');
+  const bodies = [
+    ['開頭文字', '第一段粗體\n第二行[图]圖後文字。', '[图]', '並列文字', '內層文字', '內層段落。',
+      '尾部文字', 'A B C\n\n😀字(zi)', 'A\nB C', '末段。', '結尾文字'].join('\n\n'),
+    '根文字\n\n第一塊\n換行\n\n[图]\n\n第二塊行內。',
+  ];
+  const expected = header + '\n\n' + titles.map((title, i) => title + '\n\n' + bodies[i]).join('\n\n\n');
+  assert.deepEqual({ text, original }, { text: (await golden('book.txt')).slice(0, -1), original: expected });
+
+  await mixed.evaluate(async () => {
+    window.__esjInspectChapter = (await import('/__src/site/chapter-status.js')).inspectChapter;
+  });
+  const sources = await mixed.evaluate(chapterProjections, {
+    chapters: html.map((html, i) => ({ html, source: true, url: origin + chapterPath(101 + i) })),
+  });
+  assert.deepEqual(sources.chapters.map(ch => ch.txt), bodies);
+  const check = (txt, path = file, profile) => inspectOnlineQuality(null, (id, name, run) => run({}), {
+    txt: path, profile, parsed: { txt }, selection: { count: 2 }, reference: { source, titles }, prepared: { book, sources },
+  });
+  await check(original);
+  for (const omission of ['尾部文字', '\n\n[图]\n\n']) {
+    await assert.rejects(check(original.replace(omission, '')), /TXT differs from the complete/);
+  }
+  await setScript(mixed, 'simplified', 'opencc', true);
+  const convertedFile = await download(mixed, 'txt');
+  const converted = await readBomTxt(convertedFile);
+  await check(converted, convertedFile, { convert: Converter({ from: 'twp', to: 'cn' }) });
+  assert.ok(converted.includes('作者：' + book.author));
+  assert.match(converted, /开头文字/);
 });
 
 test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and expected metadata', async t => {
@@ -196,7 +386,7 @@ test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and e
   assert.match(epub.xml('chapter3.xhtml'), /\[图片下载失败\]外鏈圖後的文字。/);
   assert.equal(requests.get('/images/shared.png'), 1);
   assert.deepEqual(await page.evaluate(() => window.fixtureImageRequests),
-    [{ url: 'https://art.invalid/fail.png', anonymous: true }]);
+    [null, 'bytes=0-4194303', null, 'bytes=0-4194303'].map(range => ({ url: 'https://art.invalid/fail.png', anonymous: true, range })));
   assert.equal(new Set(playOrder.map(point => point[0])).size, playOrder.length);
   for (const href of new Set(playOrder.map(point => point[2]))) {
     assert.equal(new Set(playOrder.filter(point => point[2] === href).map(point => point[1])).size, 1);
@@ -247,6 +437,48 @@ test('O14 EPUB converts an idiom across bold and italic without removing their m
     return parseChapterContent(body, { n: 0 }, {}, convert).html;
   });
   assert.match(result, /还有<strong>软<\/strong><em>件<\/em>与鼠标。/);
+
+  const label = '網路漫畫 粉絲藝術';
+  const simple = '网路漫画 粉丝艺术';
+  const idiomatic = '网络漫画 粉丝艺术';
+  const raw = (await readFile(new URL('./fixtures/detail.html', import.meta.url), 'utf8'))
+    .replaceAll('測試書：雲端地圖', label).replace('第三章：歸途', label);
+  const simplified = raw.replaceAll(label, simple).replace('trans active', 'trans')
+    .replace('trans" data-encode="1', 'trans active" data-encode="1');
+  const { page: titles } = await checkout(t, { candidate: true, respond: async (route, url) => {
+    if (url.pathname !== bookPath) return false;
+    const live = route.request().isNavigationRequest() && url.search === '?simplified';
+    await route.fulfill({ contentType: 'text/html; charset=utf-8', body: live ? simplified : raw });
+    return true;
+  } });
+  await titles.emulateMedia({ reducedMotion: 'reduce' });
+  for (const [native, script, idioms, expected] of [
+    [false, 'original', false, label], [false, 'simplified', false, simple],
+    [false, 'simplified', true, idiomatic], [true, 'simplified', true, idiomatic]
+  ]) {
+    if (script === 'original' || native) {
+      await openExport(titles, bookPath + (native ? '?simplified' : ''));
+      await exportField(titles, '[name=start]').fill('3');
+    }
+    if (native) {
+      assert.equal(await titles.locator('.book-detail h2').textContent(), simple);
+      await exportField(titles, '[name=title]').fill('自訂' + label);
+    }
+    await setScript(titles, script, 'opencc', idioms);
+    const bookTitle = native ? '自订' + expected : expected;
+    const txt = await readBomTxt(await download(titles, 'txt'));
+    assert.equal(txt.split('\n')[0], bookTitle);
+    assert.ok(txt.includes('\n\n' + expected + '\n\n'));
+    const epub = openEpub(await download(titles, 'epub'));
+    const xml = epub.xml('chapter1.xhtml');
+    assert.ok(xml.includes('<title>' + expected + '</title>') && xml.includes('<h1>' + expected + '</h1>'));
+    for (const file of ['navigation.xhtml', 'contents.xhtml']) {
+      assert.ok(epub.xml(file).includes('href="chapter1.xhtml">' + expected + '</a>'));
+    }
+    assert.ok(epub.xml('toc.ncx').includes('<navLabel><text>' + expected + '</text></navLabel>'));
+    assert.ok(epub.xml('toc.ncx').includes('<docTitle><text>' + bookTitle + '</text></docTitle>'));
+    assert.ok(epub.xml('package.opf').includes('<dc:title>' + bookTitle + '</dc:title>'));
+  }
 });
 
 test('O15 EPUB metadata cleans XML controls, deduplicates converted tags and honors embedding switches', async t => {
@@ -265,11 +497,11 @@ test('O15 EPUB metadata cleans XML controls, deduplicates converted tags and hon
 
   await exportField(page, '.esj-close').click();
   await page.evaluate(hash => { location.hash = hash; }, settingsHash);
-  for (const name of ['embedSynopsis', 'embedContents', 'embedTags']) await profile(page).locator(`[name=${name}]`).uncheck();
+  for (const name of ['embedSynopsis', 'embedContents']) await profile(page).locator(`[name=${name}]`).uncheck();
   await page.evaluate(() => { location.hash = ''; });
   await showExport(page);
   const second = await inspectEpub(page, openEpub(await download(page, 'epub')));
-  assert.deepEqual(second.subjects, []);
+  assert.deepEqual(second.subjects, ['冒險', '冒险', '插圖 & 測試']);
   assert.equal(second.contents, null);
   assert.ok(!second.spine.includes('synopsis'));
   assert.ok(!second.manifest.includes('synopsis.xhtml'));
@@ -292,6 +524,86 @@ test('O16 Whole-site conversion leaves original text available for EPUB export',
   assert.match(result.description, /雲端 & 地圖/);
   assert.match(epub.xml('chapter1.xhtml'), /第一章：雲端/);
   assert.match(epub.xml('chapter1.xhtml'), /還有<strong>軟<\/strong><em>體<\/em>與滑鼠。/);
+  const raw = await readFile(new URL('./fixtures/detail.html', import.meta.url), 'utf8');
+  const converted = raw.replace('trans active', 'trans').replace('trans" data-encode="1', 'trans active" data-encode="1')
+    .replace('第二章：橋樑', '頁面文字').replace('插圖：附錄', '轉換後的附錄').replaceAll('測試書', '轉換書');
+  const release = Promise.withResolvers();
+  const { page: slow, requests } = await checkout(t, { candidate: true, preferences: { exportMode: 'auto' },
+    respond: async (route, url) => {
+      if (url.pathname !== bookPath) return false;
+      const navigation = route.request().isNavigationRequest();
+      if (!navigation) await release.promise;
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: navigation ? converted : raw });
+      return true;
+    } });
+  await slow.addInitScript(() => {
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (String(url).includes('/detail/')) window.detailRead = [document.readyState, options.priority];
+      return fetch(url, options);
+    };
+  });
+  await slow.goto(origin + bookPath);
+  await slow.waitForFunction(() => window.detailRead);
+  assert.deepEqual(await slow.evaluate(() => window.detailRead), ['complete', 'low']);
+  assert.ok(![...requests.keys()].some(key => /^\/(forum|images)\//.test(key)));
+  await slow.locator('#esj-download-trigger').click();
+  const field = selector => exportField(slow, selector);
+  await field('form[data-original-pending] [name=title]:enabled').waitFor();
+  await field('[name=start]').fill('3');
+  await field('[name=end]').fill('3');
+  await field('option[data-text=originalUnknown]').waitFor({ state: 'attached' });
+  assert.equal(requests.get(chapterPath(102)), 1, 'sample precedes detail response');
+  await field('[name=title]').fill('自訂書');
+  await field('[name=author]').fill('自訂作者');
+  await setScript(slow, 'traditional');
+  const file = download(slow, 'txt');
+  await field('[data-cancel-download]').waitFor();
+  release.resolve();
+  const output = await readBomTxt(await file);
+  assert.match(output, /^自訂書\n作者：自訂作者\n共 1 章/);
+  assert.match(output, /第二章：橋樑/);
+  assert.doesNotMatch(output, /頁面文字|第三章/);
+  assert.equal(await field('[name=script]').inputValue(), 'traditional');
+  assert.equal(requests.get(chapterPath(102)), 2, 'one sample and one export');
+  assert.equal(requests.get(bookPath), 2, 'navigation plus one adopted detail request');
+  await field('.esj-close').click();
+  await showExport(slow);
+  assert.equal(await field('[name=title]').inputValue(), '測試書：雲端地圖');
+  assert.equal(await field('[name=end]').inputValue(), '3');
+  assert.equal(requests.get(bookPath), 2);
+
+  const { page: race } = await checkout(t, { candidate: true, preferences: { exportMode: 'auto' } });
+  await race.emulateMedia({ reducedMotion: 'reduce' });
+  await race.addInitScript(() => {
+    const fetch = window.fetch;
+    window.sampling = { calls: [], cancelled: [] };
+    window.fetch = (url, options) => {
+      if (!String(url).includes('/forum/') || options.credentials !== 'same-origin') return fetch(url, options);
+      const id = Number(String(url).match(/(\d+)\.html/)[1]);
+      sampling.calls.push(id);
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => { sampling.cancelled.push(id); reject(options.signal.reason); });
+        if (id === 101) window.releaseSample = () =>
+          resolve(new Response('<div class="forum-content">' + '雲圖測試軟體'.repeat(15) + '</div>'));
+      });
+    };
+  });
+  await openExport(race);
+  await race.waitForFunction(() => sampling.calls.length === 3);
+  await exportField(race, '[name=end]').fill('1');
+  await race.waitForFunction(() => sampling.cancelled.length === 2);
+  const automatic = download(race, 'txt');
+  await exportField(race, '[data-cancel-download]').waitFor();
+  await race.evaluate(() => releaseSample());
+  assert.match(await readBomTxt(await automatic), /第一章：雲端/);
+  assert.deepEqual(await race.evaluate(() => sampling.calls.sort()), [101, 102, 103]);
+  await exportField(race, '.esj-close').click();
+  await showExport(race);
+  await race.waitForFunction(() => sampling.calls.length === 5);
+  await exportField(race, '.esj-close').click();
+  await race.waitForFunction(() => sampling.cancelled.length === 4);
+  assert.deepEqual(await race.evaluate(() => sampling.cancelled.sort()), [102, 102, 103, 103]);
 });
 
 test('O17 Reading protects mappings and unusable font resources produce explicit export gaps', async t => {
@@ -411,23 +723,24 @@ test('O20 Invalid ranges cannot start a download or its timer, and completed tim
 test('O21 Settings save through reload, and reset can be canceled or confirmed', async t => {
   const { page } = await checkout(t, { candidate: true });
   await page.goto(origin + bookPath + settingsHash);
-  const tags = profile(page).locator('[name=embedTags]');
+  assert.equal(await profile(page).locator('[name=embedTags],[name=compressEpub]').count(), 0);
+  const contents = profile(page).locator('[name=embedContents]');
   const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), preferencesKey);
-  assert.equal(await tags.isChecked(), true);
-  await tags.uncheck();
+  assert.equal(await contents.isChecked(), true);
+  await contents.uncheck();
   await profile(page).locator('[name=chapterConcurrency]').selectOption('6');
   assert.equal((await stored()).chapterConcurrency, 6);
   await page.reload();
-  await profile(page).locator('[name=embedTags]:enabled').waitFor();
-  assert.equal(await tags.isChecked(), false);
+  await profile(page).locator('[name=embedContents]:enabled').waitFor();
+  assert.equal(await contents.isChecked(), false);
   await profile(page).locator('[data-reset-preferences]').click();
   await profile(page).locator('dialog button[value=cancel]').click();
-  assert.equal((await stored()).embedTags, false);
+  assert.equal((await stored()).embedContents, false);
   await profile(page).locator('[data-reset-preferences]').click();
   await profile(page).locator('dialog button[value=reset]').click();
-  assert.equal((await stored()).embedTags, true);
+  assert.equal((await stored()).embedContents, true);
   assert.equal((await stored()).chapterConcurrency, 4);
-  assert.equal(await tags.isChecked(), true);
+  assert.equal(await contents.isChecked(), true);
 });
 
 test('O22 Double initialization mounts one set of controls and the settings route restores page content', async t => {
@@ -625,7 +938,10 @@ test('O53 Static font carriers, ambiguous bindings and late body styles protect 
     }
     return { ...states, executed: Boolean(window.carrierRan) };
   }, bindingSamples);
-  assert.deepEqual(states, { carrier: 'mapped', sibling: 'mapped', raw: 'mapped', missing: 'uncertain', broken: 'uncertain', conflict: 'uncertain',
+  assert.deepEqual(states, { template: 'mapped', alerts: 'mapped', startOnly: 'mapped', endOnly: 'mapped',
+    noAlerts: 'mapped', dynamic: 'uncertain', extra: 'uncertain', wrongParent: 'uncertain', substitution: 'uncertain',
+    joined: 'uncertain', damagedAlerts: 'uncertain', conflictAlerts: 'uncertain', plain: 'normal', interpolation: 'uncertain', concatenation: 'uncertain',
+    expressionTemplate: 'uncertain', damagedTemplate: 'uncertain', conflictTemplate: 'uncertain', carrier: 'mapped', sibling: 'mapped', raw: 'mapped', missing: 'uncertain', broken: 'uncertain', conflict: 'uncertain',
     ordinary: 'normal', privateUse: 'normal', expression: 'uncertain', ttf: 'mapped', woff: 'mapped',
     woff2: 'mapped', executed: false });
   const expectBody = text => page.waitForFunction(value => document.querySelector('.glyphs').textContent === value, text);

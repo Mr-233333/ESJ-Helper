@@ -42,7 +42,7 @@ test('SP01 ' + stableOfflineCases.SP01, async t => {
   assert.equal(await page.locator('#esj-download-trigger').count(), 1);
   assert(await settings.locator('[name=embedSynopsis]').isChecked());
   assert(await settings.locator('[name=embedContents]').isChecked());
-  assert(await settings.locator('[name=embedTags]').isChecked());
+  assert.equal(await settings.locator('[name=embedTags],[name=compressEpub]').count(), 0);
   assert.equal(await settings.locator('[name=hideComments]').isChecked(), false);
   const update = settings.locator('[data-check-updates]');
   const link = settings.locator('[data-update-link]');
@@ -92,6 +92,7 @@ test('SP02 ' + stableOfflineCases.SP02, async t => {
 });
 
 test('SP03 ' + stableOfflineCases.SP03, () => {
+  assert.equal(acceptedBeta.version.split('-')[0], stableVersion, 'No accepted public Beta pinned for this Stable version');
   assert.equal(git(root, 'rev-parse', 'refs/tags/v' + acceptedBeta.version + '^{commit}'), acceptedBeta.commit);
   const beta = publicScript(acceptedBeta, publicBeta);
   const stable = readFileSync(candidatePath(root, 'stable'), 'utf8');
