@@ -1,5 +1,5 @@
 import { get } from 'node:https';
-import { blocked } from './reader.mjs';
+import { blocked, mapThree } from './reader.mjs';
 
 // Only image paths found inside an approved chapter. Match the established
 // reviewed host exactly, without redirects, query strings or session headers.
@@ -65,17 +65,15 @@ function anonymous(url, timeout) {
 export async function illustrations(addresses, read = anonymous) {
   if (addresses.size > 36) throw blocked('IMAGE_COUNT');
   const urls = [...addresses].map(imageAddress);
-  const images = [];
   let total = 0;
   const deadline = Date.now() + 180000;
-  for (const url of urls) {
+  return mapThree(urls, async url => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw blocked('IMAGE_TIME');
     const { mime, bytes } = await read(url, Math.min(30000, remaining));
     total += bytes.length;
     if (total > 96 * 1024 ** 2 || !bytes.length || bytes.length > maxBytes) throw blocked('IMAGE_TOTAL');
     const type = mime === 'application/octet-stream' ? rasterType(bytes) : mime;
-    images.push({ url: url.href, mime: type, payload: bytes.toString('base64') });
-  }
-  return images;
+    return { url: url.href, mime: type, payload: bytes.toString('base64') };
+  });
 }

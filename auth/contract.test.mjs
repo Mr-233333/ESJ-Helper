@@ -177,3 +177,80 @@ test('Blocked locations expose only fixed plan slots and reason codes', () => {
   assert.equal(blockedAt('beta', 'AUTH11.4', 'private'), 'PREFLIGHT/RESPONSE');
   assert.equal(blockedAt('stable-drill', 'AUTH11.10', 'url\n::warning::'), 'PREFLIGHT/RESPONSE');
 });
+
+test('Sampling keeps the reviewed Stable artwork expectations and request set', () => {
+  const { exports: samples, allowed } = plan('stable-drill');
+  const flags = new Map(samples.flatMap(s => s.ids.map((id, i) => [id, s.checks[i].images])));
+  assert.equal(allowed.size, 46);
+  assert.equal(flags.size, 41);
+  assert.deepEqual(['268326', '268522', '268528', '269077'].map(id => flags.get(id)), [true, 'unknown', false, false]);
+  assert.deepEqual(plan('stable').exports, samples);
+});
+
+test('Sampling serializes preflight and shares ordered chapters across overlapping exports', async () => {
+  const { prepare, catalog, extract } = await import('./prepare.mjs');
+  const { pathFor } = await import('./plan.mjs');
+  const { exports: samples, allowed } = plan('stable-drill');
+  const range = samples[5];
+  const links = range.ids.map((id, i) => ({ href: pathFor(range.book, id), title: id,
+    path: [{ label: range.checks[i].groups[0] }], subsection: range.checks[i].groups[1] }));
+  const page = { evaluate(fn, arg) {
+    if (fn === catalog) return { title: 'fixture', links };
+    if (fn === extract) return { images: [], html: arg.html };
+    return { status: 'PASS' };
+  } };
+  const phases = [], reads = [];
+  let active = 0, peak = 0;
+  const read = readOnly(JSON.stringify({ origins: [], cookies: [
+    { name: 'test', domain: new URL(origin).hostname, value: 'fixture', path: '/', expires: -1 },
+  ] }), allowed, async path => {
+    reads.push(path);
+    peak = Math.max(peak, ++active);
+    if (phases.at(-1) !== 'chapters') assert.equal(active, 1);
+    await new Promise(resolve => setTimeout(resolve, path === links[1].href ? 10 : 1));
+    active--;
+    return { status: 200, html: path };
+  });
+  const result = await prepare(page, read, [samples[0], range, samples[6]], { phase: p => phases.push(p) });
+  assert.deepEqual(phases, ['preflight', 'catalogs', 'chapters', 'images']);
+  assert.deepEqual(reads, ['/my', pathFor(range.book), ...links.map(e => e.href)]);
+  assert.deepEqual(Object.values(result.chapters), links.map(e => e.href));
+  assert.equal(result.selections[2].entries[1], links[1]);
+  assert.equal(peak, 3);
+});
+
+test('Sampling validates image addresses before dispatch and preserves ordered results with three reads', async () => {
+  const { illustrations } = await import('./images.mjs');
+  const urls = Array.from({ length: 7 }, (_, i) => 'https://images.novelpia.com/' + i + '.png');
+  let calls = 0, peak = 0, active = 0;
+  const read = async (url, timeout) => {
+    calls++;
+    assert(timeout > 0 && timeout <= 30000);
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setTimeout(resolve, url.href === urls[0] ? 10 : 1));
+    active--;
+    return { mime: 'image/png', bytes: Buffer.from(url.pathname) };
+  };
+  await assert.rejects(illustrations(new Set([...urls, 'https://other.invalid/x']), read), { reason: 'IMAGE_HOST' });
+  assert.equal(calls, 0);
+  const images = await illustrations(new Set([...urls, urls[1]]), read);
+  assert.equal(peak, 3);
+  assert.equal(calls, urls.length);
+  assert.deepEqual(images.map(i => i.url), urls);
+  assert.deepEqual(images.map(i => Buffer.from(i.payload, 'base64').toString()), urls.map(u => new URL(u).pathname));
+});
+
+test('Sampling drains in-flight reads and reports the first failed slot in manifest order', async () => {
+  const { mapThree, blocked } = await import('./reader.mjs');
+  const started = [], finished = [];
+  let slot;
+  await assert.rejects(mapThree([1, 2, 3, 4], async n => {
+    started.push(n);
+    if (n !== 2) await new Promise(resolve => setImmediate(resolve));
+    finished.push(n);
+    if (n < 3) throw blocked(n === 1 ? 'ARTWORK' : 'TEXT');
+  }, n => { slot = n; }), { status: 'BLOCKED', reason: 'ARTWORK' });
+  assert.deepEqual(started, [1, 2, 3]);
+  assert.deepEqual(finished.sort(), started);
+  assert.equal(slot, 1);
+});

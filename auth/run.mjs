@@ -56,8 +56,14 @@ async function run(input, state, counters, progress) {
   try {
     const page = await browser.newPage({ offline: true, serviceWorkers: 'block' });
     approved = await prepare(page, read, exports, progress);
-  } finally { await browser.close(); }
-  if (exports.length) Object.assign(counters, sandbox({ script, digest: input.digest, ...approved }));
+  } finally {
+    progress.phase();
+    await browser.close();
+  }
+  if (exports.length) {
+    progress.phase('sandbox');
+    Object.assign(counters, sandbox({ script, digest: input.digest, ...approved }));
+  }
   return 'PASS';
 }
 
@@ -92,13 +98,27 @@ if (import.meta.main) {
   delete process.env.ESJ_TEST_STORAGE_STATE;
   const input = identity(JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH)).inputs);
   const counters = {};
-  const progress = {};
+  const phaseMs = {};
+  let phase, since;
+  const progress = { phase(next) {
+    const now = performance.now();
+    if (phase) phaseMs[phase] = Math.round(now - since);
+    phase = next;
+    since = now;
+  } };
   const status = await run(input, state, counters, progress).catch(error => {
     if (error.status === 'BLOCKED') progress.reason = error.reason;
     if (error.status === 'BLOCKED' && safeHost(error.imageHost)) counters.imageHost = error.imageHost;
     return error.network ? 'NETWORK_ERROR' : ['BLOCKED', 'AUTH_REQUIRED'].includes(error.status) ? error.status : 'FAIL';
   });
+  progress.phase();
   const result = report(input, process.env.GITHUB_SHA, status, Date.now() - start, counters);
+  result.phaseMs = phaseMs;
+  console.log('Phase ms ' + JSON.stringify({ ...phaseMs, total: result.elapsed }));
+  if (status === 'PASS') {
+    const { chapters, exported, rejected, inspection, images, epubs, txts } = result;
+    console.log('Verified totals ' + JSON.stringify({ chapters, exported, rejected, inspection, images, epubs, txts }));
+  }
   if (status === 'BLOCKED') {
     result.blockedAt = blockedAt(input.level, progress.sample, progress.reason);
     console.log('Blocked check ' + result.blockedAt);

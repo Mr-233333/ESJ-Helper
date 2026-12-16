@@ -1,5 +1,5 @@
 import { preflight } from '../scripts/acceptance/authenticated.mjs';
-import { blocked } from './reader.mjs';
+import { blocked, mapThree } from './reader.mjs';
 import { illustrations } from './images.mjs';
 import { origin, pathFor, saint } from './plan.mjs';
 
@@ -79,6 +79,7 @@ export function extract({ html, url, check }) {
 }
 
 export async function prepare(page, fetchPage, exports, progress = {}) {
+  progress.phase?.('preflight');
   progress.sample = 'PREFLIGHT';
   const audit = await preflight(page, fetchPage);
   if (audit.status !== 'PASS') throw Object.assign(new Error(), { status: audit.status });
@@ -92,6 +93,7 @@ export async function prepare(page, fetchPage, exports, progress = {}) {
     if (result.status !== 200 || result.challenge || result.redirect) throw blocked();
     return { html: result.html, url };
   };
+  progress.phase?.('catalogs');
   const books = new Map(), chapters = {}, selections = [], addresses = new Set();
   for (const sample of exports) {
     progress.sample = sample.id;
@@ -106,16 +108,28 @@ export async function prepare(page, fetchPage, exports, progress = {}) {
     const entries = selectEntries(sample, links, paths);
     selections.push({ ...sample, title, entries });
   }
+  progress.phase?.('chapters');
+  const unique = new Map();
   for (const sample of selections) for (const [i, entry] of sample.entries.entries()) {
-    if (chapters[entry.href]) continue;
-    progress.sample = sample.id + '.' + (i + 1);
-    const projected = await page.evaluate(extract, { ...await read(entry.href), check: sample.checks[i] });
+    // Repeated ranges share the same catalog entry.
+    if (!unique.has(entry.href)) unique.set(entry.href, {
+      entry, check: sample.checks[i], slot: sample.id + '.' + (i + 1),
+    });
+  }
+  const jobs = [...unique.values()];
+  const projections = await mapThree(jobs, async ({ entry, check }) => {
+    const projected = await page.evaluate(extract, { ...await read(entry.href), check });
     if (!projected?.html) throw blocked(projected?.reason);
+    return projected;
+  }, job => { progress.sample = job.slot; });
+  for (const [i, projected] of projections.entries()) {
+    const { entry } = jobs[i];
     for (const address of projected.images) addresses.add(address);
     entry.images = projected.images;
     entry.dangling = projected.dangling;
     chapters[entry.href] = projected.html;
   }
+  progress.phase?.('images');
   progress.sample = 'IMAGES';
   return { chapters, selections, images: await illustrations(addresses) };
 }

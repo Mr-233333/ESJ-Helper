@@ -4,6 +4,28 @@ import { origin } from './plan.mjs';
 
 const target = new URL(origin).hostname;
 export const blocked = (reason = 'RESPONSE') => Object.assign(new Error(), { status: 'BLOCKED', reason });
+// Stop dispatching on failure, drain outstanding reads, then report the
+// earliest failed manifest slot. Completion order never changes the result.
+export async function mapThree(items, task, onFailure) {
+  const results = [];
+  let cursor = 0, failure;
+  async function worker() {
+    while (!failure && cursor < items.length) {
+      const index = cursor++;
+      try { results[index] = await task(items[index]); }
+      catch (error) {
+        if (!failure || index < failure.index) failure = { index, error };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, items.length) }, worker));
+  if (failure) {
+    onFailure?.(items[failure.index]);
+    throw failure.error;
+  }
+  return results;
+}
+
 export function readOnly(state, allowed, send = request) {
   let cookies;
   try {
