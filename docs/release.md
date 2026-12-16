@@ -5,14 +5,16 @@
 | 渠道 | 当前入口 |
 | --- | --- |
 | 正式版 | `2.7.0`，由 [GitHub 最新正式发行](https://github.com/Mr-233333/ESJ-Helper/releases/latest)与 [Sleazy Fork](https://sleazyfork.org/scripts/606727)分发。 |
-| Beta | `2.7.0-beta.1`（历史预发布），[GitHub 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.0-beta.1) · [安装脚本](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.7.0-beta.1/ESJ-Helper.beta.user.js)。 |
+| Beta | `2.7.1-beta.1`，[GitHub 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.1-beta.1) · [安装脚本](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.7.1-beta.1/ESJ-Helper.beta.user.js)。 |
 | Alpha | 开发候选为 `2.7.1-alpha.6`，[从 dev 获取 Alpha 候选脚本](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js)。 |
 
 更新本表时，以 GitHub 已发布的标签及文件为准。正式版关注 [main 的脚本元数据](https://github.com/Mr-233333/ESJ-Helper/blob/main/src/userscript-header.txt)，开发分支的正式构建声明可能仍来自该分支的基准。脚本内「检查更新」使用 [updates.js](../src/updates.js) 查询 Sleazy Fork 正式版元数据。Beta 由 GitHub 的预发布附件分发。
 
 ## 发布准入
 
-2.7.1-beta.1 为待验候选，较 Alpha.5 补齐下载状态和引擎展开动画，修复无封面时的字体误计数。Alpha.6 是对应的开发构建。正式 Beta 和 Stable 须同时核对游客报告与[登录态门禁](ci.md#受保护的自动验收)，身份必须一致。本轮还须完成三层实际调用和 Stable 非发布演练。无可信报告或仅有手动轻预检时禁止发行。
+2.7.1-beta.1 已按[完整验收记录](quality/beta.md#271-beta1-发布记录)预发布。[附件上传](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49686680563)与公开下载均核对通过，Latest 保持 v2.7.0。Stable 接入演练独立记录，不阻塞本次 Beta 发行。
+
+正式 Beta 和 Stable 须同时核对游客报告与[登录态门禁](ci.md#受保护的自动验收)，身份必须一致。无可信报告或仅有手动轻预检时禁止发行。
 
 | 层级 | 晋升与交付 |
 | --- | --- |

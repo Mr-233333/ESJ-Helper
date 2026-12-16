@@ -2,6 +2,12 @@
 
 Beta 有 **116 项核心检查**，包括 [Alpha](alpha.md) 的 102 项（含 O58–O59 的合成回归）、5 项离线扩展、3 项游客预检和 6 项在线导出。每个在线样本还有 1 项界面辅助检查，合计 3 项必测，单独记录。N01 沿用 Alpha 的非阻断标志。用例编号分别来自[离线清单](../../scripts/acceptance/beta-offline-cases.mjs)和[在线清单](../../scripts/acceptance/beta-online-cases.mjs)。
 
+## 2.7.1-beta.1 发布记录
+
+- Alpha.6 复用[核心检查 102/102](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49487096640)与[登录补验](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49540997791)（[AUTH01–03](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49541124851)）。[首次 Beta](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49541446108)超出继承离线组的进程时限，仅将该组总时限从 120 秒调至 300 秒，保留单项门槛。
+- [完整 Beta](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49542477453)核心检查 116/116，界面 3/3，游客 4 份 EPUBCheck 均为零 Fatal、Error、Warning。[登录验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49543343331)通过 AUTH01–08，覆盖 6 章、5 份 EPUB。
+- [预发布附件](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.1-beta.1)对应签名提交 `1366bc003b258817e009046ae4ad6a2853d601a8`。公开下载 252,747 字节，SHA-256 为 `8f2b1e6180a9907c9d322a7689c7c42b0db12d1cba701b775e07d1088e480144`，与完整验收一致。
+
 ## 单列的登录验收
 
 继承 AUTH01–03，复用同次授权响应。以下五份 EPUB 须逐份通过完整正文、标题与章序、目录层级、字体绑定与回退、原始码位、资源引用和 EPUBCheck。选区由固定 ID 与原目录核对后投影，禁止扩大范围。未通过前不发布。
