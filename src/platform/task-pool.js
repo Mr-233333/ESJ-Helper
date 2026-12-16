@@ -40,9 +40,9 @@ export async function runPool(items, runTask, worker, onProgress, signal) {
   let done = 0;
   checkAbort(signal);
   onProgress(done, items.length);
-  const results = await Promise.allSettled(items.map(item => runTask(async () => {
+  const results = await Promise.allSettled(items.map((item, index) => runTask(async () => {
     checkAbort(signal);
-    const result = await worker(item);
+    const result = await worker(item, index);
     checkAbort(signal);
     onProgress(++done, items.length);
     return result;

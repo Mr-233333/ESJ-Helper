@@ -1,3 +1,4 @@
+import { mountTools, toolRoute } from './settings-tools.js';
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { whenDocumentNode } from '../site/startup.js';
 import { SCRIPT_VERSION } from '../updates.js';
@@ -15,8 +16,10 @@ const settingsRouteStyles = `
     :root.${settingsOpen} body > .scroll-to-end-btn { display: none !important; }
 `;
 
+const isSettings = () => location.hash === settingsHash || !!toolRoute();
+
 export function prepareSettingsRoute() {
-  if (location.hash !== settingsHash) return;
+  if (!isSettings()) return;
   let root;
   let timeout;
   let waiting = true;
@@ -36,11 +39,11 @@ export function prepareSettingsRoute() {
   }
 
   function leaveRoute() {
-    if (location.hash !== settingsHash) recover();
+    if (!isSettings()) recover();
   }
 
   whenDocumentNode(() => document.documentElement, element => {
-    if (!waiting || location.hash !== settingsHash || document.getElementById(settingsRouteStyleId)) return;
+    if (!waiting || !isSettings() || document.getElementById(settingsRouteStyleId)) return;
     const css = document.createElement('style');
     css.id = settingsRouteStyleId;
     css.textContent = settingsRouteStyles;
@@ -116,6 +119,23 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-setting-switch:checked::before { transform: translateX(16px); }
     #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
     #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
+    #${settingsPageId} .esj-tool-rows { display: grid; gap: 14px; }
+    #${settingsPageId} .esj-tool-rows > * { min-width: 0; }
+    #${settingsPageId} .esj-tool-rows strong { font-weight: 700; }
+    #${settingsPageId} .esj-more { border-bottom: 1px solid #e1e7ec; padding-bottom: 16px; margin-bottom: 12px; }
+    #${settingsPageId} .esj-more button {
+      background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; width: 100%; cursor: pointer;
+    }
+    #${settingsPageId} .esj-more button > :last-child { font-size: 24px; }
+    #${settingsPageId} [data-view] button:disabled, #${settingsPageId} .esj-more button:disabled {
+      cursor: default; opacity: .65; filter: grayscale(1);
+    }
+    #${settingsPageId} [data-check-result] { white-space: pre-line; margin: 0; }
+    #${settingsPageId} [data-tool-label=unknown] { flex-shrink: 0; }
+    #${settingsPageId} .esj-warning { box-sizing: border-box; width: min(420px, calc(100% - 38px)); font-size: 15px; line-height: 1.6; }
+    #${settingsPageId} .esj-warning h2 { font-size: 20px; margin: 0; text-align: center; }
+    #${settingsPageId} .esj-warning p { text-indent: 2em; font-size: 15px; line-height: inherit; margin: 0 0 1em; }
+    #${settingsPageId} .esj-warning li { list-style: disc; }
     .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
     .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
   `;
@@ -136,19 +156,25 @@ export function mountSettingsPage(updates, pageTitle, content, setNavigationActi
   page.setAttribute('aria-labelledby', 'esj-helper-settings-title');
 
   const heading = page.querySelector('h1');
-  const { loadPreferences, closeResetDialog } = mountSettingsControls(page.querySelector('.esj-settings-panels'), updates);
+  const panels = page.querySelector('.esj-settings-panels');
+  const { loadPreferences, closeResetDialog } = mountSettingsControls(panels, updates);
+  const showTools = mountTools(page, panels, showRoute);
+  let route;
 
   function syncInterface() {
     const language = readInterfaceLanguage();
     page.lang = language;
-    heading.textContent = settingsLabel(language);
+    heading.textContent = showTools(route, language) || settingsLabel(language);
     if (!page.hidden) pageTitle.setViewTitle(heading.textContent + ' - ESJ Zone');
   }
 
   function showRoute() {
-    const showSettings = location.hash === settingsHash;
+    const showSettings = isSettings();
+    const changed = route !== toolRoute();
+    route = toolRoute();
+    syncInterface();
     document.documentElement.classList.toggle(settingsOpen, showSettings);
-    if (showSettings === !page.hidden) return;
+    if (!changed && showSettings === !page.hidden) return;
     if (!showSettings) closeResetDialog();
 
     page.hidden = !showSettings;
@@ -165,7 +191,6 @@ export function mountSettingsPage(updates, pageTitle, content, setNavigationActi
     }
   }
 
-  syncInterface();
   content.append(page);
   try {
     showRoute();

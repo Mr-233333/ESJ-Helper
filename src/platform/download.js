@@ -1,3 +1,4 @@
+import { trace } from '../diagnostics.js';
 import { checkAbort } from './abort.js';
 
 export function downloadFile(filename, blob, { signal, onHandoff } = {}) {
@@ -15,7 +16,10 @@ export function downloadFile(filename, blob, { signal, onHandoff } = {}) {
     checkAbort(signal);
     // No asynchronous work between locking cancellation and handing off to the browser.
     onHandoff?.(blob.size);
-    a.click();
+    trace(signal, 'stage', 'handoff');
+    try { a.click(); }
+    catch (error) { trace(signal, 'click', false); throw error; }
+    trace(signal, 'click', true);
   } catch (error) {
     cleanup();
     throw error;

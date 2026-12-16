@@ -1,3 +1,5 @@
+import { trace } from '../diagnostics.js';
+import { SCRIPT_VERSION } from '../updates.js';
 import { keepScreenAwake } from '../platform/wake-lock.js';
 import { exportBusy } from '../platform/data-idle.js';
 import { createDownloadMotion } from './download-motion.js';
@@ -479,13 +481,17 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     task = current;
     exportBusy(true, scriptOption.value !== 'original' && engineOptions.value === 'opencc');
     const { signal } = current.controller;
-    keepScreenAwake(signal);
     const txt = event.submitter?.value === 'txt';
     const interfaceLanguage = locale;
     const useAutomatic = preferences.exportMode === 'auto' && !manualConversion;
+    const counts = { unlocked: 0, lockSkipped: 0, optimized: 0, kept: 0, fontSkipped: 0, invalid: 0 };
+    let terminal = 'failed';
+    trace(signal, 'start', SCRIPT_VERSION, txt, range, preferences, useAutomatic, scriptOption.value, engineOptions.value, idiomsOption.checked);
+    keepScreenAwake(signal);
     const setProgress = (done, total, name = 'chapterProgress') => {
       if (task !== current || signal.aborted || current.delivered) return;
       const newStage = stage !== name;
+      if (newStage) trace(signal, 'stage', name);
       stage = name;
       latestProgress = { done, total, name };
       if (newStage || document.hidden || (total && done === total)) {
@@ -535,6 +541,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         const detail = await pending;
         checkAbort(signal);
         const message = applyOriginalDetail(detail);
+        if (message) trace(signal, 'original', originalBlocked);
         if (originalBlocked) {
           setStatus(() => text(message), true);
           return;
@@ -552,16 +559,17 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       }
       setProgress(0, 0, 'preparing');
       const script = scriptOption.value;
+      const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? 'txt' : 'epub');
+      trace(signal, 'selection', range, chapterCount, extraCount, script, engineOptions.value, idiomsOption.checked);
+      if (extraCount) trace(signal, 'extras', selection, catalog.extras);
       const convert = await readSelectedConverter(signal);
       checkAbort(signal);
       const originalTitle = titleWasDefault ? titleDraft.trim() : title;
       const exportBook = { title: convert ? convert(originalTitle) : originalTitle, author: authorInput.value.trim(), language: languageCodes[script] };
-      const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? 'txt' : 'epub');
       const contentsLanguage = !txt && script === 'original'
         ? Promise.resolve(detected ?? detectRangeScript(range)).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
         : exportBook.language;
       if (typeof contentsLanguage !== 'string') void contentsLanguage.catch(() => {});
-      const counts = { unlocked: 0, lockSkipped: 0, optimized: 0, kept: 0, fontSkipped: 0, invalid: 0 };
       const panel = passwordPanel(dialog, signal, text, ch => catalog.chapters.indexOf(ch) + 1 || selection.indexOf(ch) + 1, beginMotion);
       const gate = createPasswordGate(signal, panel.prompt, waiting => {
         if (signal.aborted) return;
@@ -587,6 +595,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       outcome = { ...info, counts, total: selection.length, script, engine: engineOptions.value,
         idioms: idiomsOption.checked, size: current.size };
       const incomplete = info.failedChapters || info.failedImages || info.coverStatus === 'coverFailed';
+      terminal = incomplete ? 'partial' : 'success';
       status.parentElement.dataset.resultState = incomplete ? 'partial' : 'complete';
       status.parentElement.querySelector('path').setAttribute('d', incomplete
         ? 'M9 1.5 17 16H1ZM9 7v4m0 2v.3' : 'M16.5 9a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M5.5 9l2.5 2.5 4.5-5');
@@ -600,6 +609,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       finishMotion ??= beginMotion();
       stopRangeDetection(true, true);
       if (originalOption.dataset.text === 'originalPending') setOriginalLabel('original');
+      trace(signal, 'finish', signal.aborted ? 'cancelled' : terminal, counts);
       current.controller.abort();
       clearProgressFrame();
       tips.stop();

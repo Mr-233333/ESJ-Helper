@@ -1,3 +1,4 @@
+import { trace, linkImage } from '../../diagnostics.js';
 import { chapterFonts } from './fonts.js';
 import { fetchChapter } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
@@ -49,17 +50,22 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     let failedChapters = 0;
 
     // 1) 抓取所有章节正文 HTML（单章失败不中断，标记占位）
-    const episodes = await runPool(chapters, runChapterTask, async (ch) => {
+    const episodes = await runPool(chapters, runChapterTask, async (ch, index) => {
+      let parsing = false;
       const title = convert ? convert(ch.title) : ch.title;
       try {
-        const chapter = await fetchChapter(ch, signal, gate);
-        const prepared = await fonts.prepare(chapter, convert);
+        const chapter = await fetchChapter(ch, signal, gate, index + 1);
+        const prepared = await fonts.prepare(chapter, convert, index + 1);
+        parsing = true;
         const parsed = parseChapterContent(chapter, imgCounter, imgMap, prepared.convert, Boolean(prepared.css));
-        parsed.images.forEach(im => allImages.push(im));
+        parsed.images.forEach(im => { im.slot = index + 1; allImages.push(im); });
+        trace(signal, 'chapter', !('convert' in prepared) ? 'protected' : prepared.convert ? 'converted' : 'original');
         return { title, ...parsed, css: prepared.css };
       } catch (e) {
         checkAbort(signal);
         failedChapters++;
+        trace(signal, 'chapter', false);
+        if (parsing) trace(signal, 'request', 'parse', index + 1, false, 1);
         return { title,
                  html: '<div class="chapter"><p>[抓取失败: ' + escapeXml(e && e.message) + ' ' + escapeXml(ch.url) + ']</p></div>' };
       }
@@ -68,8 +74,11 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     fonts.close();
     // 2) 下载所有插图（去重）
     const uniqueImages = [];
-    const seen = new Set();
-    allImages.forEach(im => { if (!seen.has(im.url)) { seen.add(im.url); uniqueImages.push(im); } });
+    const seen = new Map();
+    for (const im of allImages) {
+      if (!seen.has(im.url)) { seen.set(im.url, im); uniqueImages.push(im); }
+      linkImage(signal, seen.get(im.url), im.slot);
+    }
     const pending = [];
     let completed = 0;
     function progress() {
@@ -82,12 +91,14 @@ export async function exportEpub(chapters, book, convert, setProgress, {
         const { blob, extension } = await prepareChapterImage(image, im.url, signal);
         im.asset = { id: im.id, href: 'images/' + im.id + '.' + extension,
           type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) };
+        trace(signal, 'image', im.id, null, budget, im.refs);
       } catch (error) {
         checkAbort(signal);
         if (!retry && retryImage(error, budget)) {
           pending.push(im);
           return;
         }
+        trace(signal, 'image', im.id, error, budget, im.refs);
       }
       checkAbort(signal);
       completed++;
@@ -111,6 +122,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
 
     setProgress(0, 0, 'cover');
     const cover = await coverPromise;
+    trace(signal, 'cover', cover.status);
     setProgress(0, 0, 'packing');
     const checkpoint = createCheckpoint(signal);
     await checkpoint(true);

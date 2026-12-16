@@ -1,0 +1,215 @@
+// Only the toggle crosses document boundaries. Never retain a book, response,
+// exception, resource address or DOM node in a report.
+const key = 'esj-helper-diagnostics';
+let enabled, local = false, active, latest;
+function clear() { active?.close(); active = latest = undefined; }
+
+export function diagnosticState() {
+  if (enabled === undefined) {
+    try { enabled = sessionStorage.getItem(key) === '1'; }
+    catch { enabled = false; local = true; }
+    window.addEventListener('pagehide', clear);
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted) return;
+      clear();
+      if (!local) {
+        try { enabled = sessionStorage.getItem(key) === '1'; }
+        catch { local = true; enabled = false; }
+      }
+    });
+  }
+  return { enabled, local, latest };
+}
+
+export function switchDiagnostics(value) {
+  enabled = value;
+  if (!enabled) clear();
+  try {
+    if (enabled) sessionStorage.setItem(key, '1');
+    else sessionStorage.removeItem(key);
+  } catch { local = true; }
+}
+
+const number = n => Number.isSafeInteger(n) && n >= 0 && n <= 0x7fffffff ? n : 0;
+const choice = (value, list) => list.includes(value) ? value : 'unknown';
+const http = status => number(status) >= 100 && status <= 599 ? status : undefined;
+const script = value => choice(value, ['original', 'simplified', 'traditional']);
+const engine = value => choice(value, ['site', 'opencc']);
+const stages = ['preparing', 'loadingOriginal', 'detectingPreferences', 'chapterProgress',
+  'images', 'cover', 'packing', 'packingProgress', 'writingTxt', 'handoff', 'password'];
+const reasons = ['network', 'timeout', 'http', 'http403', 'http429', 'challenge', 'login', 'restricted', 'missing', 'locked',
+  'request-error', 'identity', 'parse', 'body', 'range', 'changed', 'truncated', 'budget', 'headers',
+  'abort', 'unsupported', 'format', 'decode', 'worker', 'binding', 'cmap', 'face', 'fontSkip',
+  'fontParse', 'glyphFallback', 'dependency', 'click', 'export', 'original', 'gm', 'retry'];
+const counts = ['unlocked', 'lockSkipped', 'optimized', 'kept', 'fontSkipped', 'invalid'];
+const resource = id => typeof id === 'string' && /^(?:img|font|cover)\d{1,9}$/.test(id) ? id : undefined;
+
+function recorder(signal, version, txt, range, preferences, automatic, selected, selectedEngine, idioms) {
+  const started = performance.now();
+  const report = {
+    schema: 1, version: /^\d+\.\d+\.\d+(?:-(?:alpha|beta)\.\d+)?$/.test(version) ? version : 'unknown', format: txt ? 'txt' : 'epub',
+    capabilities: {
+      worker: typeof Worker === 'function', fontFace: typeof FontFace === 'function',
+      bitmap: typeof createImageBitmap === 'function', streams: typeof ReadableStream === 'function',
+      gmImage: typeof GM_xmlhttpRequest === 'function' || typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function'
+    },
+    range: { start: number(range.start), end: number(range.end) },
+    concurrency: { chapters: number(preferences.chapterConcurrency), images: number(preferences.imageConcurrency) },
+    conversion: { mode: choice(preferences.exportMode, ['default', 'auto', 'override']), automatic: !!automatic,
+      preferred: script(preferences.script), engine: engine(preferences.engine), idioms: !!preferences.idioms,
+      selected: script(selected), selectedEngine: engine(selectedEngine), selectedIdioms: !!idioms,
+      path: 'pending', converted: 0, original: 0, protected: 0 },
+    fontMode: txt ? undefined : choice(preferences.fontMode, ['optimize', 'keep', 'skip']),
+    counts: { chapters: 0, failedChapters: 0, images: 0, failedImages: 0, glyphFallbacks: 0, recovered: 0 },
+    activity: { hidden: 0, visible: 0, prompts: 0, reuse: 0, wake: 'unsupported' },
+    stageMs: {}, reads: { chapters: [0,0,0,0], images: [0,0,0,0] }, dependencies: {},
+    handoff: 'notStarted', dropped: 0, details: []
+  };
+  const { details, conversion, activity } = report;
+  let stage, since = started, prior;
+  function transition(next) {
+    if (next === stage) return;
+    const now = performance.now();
+    if (stage) report.stageMs[stage] = (report.stageMs[stage] || 0) + Math.round(now - since);
+    stage = next;
+    since = now;
+  }
+  function detail(kind, code, outcome, fields) {
+    const item = { stage: kind, code: choice(code, reasons), outcome, ...fields };
+    if (outcome === 'recovered') report.counts.recovered++;
+    if (details.length === 500) {
+      report.dropped++;
+      if (outcome !== 'failed') return;
+      const i = details.findIndex(d => d.outcome !== 'failed');
+      if (i < 0) return;
+      details.splice(i, 1);
+    }
+    details.push(item);
+  }
+  function visibility() { trace(signal, 'visibility', document.hidden); }
+  document.addEventListener('visibilitychange', visibility);
+  const close = () => document.removeEventListener('visibilitychange', visibility);
+  signal.addEventListener('abort', close, { once: true });
+
+  return { signal, close, event(type, a, b, c, d, e, f) {
+    switch (type) {
+      case 'stage': if (!prior) transition(choice(a, stages)); break;
+      case 'wait':
+        if (a && !prior) { prior = stage; transition('password'); activity.prompts++; }
+        if (!a && prior) { transition(prior); prior = undefined; }
+        break;
+      case 'reuse': activity.reuse++; break;
+      case 'visibility': activity[a ? 'hidden' : 'visible']++; break;
+      case 'wake': activity.wake = choice(a, ['requesting', 'held', 'released', 'denied']); break;
+      case 'read': report.reads[a === 'chapter' ? 'chapters' : 'images'][b < 1000 ? 0 : b < 5000 ? 1 : b < 15000 ? 2 : 3]++; break;
+      case 'selection':
+        report.range = { start: number(a.start), end: number(a.end), chapters: number(b), extras: number(c) };
+        conversion.target = script(d);
+        conversion.path = d === 'original' ? 'original' : engine(e);
+        conversion.usedIdioms = conversion.path === 'opencc' && !!f;
+        break;
+      case 'extras': {
+        const extra = new Set(b);
+        const slots = report.range.extraSlots = [];
+        for (let i = 0; i < a.length && slots.length < 128; i++) if (extra.has(a[i])) slots.push(i + 1);
+        report.range.omitted = Math.max(0, report.range.extras - slots.length);
+        break;
+      }
+      case 'chapter':
+        report.counts.chapters++;
+        if (!a) report.counts.failedChapters++;
+        else conversion[a === 'protected' ? 'protected' : a === 'converted' ? 'converted' : 'original']++;
+        break;
+      case 'original':
+        detail('loadingOriginal', 'original', a ? 'failed' : 'fallback', { attempts: 1 });
+        break;
+      case 'access':
+        detail('chapter', a, 'failed', { slot: number(b) });
+        break;
+      case 'request':
+        detail('chapter', a, c ? 'recovered' : 'failed', { slot: number(b), attempts: number(d), http: http(e) });
+        break;
+      case 'font':
+        if (a === 'glyphFallback') report.counts.glyphFallbacks += number(d);
+        detail('font', a, e ? 'fallback' : 'failed', { slot: number(b), resource: resource(c), count: number(d) || undefined, attempts: 1 });
+        break;
+      case 'converterFailed': {
+        const name = engine(a);
+        const attempts = report.dependencies[name]?.attempts || 0;
+        if (report.dependencies[name]?.state !== 'failed') detail('dependency', 'dependency', 'failed', { resource: name, attempts });
+        report.dependencies[name] = { state: 'failed', attempts };
+        conversion.path = 'failed';
+        break;
+      }
+      case 'dependency': {
+        const name = choice(a, ['opencc', 'brotli', 'site']);
+        const attempts = number(c) + (report.dependencies[name]?.attempts || 0);
+        report.dependencies[name] = { state: choice(b, ['cached', 'memory', 'ready', 'failed', 'native', 'fallback', 'loading']), attempts };
+        if (b === 'fallback') detail('dependency', 'dependency', 'fallback', { resource: name, attempts });
+        if (b === 'failed' || c > 1) detail('dependency', b === 'failed' ? 'dependency' : 'retry',
+          b === 'failed' ? 'failed' : 'recovered', { resource: name, attempts: number(c) });
+        break;
+      }
+      case 'image': {
+        const cover = !!e;
+        if (!cover) report.counts[b ? 'failedImages' : 'images']++;
+        const code = b ? b.kind || 'decode' : c.first || (c.manager ? 'gm' : c.ranged ? 'range' : c.retryAt ? 'retry' : null);
+        if (code) detail(cover ? 'cover' : 'image', code, b ? 'failed' : c.retryAt || c.first ? 'recovered' : 'fallback', {
+          resource: resource(a), attempts: number(64 - c.requests), http: http(b?.status || c.http),
+          gm: !!c.manager, range: !!c.ranged,
+          slots: d?.slots?.slice(0, 48).map(number), omitted: number(d?.omitted) || undefined, synopsis: !!d?.synopsis || undefined
+        });
+        break;
+      }
+      case 'cover': report.cover = choice(a, ['coverIncluded', 'coverFailed', 'coverMissing']); break;
+      case 'click':
+        report.handoff = a ? 'returned' : 'threw';
+        if (!a) detail('handoff', 'click', 'failed');
+        break;
+      case 'finish': {
+        close();
+        report.result = choice(a, ['success', 'partial', 'failed', 'cancelled']);
+        report.lastStage = stage;
+        report.elapsedMs = Math.round(performance.now() - started);
+        transition();
+        for (const name of counts) report.counts[name] = number(b[name]);
+        if (a === 'failed' && report.handoff !== 'threw') detail(report.lastStage, 'export', 'failed');
+        // Keep the terminal summary even if future schema additions grow.
+        let json = JSON.stringify(report);
+        while (new Blob([json]).size > 524288 && details.length) {
+          const i = details.findIndex(item => item.outcome !== 'failed');
+          details.splice(i < 0 ? details.length - 1 : i, 1);
+          report.dropped++;
+          json = JSON.stringify(report);
+        }
+        latest = json;
+        active = undefined;
+      }
+    }
+  } };
+}
+
+// All observations are optional. A failed observer must never change the
+// download path, including failures during serialization or cancellation.
+export function trace(signal, type, ...args) {
+  try {
+    if (type === 'start') {
+      if (diagnosticState().enabled) active = recorder(signal, ...args);
+    } else if (active && active.signal === signal) active.event(type, ...args);
+  } catch {
+    if (active?.signal === signal) clear();
+  }
+}
+
+export function linkImage(signal, image, slot) {
+  if (!active || active.signal !== signal) return;
+  try {
+    const refs = image.refs ??= { slots: [], omitted: 0 };
+    if (!slot) refs.synopsis = true;
+    else if (refs.last !== slot) {
+      refs.last = slot;
+      if (refs.slots.length < 48) refs.slots.push(number(slot));
+      else refs.omitted++;
+    }
+  } catch { /* optional */ }
+}

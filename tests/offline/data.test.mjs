@@ -380,17 +380,21 @@ test('O47 Idle prefetch respects activity, visibility, retry across reload and a
   assert.equal(requests.get(openccData.sources[0]), 2);
 });
 
-test('O48 Worker diagnostic proves native or JS decoding, verifies fallback and survives unavailable data', async t => {
+test('O48 Export diagnostics, self-check, Worker decoding and fallback with unavailable data', async t => {
+  const { checkDiagnostics } = await import('./diagnostics.mjs');
+  await checkDiagnostics(t, browser);
   const legacy = createRequire(import.meta.url)('brotli/dec/dictionary.bin.js');
   assert.deepEqual(brotliDecompressSync(Buffer.from(legacy, 'base64')), await offlineBytes(brotliData));
   const failures = [];
   const { page, requests } = await fixturePage(t, browser, { candidate: true, failures });
   await page.goto(origin + bookPath);
+  await page.locator('#more-settings').click();
+  await page.locator('[data-open=diagnostics]').click();
   const diagnose = async () => {
-    const button = page.locator('#esj-helper-settings #diagnostics');
+    const button = page.locator('#esj-helper-settings-page #diagnostics');
     await button.click();
-    await page.locator('#esj-helper-settings #diagnostics:enabled').waitFor({ timeout: 6500 });
-    const message = await page.locator('#esj-helper-settings .result span').textContent();
+    await page.locator('#esj-helper-settings-page #diagnostics:enabled').waitFor({ timeout: 6500 });
+    const message = await page.locator('#esj-helper-settings-page [data-check-result]').textContent();
     assert.match(message, /OpenCC 依賴庫 · 快取已驗證/);
     return message;
   };

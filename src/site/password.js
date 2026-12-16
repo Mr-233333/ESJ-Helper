@@ -1,3 +1,4 @@
+import { trace } from '../diagnostics.js';
 import { withChapterContext } from './chapter-network.js';
 import { matchesChapter, passwordRejected, siteControls, submitInChapter } from './password-frame.js';
 import { checkAbort } from '../platform/abort.js';
@@ -122,9 +123,12 @@ export function createPasswordGate(signal, prompt, waiting, counts) {
       }
       const automatic = remembered && kind !== 'manual' && !document.hidden;
       if (!automatic) waiting('waitingPassword');
+      if (automatic) trace(signal, 'reuse');
+      else trace(signal, 'wait', true);
       const choice = automatic
         ? { value: remembered, reuse: true }
         : await prompt(ch, error, kind === 'manual');
+      if (!automatic) trace(signal, 'wait', false);
       checkAbort(signal);
       if (!choice.value && !choice.recheck) {
         if (choice.reuse) {

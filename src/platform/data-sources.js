@@ -104,6 +104,7 @@ export function downloadData(spec, preferred, job) {
     async function start() {
       if (settled || !queue.length || active.size >= 2) return;
       const { url, gm, i } = queue.shift();
+      job.attempts = (job.attempts || 0) + 1;
       const controller = new AbortController();
       active.add(controller);
       const timeout = setTimeout(() => controller.abort(), job.foreground ? 5200 : 3600);

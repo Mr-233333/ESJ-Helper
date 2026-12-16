@@ -1,3 +1,4 @@
+import { trace } from '../diagnostics.js';
 import { checkAbort, shareRead } from '../platform/abort.js';
 import { readResponse, CHAPTER_TIMEOUT } from '../platform/request.js';
 
@@ -159,16 +160,21 @@ export async function getConversionTables(signal) {
     if (now >= cachedTables.savedAt + tableMaxAge && now >= nextRetry(now)) void refreshTables(true).catch(() => {});
     return cachedTables.tables;
   }
-  if (pendingTables) return pendingTables(signal);
+  if (pendingTables) {
+    trace(signal, 'dependency', 'site', 'loading', 1);
+    return pendingTables(signal);
+  }
   const native = readPageTables();
   if (native) return remember(native);
   if (now < nextRetry(now)) throw new Error('站內簡繁字表暫時無法取得');
+  trace(signal, 'dependency', 'site', 'loading', 1);
   return refreshTables(false, signal);
 }
 
 export async function getSiteConverter(mode, signal) {
   try {
     const map = (await getConversionTables(signal))[mode];
+    trace(signal, 'dependency', 'site', 'ready');
     return text => {
       let result = '';
       for (let i = 0; i < text.length; i++) result += map.get(text[i]) ?? text[i];
@@ -178,7 +184,10 @@ export async function getSiteConverter(mode, signal) {
     checkAbort(signal);
     const site = nativeSite();
     const convert = mode === 'simplified' ? site.Simplified ?? site.Simplized : site.Traditionalized;
-    if (typeof convert === 'function') return text => convert.call(site, text);
+    if (typeof convert === 'function') {
+      trace(signal, 'dependency', 'site', 'fallback');
+      return text => convert.call(site, text);
+    }
     throw error;
   }
 }
