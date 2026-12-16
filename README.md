@@ -131,7 +131,7 @@
 <p align="center">
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49487096640"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49542477453"><img src="assets/badges/beta.png" width="82" alt="Beta · PASS"></a>
-  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48559195456"><img src="assets/badges/stable.png" width="97" alt="Stable · PASS"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49729557553"><img src="assets/badges/stable.png" width="97" alt="Stable · PASS"></a>
 </p>
 
 ESJ Helper 采用 Alpha、Beta 与 Stable 分阶段验收，通过多环境自动化测试核对阅读功能和导出结果，并使用 EPUBCheck 校验 EPUB 合规性。上方 PASS 徽章链接到各阶段已通过的版本验收记录。

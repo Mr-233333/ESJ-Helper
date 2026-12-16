@@ -30,11 +30,21 @@ AUTH12–17 使用 OpenCC 转简与惯用语 EPUB，混淆正文保持原码位�
 
 527636 必须根据同次响应独立判定。无有效文字绑定时检查完整普通正文，存在可用字体时检查原文及字体。只有确证非空文字绑定缺少来源，且检测器、单章精确占位和两条统计均一致时，才记一项安全拒绝，覆盖 41 章、成功 40 章。其他异常不能按该负例通过。527872 在单章和连续范围均须完整成功。
 
+## 2.7.1 正式验收记录
+
+维护者确认 2.7.1-beta.1 实机通过并授权正式晋升。正式脚本与该 Beta 仅两处版本字段不同。[完整验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49729557553)首次运行通过，耗时 9 分 03 秒。核心检查 125/125，界面 3/3，失败、阻塞、跳过均为 0。在线检查使用 GitHub Actions。
+
+[正式登录验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49730293566)在可信提交 `a5e3c5ef42fb6b3504c496594257415a02ab2bd1` 上通过 AUTH01–17。导出 41/41 章，拒绝 0 章，527636 为普通正文。核验 13 份 EPUB、1 份 TXT，各 EPUB 内去重后合计 33 张插图。
+
+- [v2.7.1](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.1) 指向签名提交 `6ac02ee249d1e226cd8c5fee1a87a3e524e18a82`，正式发布准入通过。
+- `ESJ-Helper.user.js` 共 252,733 字节，SHA-256 为 `be4d367b7c43bddb19ee575dd0a03c51610213136edb3a05897a3cb5af6d58e8`。
+- `assets/badges/version.png` 的 SHA-256 为 `93004d8c8d0235131ce0b0b4eea1e36682e71b0aaf8db6f1901683e43233d45c`。
+
 ## 2.7.1 登录演练记录
 
 [上轮取样](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49545639395)在 AUTH14.2 因插图标记不符而 BLOCKED。清单修正后，[本轮演练](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49687272146)和[可信运行](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49687355163)均首次尝试通过。源提交 `1366bc003b258817e009046ae4ad6a2853d601a8`，可信提交 `a5e3c5ef42fb6b3504c496594257415a02ab2bd1`，隔离候选 SHA-256 为 `be4d367b7c43bddb19ee575dd0a03c51610213136edb3a05897a3cb5af6d58e8`。
 
-AUTH01–17 通过，41 个不同章节全部导出，安全拒绝 0 章。527636 本次为普通正文（`NORMAL`）。13 份 EPUB 和 1 份 TXT 通过核验，按各 EPUB 内去重后合计 33 张插图。只运行登录演练，正式 Stable 全量验收仍待执行。
+AUTH01–17 通过，41 个不同章节全部导出，安全拒绝 0 章。527636 本次为普通正文（`NORMAL`）。13 份 EPUB 和 1 份 TXT 通过核验，按各 EPUB 内去重后合计 33 张插图。该轮仅用于接入演练，正式验收另行执行。
 
 | 取样与隔离核验 | 本次耗时 |
 | --- | ---: |
