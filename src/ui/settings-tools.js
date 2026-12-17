@@ -1,83 +1,47 @@
-import { checkFontSupport } from '../export/epub/fonts.js';
-import { dataStatus } from '../platform/data-cache.js';
-import { openccData } from '../platform/data-sources.js';
-import { getOpenCCConverter } from '../conversion/opencc.js';
-import { diagnosticState, switchDiagnostics } from '../diagnostics.js';
-import { downloadFile } from '../platform/download.js';
+import { diagnosticState, observeDiagnostics, refreshDiagnostics, switchDiagnostics } from '../diagnostic-store.js';
+import { inspectCache, parsePlan, runCheck } from '../debug-plan.js';
+import { saveDiagnostic } from '../platform/download.js';
 import { settingsHash } from './settings-navigation.js';
 
-function mountCheck(root) {
-  const diagnostics = root.querySelector('#diagnostics');
-  const status = root.querySelector('[data-check-result]');
-  let message, simple;
-  async function runCheck(pending, work) {
-    diagnostics.disabled = true;
-    message = pending;
-    status.textContent = message(simple);
-    try { message = await work(); }
-    finally {
-      status.textContent = message(simple);
-      diagnostics.disabled = false;
-    }
-  }
-  const states = {
-    cached: ['快取已驗證', '缓存已验证'], memory: ['僅本次可用', '仅本次可用'],
-    native: ['原生可用', '原生可用'], failed: ['載入失敗', '加载失败'],
-    loading: ['載入中', '加载中'], empty: ['未快取', '未缓存']
-  };
-  function diagnosis(cc, font) {
-    return simple => simple
-      ? `网页注入已加载\nOpenCC 依赖库 · ${states[cc][1]}\n字体处理依赖库 · ${states[font][1]}`
-      : `網頁注入已載入\nOpenCC 依賴庫 · ${states[cc][0]}\n字型處理依賴庫 · ${states[font][0]}`;
-  }
-  diagnostics.addEventListener('click', () => runCheck(
-    diagnosis('loading', 'loading'),
-    async () => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
-      try {
-        const [cc, font] = await Promise.all([
-          getOpenCCConverter('simplified', true, controller.signal)
-            .then(convert => convert('軟體與滑鼠') === '软件与鼠标' ? dataStatus(openccData) : 'failed').catch(() => 'failed'),
-          checkFontSupport(controller.signal).catch(() => 'failed')
-        ]);
-        return diagnosis(cc, font);
-      } finally { clearTimeout(timer); }
-    }
-  ));
-
-  return value => {
-    simple = value;
-    if (message) status.textContent = message(simple);
-  };
-}
-
 const labels = {
-  cache: ['快取管理', '缓存管理'], cacheHint: ['查看相依資源和本站簡繁字表', '查看依赖资源和本站简繁字表'],
-  diagnostics: ['診斷與調試', '诊断与调试'], diagnosticsHint: ['管理匯出診斷資料和調試腳本', '管理导出诊断数据和调试脚本'],
-  feedback: ['回饋問題', '反馈问题'], feedbackHint: ['前往 GitHub 查看或回報問題', '前往 GitHub 查看或反馈问题'],
-  resources: ['快取資源', '缓存资源'], operations: ['快取操作', '缓存操作'], unknown: ['未偵測', '未检测'],
+  cache: ['快取管理', '缓存管理'], cacheHint: ['查看詞庫和字型資源的快取狀態', '查看词库和字体资源的缓存状态'],
+  diagnostics: ['診斷與調試', '诊断与调试'], diagnosticsHint: ['記錄匯出過程，排查異常', '记录导出过程，排查异常'],
+  feedback: ['回饋問題', '反馈问题'], feedbackHint: ['前往 GitHub 提交問題', '前往 GitHub 提交问题'],
+  resources: ['快取資源', '缓存资源'], operations: ['快取操作', '缓存操作'],
   cc: ['OpenCC 詞庫', 'OpenCC 词库'], c2: ['簡轉繁詞表', '简转繁词表'], br: ['Brotli 字典', 'Brotli 字典'],
-  native: ['原生解碼可用 · 字典未快取', '原生解码可用 · 字典未缓存'],
-  site: ['本站簡繁字表', '本站简繁字表'], siteHint: ['供站內簡繁和語言抽樣使用', '供站内简繁和语言抽样使用'],
+  ccHint: ['用於簡繁和慣用語轉換', '用于简繁和惯用语转换'], c2Hint: ['加快簡轉繁引擎啟動', '加快简转繁引擎启动'],
+  brHint: ['瀏覽器不支援原生解碼時，用於解碼 WOFF2 字型', '浏览器不支持原生解码时，用于解码 WOFF2 字体'],
+  site: ['本站簡繁字表', '本站简繁字表'], siteHint: ['用於預設轉換和原文語言偵測', '用于默认转换和原文语言检测'],
   clear: ['清除快取', '清除缓存'], noClear: ['目前無需清除快取', '当前无需清除缓存'],
-  back: ['返回設定', '返回设置'], record: ['診斷', '诊断'], toggle: ['開啟診斷', '开启诊断'],
-  scope: ['在目前分頁的同一網站生效', '在当前标签页的同一站点生效'], local: ['僅本頁有效', '仅本页有效'],
-  save: ['匯出診斷資料', '导出诊断数据'], saveHint: ['分享前請檢查報告內容', '分享前请检查报告内容'],
-  export: ['匯出', '导出'], failed: ['無法匯出，請重試', '无法导出，请重试'],
-  test: ['環境自檢', '环境自检'], testHint: ['檢查轉換與字型處理能力，缺少相依資源時可能下載', '检查转换与字体处理能力，缺少依赖时可能下载'],
-  run: ['自檢', '自检'], debug: ['調試', '调试'], import: ['匯入', '导入'],
-  file: ['匯入調試腳本', '导入调试脚本'], fileHint: ['匯入調試檔案，確認後執行內建檢查', '导入调试文件，确认后运行内置检查'],
-  warn: ['警告', '警告'], cancel: ['取消', '取消'], yes: ['確認開啟', '确认开启'], execute: ['確認執行', '确认运行'],
-  start: ['從下一次匯出開始，ESJ Helper 會記錄執行環境、章節序號及出錯原因。',
-    '从下一次导出开始，ESJ Helper 会记录运行环境、章节序号及出错原因。'],
-  retention: ['本頁只保留最近一次匯出的報告。關閉診斷、重新整理或離開書頁會清空記錄。需要保留時，請先匯出報告。',
-    '本页只保留最近一次导出的报告。关闭诊断、刷新或离开书页会清空记录。需要保留时，请先导出报告。'],
-  privacy: ['報告不含書名、正文、真實章節 ID 或登入憑證，也不會自動上傳。', '报告不含书名、正文、真实章节 ID 或登录凭据，也不会自动上传。'],
+  memory: ['記憶體可用', '内存可用'], hit: ['已快取', '已缓存'], missing: ['未快取', '未缓存'],
+  corrupt: ['損壞', '损坏'], expired: ['過期', '过期'], denied: ['權限受限', '权限受限'], unknown: ['無法確認', '无法确认'],
+  native: ['原生解碼可用', '原生解码可用'], fallback: ['原生解碼不可用', '原生解码不可用'],
+  back: ['返回設定', '返回设置'], record: ['診斷', '诊断'], toggle: ['啟用診斷', '启用诊断'],
+  scope: ['記錄匯出耗時和異常', '记录导出耗时和异常'], local: ['僅本頁有效', '仅本页有效'],
+  save: ['匯出診斷報告', '导出诊断报告'], saveHint: ['啟用診斷後可產生報告', '启用诊断后可生成报告'],
+  waiting: ['等待下一次匯出', '等待下一次导出'], temporary: ['報告僅本頁有效', '报告仅本页有效'],
+  cancelled: ['已取消', '已取消'], failure: ['匯出失敗', '导出失败'], lost: ['缺失', '缺失'],
+  export: ['匯出', '导出'], failed: ['檢查失敗', '检查失败'], retry: ['無法匯出，請重試', '无法导出，请重试'],
+  debug: ['調試', '调试'], import: ['匯入', '导入'],
+  file: ['匯入調試腳本', '导入调试脚本'], fileHint: ['按檔案指定的項目執行內建檢查', '按文件指定的项目运行内置检查'],
+  warn: ['警告', '警告'], cancel: ['取消', '取消'], yes: ['確認啟用', '确认启用'], execute: ['確認執行', '确认运行'],
+  start: ['啟用後，ESJ Helper 會記錄匯出耗時、章節序號及異常資訊。', '启用后，ESJ Helper 会记录导出耗时、章节序号及异常信息。'],
+  privacy: ['報告不含書名、正文、密碼或登入憑證，不會自動上傳。', '报告不含书名、正文、密码或登录凭据，不会自动上传。'],
+  retention: ['本機只保留最近一份報告，24 小時後失效。關閉診斷會清除記錄。', '本机只保留最近一份报告，24 小时后失效。关闭诊断会清除记录。'],
+  transient: ['本頁只保留最近一份報告。重新整理、離開書頁或關閉診斷會清空記錄。', '本页只保留最近一份报告。刷新、离开书页或关闭诊断会清空记录。'],
   trust: ['請確認檔案來源可信，並核對下方列出的檢查項目。', '请确认文件来源可信，并核对下方列出的检查项目。'],
   offline: ['本次只在本機執行所列的內建檢查，不執行外部程式碼，不連網，也不會修改快取。',
     '本次只在本机运行所列的内置检查，不执行外部代码，不联网，也不会修改缓存。'],
-  checks: ['本次檢查項目', '本次检查项目'], example: ['檢查名稱 · 介面名稱', '检查名称 · 接口名']
+  checks: ['本次檢查項目', '本次检查项目'], invalid: ['調試檔案無效', '调试文件无效'], running: ['檢查中', '检查中'],
+  'inspect.cache': ['唯讀快取', '只读缓存'], 'check.conversion': ['短句轉換', '短句转换'],
+  'inspect.chapter': ['章節類型', '章节类型'], 'check.font': ['字型 Worker 與 Brotli', '字体 Worker 与 Brotli'],
+  pass: ['通過', '通过'], error: ['異常', '异常'], skipped: ['未執行', '未执行'], na: ['不適用', '不适用'],
+  noChapter: ['無章節正文', '无章节正文'], normal: ['普通章節', '普通章节'], mapped: ['混淆章節', '混淆章节'],
+  locked: ['密碼章節', '密码章节'], login: ['需要登入', '需要登录'], restricted: ['存取受限', '访问受限'],
+  uncertain: ['疑似混淆', '疑似混淆'], worker: ['Worker 驗證失敗', 'Worker 验证失败'],
+  timeout: ['逾時', '超时'], matched: ['轉換符合預期', '转换符合预期'], mismatch: ['轉換不符', '转换不符'],
+  dictionary: ['字典解碼通過', '字典解码通过'], inspected: ['已檢查快取狀態', '已检查缓存状态'],
+  result: ['匯出檢查結果', '导出检查结果']
 };
 
 const label = key => `<span data-tool-label="${key}"></span>`;
@@ -90,7 +54,7 @@ const warning = (name, body, action) => `<dialog class="card esj-reset-dialog es
   <div class="card-header"><h2 id="warn-${name}">${label('warn')}</h2></div>
   <div class="card-body">${body}<form method="dialog">
     <button class="btn btn-outline-secondary btn-sm" autofocus>${label('cancel')}</button>
-    <button class="btn btn-danger btn-sm" value="confirm" ${name === 'debug' ? 'disabled' : ''}>${label(action)}</button>
+    <button class="btn btn-danger btn-sm" value="confirm">${label(action)}</button>
   </form></div></dialog>`;
 
 export function toolRoute() {
@@ -99,41 +63,53 @@ export function toolRoute() {
 
 export function mountTools(page, main, showRoute) {
   const menu = main.querySelector('#esj-updates-heading').parentElement.nextElementSibling;
-  menu.insertAdjacentHTML('afterbegin', `<div class="esj-tool-rows esj-more">${['cache', 'diagnostics', 'feedback'].map(name =>
-    `<button class="esj-setting-row" type="button" data-open="${name}" ${name === 'feedback' ? 'disabled' : ''}>
-      ${caption(name, label(name + 'Hint'))}<span aria-hidden="true">›</span></button>`).join('')}</div>`);
+  menu.insertAdjacentHTML('afterbegin', `<div class="esj-tool-rows esj-more">${['cache', 'diagnostics'].map(name =>
+    `<button class="esj-setting-row" type="button" data-open="${name}">
+      ${caption(name, label(name + 'Hint'))}<span aria-hidden="true">›</span></button>`).join('')}
+    <a class="esj-setting-row" data-open="feedback" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"
+      href="https://github.com/Mr-233333/ESJ-Helper/issues">${caption('feedback', label('feedbackHint'))}<span aria-hidden="true">›</span></a></div>`);
   const tools = document.createElement('div');
   tools.className = main.className;
   tools.hidden = true;
   const back = `<div class="esj-reset-footer"><button type="button" class="btn btn-outline-secondary btn-sm" data-back>${label('back')}</button></div>`;
-  tools.innerHTML = `<div data-view="cache">${card('resources',
-    row('cc', '1.4.2 · 553,157 B', label('unknown')) + row('c2', 'C2 · 1,089,022 B', label('unknown')) +
-    row('br', '122,784 B', label('unknown')) + row('site', label('siteHint'), label('unknown')))}
+  tools.innerHTML = `<div data-view="cache">${card('resources', ['cc','c2','br','site'].map(id =>
+    row(id, label(id + 'Hint'), `<span data-cache="${id}"></span>`)).join(''))}
     ${card('operations', `<div class="esj-setting-row"><small>${label('noClear')}</small><button class="btn btn-outline-secondary btn-sm" disabled>${label('clear')}</button></div>`)}
     ${back}</div>
     <div data-view="diagnostics">${card('record',
       `<label class="esj-setting-row">${caption('toggle', label('scope'))}<input class="esj-setting-switch" type="checkbox" role="switch" data-record></label>` +
-      row('save', label('saveHint'), button('export', 'data-report disabled')) +
-      row('test', label('testHint'), button('run', 'id="diagnostics"')) +
-      '<div class="esj-setting-hint" data-check-result role="status"></div>')}
-    ${card('debug', row('file', label('fileHint'), button('import', 'disabled')))}
+      row('save', label('saveHint'), button('export', 'data-report disabled')))}
+    ${card('debug', row('file', label('fileHint'), button('import', 'data-import')) +
+      `<input type="file" hidden accept=".json,application/json">
+      <div class="esj-setting-hint" data-check-result role="status" hidden></div>
+      ${button('cancel', 'data-stop hidden')}${button('result', 'data-debug-save hidden')}`)}
     ${back}</div>
-    ${warning('record', ['start','retention','privacy'].map(key => '<p>' + label(key) + '</p>').join(''), 'yes')}
-    ${warning('debug', `<p>${label('trust')}</p><p>${label('offline')}</p><strong>${label('checks')}</strong><ul><li>${label('example')}</li></ul>`, 'execute')}`;
+    ${warning('record', ['start','privacy','retention'].map(key => '<p>' + label(key) + '</p>').join(''), 'yes')}
+    ${warning('debug', `<p>${label('trust')}</p><p>${label('offline')}</p><strong>${label('checks')}</strong><ul></ul>`, 'execute')}`;
   page.append(tools);
-  const check = mountCheck(tools);
-  const toggle = tools.querySelector('[data-record]');
-  const save = tools.querySelector('[data-report]');
-  const prompt = tools.querySelector('[data-warning=record]');
-  const scope = tools.querySelector('[data-tool-label=scope]');
-  let lang = 0;
+  const find = selector => tools.querySelector(selector);
+  const toggle = find('[data-record]');
+  const save = find('[data-report]');
+  const prompt = find('[data-warning=record]');
+  let lang = 0, current, cache, reader;
+  const text = key => labels[key]?.[lang] ?? labels.unknown[lang];
   function refresh() {
     const state = diagnosticState();
     toggle.checked = state.enabled;
-    scope.textContent = labels[state.local ? 'local' : 'scope'][lang];
+    find('[data-tool-label=scope]').textContent = text('scope') + (state.local ? ' · ' + text('local') : '');
+    find('[data-tool-label=retention]').textContent = text(state.memory ? 'transient' : 'retention');
     save.disabled = !state.latest;
+    let hint = text(state.enabled ? 'waiting' : 'saveHint');
+    if (state.latest) {
+      const { format, result, counts } = JSON.parse(state.latest);
+      const summary = result === 'cancelled' ? text('cancelled') : result === 'failed' ? text('failure') :
+        counts.chapters + ' 章' + (counts.failedChapters ? ' · ' + text('lost') + ' ' + counts.failedChapters + ' 章' : '');
+      hint = format.toUpperCase() + ' · ' + summary;
+    }
+    find('[data-tool-label=saveHint]').textContent = hint + (state.enabled && state.memory ? ' · ' + text('temporary') : '');
   }
-  for (const entry of menu.querySelectorAll('[data-open]:enabled')) {
+  observeDiagnostics(refresh);
+  for (const entry of menu.querySelectorAll('button[data-open]')) {
     entry.onclick = () => {
       history.pushState({ ...history.state, esjTools: true }, '', settingsHash + '-' + entry.dataset.open);
       showRoute();
@@ -146,30 +122,119 @@ export function mountTools(page, main, showRoute) {
     if (toggle.checked) {
       toggle.checked = false;
       prompt.showModal();
-    } else { switchDiagnostics(false); refresh(); }
+    } else void switchDiagnostics(false);
   };
   prompt.onsubmit = event => {
     event.preventDefault();
-    if (prompt.open && event.submitter?.value === 'confirm') switchDiagnostics(true);
+    if (prompt.open && event.submitter?.value === 'confirm') void switchDiagnostics(true);
     prompt.close();
-    refresh();
   };
   save.onclick = () => {
     const { latest } = diagnosticState();
     if (!latest) return refresh();
-    try {
-      save.textContent = labels.export[lang];
-      downloadFile('ESJ-Helper-diagnostics-' + Date.now() + '.json', new Blob([latest], { type: 'application/json' }));
-    } catch { save.textContent = labels.failed[lang]; }
+    try { saveDiagnostic(latest); }
+    catch { find('[data-tool-label=export]').textContent = text('retry'); }
   };
+
+  function showCache() {
+    for (const node of tools.querySelectorAll('[data-cache]')) {
+      const id = node.dataset.cache;
+      const prefix = id === 'br' && cache ? text(cache.native ? 'native' : 'fallback') + ' · 字典' : '';
+      node.textContent = prefix + text(cache?.[id] ?? 'unknown');
+    }
+  }
+  const debug = find('[data-warning=debug]');
+  const file = find('input[type=file]');
+  const status = find('[data-check-result]');
+  const output = find('[data-debug-save]');
+  const stop = find('[data-stop]');
+  let selection, steps, results, message;
+  function render() {
+    find('[data-warning=debug] ul').replaceChildren(...(steps || []).map(step => {
+      const li = document.createElement('li');
+      li.textContent = text(step) + ' · ' + step;
+      return li;
+    }));
+    status.textContent = results ? results.map(item => [item.step, item.status, item.reason].map(text).join(' · ')).join('\n') :
+      message ? text(message) : '';
+    status.hidden = !status.textContent;
+    stop.hidden = message !== 'running';
+    output.hidden = !results;
+  }
+  function reset(note) {
+    selection?.abort();
+    selection = steps = results = undefined;
+    message = note;
+    file.value = '';
+    if (debug.open) debug.close();
+    render();
+  }
+  find('[data-import]').onclick = () => { reset(); file.click(); };
+  file.onchange = async () => {
+    const input = file.files[0];
+    reset();
+    if (!input || current !== 'diagnostics') return;
+    const { signal } = selection = new AbortController();
+    try {
+      const plan = await parsePlan(input);
+      if (signal.aborted) return;
+      steps = plan;
+      render();
+      debug.showModal();
+    } catch { if (!signal.aborted) reset('invalid'); }
+  };
+  debug.oncancel = () => reset();
+  stop.onclick = () => reset('cancelled');
+  debug.onsubmit = async event => {
+    event.preventDefault();
+    if (!debug.open || !steps || event.submitter?.value !== 'confirm') return reset();
+    debug.close();
+    const { signal } = selection;
+    const list = [];
+    message = 'running';
+    render();
+    try {
+      for (const step of steps) list.push(await runCheck(step, signal));
+      if (signal.aborted) return;
+      steps = message = undefined;
+      results = list;
+      render();
+    } catch { if (!signal.aborted) reset('failed'); }
+  };
+  output.onclick = () => {
+    if (!results) return;
+    try { saveDiagnostic(JSON.stringify({ schemaVersion: 1, results }), 'debug'); }
+    catch { status.textContent = text('retry'); }
+  };
+  window.addEventListener('pagehide', () => {
+    current = undefined;
+    reader?.abort();
+    reset();
+    prompt.close();
+  });
   return (route, language) => {
     lang = Number(language === 'zh-Hans');
-    if (prompt.open && route !== 'diagnostics') prompt.close();
+    if (current !== route) {
+      reader?.abort();
+      reset();
+      prompt.close();
+      current = route;
+      if (route === 'diagnostics') void refreshDiagnostics();
+      if (route === 'cache') {
+        cache = undefined;
+        const { signal } = reader = new AbortController();
+        const timer = setTimeout(() => reader?.signal === signal && reader.abort(), 5000);
+        void inspectCache(signal).then(value => {
+          if (!signal.aborted) { cache = value; showCache(); }
+        }, () => {}).finally(() => clearTimeout(timer));
+      }
+    }
     main.hidden = !!route;
     tools.hidden = !route;
     for (const view of tools.querySelectorAll('[data-view]')) view.hidden = route !== view.dataset.view;
-    for (const node of page.querySelectorAll('[data-tool-label]')) node.textContent = labels[node.dataset.toolLabel][lang];
-    check(!!lang);
+    for (const node of page.querySelectorAll('[data-tool-label]')) node.textContent = text(node.dataset.toolLabel);
+    showCache();
+    render();
     refresh();
     return labels[route]?.[lang];
   };

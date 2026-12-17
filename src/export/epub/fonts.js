@@ -70,7 +70,7 @@ function verifyText(body, nodes, overrides, current) {
   return missing;
 }
 
-function fontProcessor(signal) {
+function fontProcessor(signal, offlineDictionary) {
   let worker, workerUrl, ready;
   function close() {
     worker?.terminate();
@@ -105,9 +105,9 @@ function fontProcessor(signal) {
       return ready = 'native';
     }
     requireFont(result.native === false);
-    const dictionary = (await getData(brotliData, signal)).slice();
+    const dictionary = (await (offlineDictionary ? offlineDictionary() : getData(brotliData, signal))).slice();
     requireFont((await exchange({ dictionary }, [dictionary.buffer])).valid);
-    return ready = dataStatus(brotliData);
+    return ready = offlineDictionary ? 'dictionary' : dataStatus(brotliData);
   }
 
   return {
@@ -119,8 +119,8 @@ function fontProcessor(signal) {
   };
 }
 
-export async function checkFontSupport(signal) {
-  const processor = fontProcessor(signal);
+export async function checkFontSupport(signal, offlineDictionary) {
+  const processor = fontProcessor(signal, offlineDictionary);
   try { return await processor.start(true); }
   finally { processor.close(); }
 }

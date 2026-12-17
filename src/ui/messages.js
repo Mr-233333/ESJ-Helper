@@ -41,6 +41,7 @@ export const translations = {
   cancelDownload: ['取消下載', '取消下载'],
   cancellingDownload: ['正在取消…', '正在取消…'],
   cancelledDownload: ['下載已取消', '下载已取消'],
+  exportDiagnostic: ['匯出診斷', '导出诊断'],
   returnDownload: ['返回下載設定', '返回下载设置'],
   writingTxt: ['正在產生 TXT…', '正在生成 TXT…'],
   elapsedTime: ['匯出耗時', '导出耗时'],

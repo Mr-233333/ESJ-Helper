@@ -1,3 +1,4 @@
+import { storageFailure } from '../platform/public-store.js';
 import { trace } from '../diagnostics.js';
 import { checkAbort, shareRead } from '../platform/abort.js';
 import { readResponse, CHAPTER_TIMEOUT } from '../platform/request.js';
@@ -27,17 +28,29 @@ function tableEntries(entries) {
     entries.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(char => typeof char === 'string' && char.length === 1));
 }
 
-function readCachedTables(now) {
+export function inspectSiteTables() {
+  const now = Date.now();
+  if (cachedTables && now - cachedTables.savedAt < tableMaxAge) return 'memory';
+  return readCachedTables(now, true);
+}
+
+function readCachedTables(now, inspect = false) {
   try {
-    const cache = JSON.parse(localStorage.getItem(tableCacheKey));
+    const raw = localStorage.getItem(tableCacheKey);
+    if (inspect && raw === null) return 'missing';
+    const cache = JSON.parse(raw);
     if (cache?.version !== tableCacheVersion || cache.source !== tablePath ||
-        !Number.isFinite(cache.savedAt) || cache.savedAt > now || now - cache.savedAt >= tableStaleLimit ||
-        !tableEntries(cache.simplified) || !tableEntries(cache.traditional)) return;
+        !Number.isFinite(cache.savedAt) || cache.savedAt > now ||
+        !tableEntries(cache.simplified) || !tableEntries(cache.traditional)) return inspect ? 'corrupt' : undefined;
+    if (inspect) return now - cache.savedAt >= tableMaxAge ? 'expired' : 'hit';
+    if (now - cache.savedAt >= tableStaleLimit) return;
     return {
       savedAt: cache.savedAt,
       tables: { simplified: new Map(cache.simplified), traditional: new Map(cache.traditional) }
     };
-  } catch { /* Unavailable or corrupt storage can be replaced by the network response. */ }
+  } catch (error) {
+    if (inspect) return error instanceof SyntaxError ? 'corrupt' : storageFailure(error);
+  }
 }
 
 function writeCachedTables(tables, savedAt) {

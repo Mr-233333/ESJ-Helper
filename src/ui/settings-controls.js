@@ -1,3 +1,4 @@
+import { switchDiagnostics } from '../diagnostic-store.js';
 import { defaultPreferences, downloadConcurrencyTiers, hasSharedPreferenceStorage, readPreferences, savePreferences } from '../preferences.js';
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { SCRIPT_VERSION } from '../updates.js';
@@ -341,6 +342,7 @@ export function mountSettingsControls(container, updates) {
     if (!resetDialog.open) return;
     resetDialog.close();
     if (event.submitter?.value !== 'reset') return;
+    void switchDiagnostics(false);
     applyPreferences(defaultPreferences);
     void persistPreferences(defaultPreferences, true);
   });

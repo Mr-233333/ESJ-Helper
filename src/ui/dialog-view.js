@@ -176,6 +176,12 @@ export function createDialogView(actions) {
         min-height: 36px; padding: 5px 10px; border: 1px solid #d6d6d6; border-radius: 9px;
         background: #fff; color: #46564c; font-size: 14px; cursor: pointer;
       }
+      .esj-result-actions { flex-wrap: wrap; gap: 4px; }
+      .esj-result-buttons { display: flex; gap: 6px; margin-left: auto; white-space: nowrap; }
+      @media (max-width: 370px) {
+        .esj-result-buttons { gap: 3px; }
+        .esj-result-buttons button { padding-inline: 4px; }
+      }
       .esj-progress-actions [data-cancel-download] { border-color: #c75151; color: #c75151; }
       .esj-tip {
         position: relative; display: grid; justify-items: center; align-items: center;
@@ -350,10 +356,13 @@ export function createDialogView(actions) {
                   <span class="esj-progress-capsule"></span>
                 </div>
               </div></div>
-              <div class="esj-progress-actions">
+              <div class="esj-progress-actions esj-result-actions">
                 <span class="esj-elapsed" hidden><span data-text="elapsedLabel"></span> <span role="timer" data-aria="elapsedTime" hidden></span></span>
                 <button type="button" data-cancel-download data-text="cancelDownload" hidden></button>
-                <button type="button" data-return-download data-text="returnDownload" hidden></button>
+                <span class="esj-result-buttons" hidden>
+                  <button type="button" data-save-report data-text="exportDiagnostic" hidden></button>
+                  <button type="button" data-return-download data-text="returnDownload" hidden></button>
+                </span>
               </div>
               <div class="esj-motion esj-tip-motion" inert aria-hidden="true"><div>
               <p class="esj-tip" aria-hidden="true">

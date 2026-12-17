@@ -1,3 +1,5 @@
+import { currentReport, observeDiagnostics, refreshDiagnostics } from '../diagnostic-store.js';
+import { saveDiagnostic } from '../platform/download.js';
 import { trace } from '../diagnostics.js';
 import { SCRIPT_VERSION } from '../updates.js';
 import { keepScreenAwake } from '../platform/wake-lock.js';
@@ -57,6 +59,18 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   const trackMotion = track.closest('.esj-track-motion');
   const tipMotion = dialog.querySelector('.esj-tip-motion');
   const cancelDownload = dialog.querySelector('[data-cancel-download]');
+  const saveReport = dialog.querySelector('[data-save-report]');
+  let ticket;
+  function bindReport(report) {
+    ticket = report;
+    saveReport.hidden = !currentReport(ticket);
+  }
+  observeDiagnostics(() => { if (!currentReport(ticket)) bindReport(); });
+  saveReport.onclick = () => {
+    const json = currentReport(ticket);
+    if (!json) return bindReport();
+    try { saveDiagnostic(json); } catch { /* Leave the report available for another attempt. */ }
+  };
   const returnDownload = dialog.querySelector('[data-return-download]');
   const tip = dialog.querySelector('.esj-tip');
   const tips = createDownloadTips(tip, () => locale);
@@ -150,7 +164,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const promise = detectOriginalScript(catalog.chapters.slice(range.start - 1, range.end),
       runChapterTask, controller.signal, slots);
     const round = rangeDetection = { key, controller, promise };
-    promise.then(() => { round.complete = true; }, () => {});
+    promise.then(result => { round.result = result; round.complete = true; }, () => {});
     // Let the next range attach to overlapping reads before releasing its predecessor.
     if (previous) setTimeout(() => previous.controller.abort(), 0);
     return promise;
@@ -229,10 +243,12 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     return changed;
   }
 
-  function applyAutomaticPreferences(result) {
+  function applyAutomaticPreferences(result, signal) {
     if (preferences.exportMode !== 'auto' || manualConversion) return false;
     const detectedLanguage = detectedLanguageCodes[result];
-    return applyConversionOptions(detectedLanguage && detectedLanguage !== locale ? preferences : defaultPreferences);
+    const apply = detectedLanguage && detectedLanguage !== locale;
+    if (signal) trace(signal, 'detection', result, !detectedLanguage ? 'undetermined' : apply ? 'languageMismatch' : 'languageMatch');
+    return applyConversionOptions(apply ? preferences : defaultPreferences);
   }
 
   function readSelectedConverter(signal) {
@@ -275,6 +291,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     if (dialog.open) return;
     const request = ++previewRequest;
     // The trigger mounts early, but opening still waits for the full chapter list.
+    void refreshDiagnostics();
     await siteReady;
     if (previewRequest !== request || dialog.open) return;
     syncInterface();
@@ -422,6 +439,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   }
 
   function showSettings() {
+    bindReport();
     outcome = undefined;
     status.parentElement.removeAttribute('data-result-state');
     setExpanded(details, false);
@@ -486,7 +504,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const useAutomatic = preferences.exportMode === 'auto' && !manualConversion;
     const counts = { unlocked: 0, lockSkipped: 0, optimized: 0, kept: 0, fontSkipped: 0, invalid: 0 };
     let terminal = 'failed';
-    trace(signal, 'start', SCRIPT_VERSION, txt, range, preferences, useAutomatic, scriptOption.value, engineOptions.value, idiomsOption.checked);
+    trace(signal, 'start', SCRIPT_VERSION, txt, range, preferences, useAutomatic, scriptOption.value, engineOptions.value, idiomsOption.checked, manualConversion);
+    if (!useAutomatic && rangeDetection?.result && rangeDetection.key === rangeKey(range)) trace(signal, 'detection', rangeDetection.result);
     keepScreenAwake(signal);
     const setProgress = (done, total, name = 'chapterProgress') => {
       if (task !== current || signal.aborted || current.delivered) return;
@@ -516,7 +535,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     close.disabled = fields.disabled = true;
     moreSettings.setAttribute('tabindex', '-1');
     cancelDownload.disabled = cancelDownload.hidden = false;
-    returnDownload.hidden = true;
+    returnDownload.parentElement.hidden = returnDownload.hidden = true;
     setExpanded(options, false);
     setExpanded(progressArea, true);
     setExpanded(trackMotion, true);
@@ -555,7 +574,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         detected = await detectRangeScript(range);
         checkAbort(signal);
         setOriginalLabel(detected);
-        applyAutomaticPreferences(detected);
+        applyAutomaticPreferences(detected, signal);
       }
       setProgress(0, 0, 'preparing');
       const script = scriptOption.value;
@@ -567,7 +586,10 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       const originalTitle = titleWasDefault ? titleDraft.trim() : title;
       const exportBook = { title: convert ? convert(originalTitle) : originalTitle, author: authorInput.value.trim(), language: languageCodes[script] };
       const contentsLanguage = !txt && script === 'original'
-        ? Promise.resolve(detected ?? detectRangeScript(range)).then(result => detectedLanguageCodes[result] ?? interfaceLanguage)
+        ? Promise.resolve(detected ?? detectRangeScript(range)).then(result => {
+          trace(signal, 'detection', result);
+          return detectedLanguageCodes[result] ?? interfaceLanguage;
+        })
         : exportBook.language;
       if (typeof contentsLanguage !== 'string') void contentsLanguage.catch(() => {});
       const panel = passwordPanel(dialog, signal, text, ch => catalog.chapters.indexOf(ch) + 1 || selection.indexOf(ch) + 1, beginMotion);
@@ -609,7 +631,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       finishMotion ??= beginMotion();
       stopRangeDetection(true, true);
       if (originalOption.dataset.text === 'originalPending') setOriginalLabel('original');
-      trace(signal, 'finish', signal.aborted ? 'cancelled' : terminal, counts);
+      bindReport(trace(signal, 'finish', signal.aborted ? 'cancelled' : terminal, counts));
       current.controller.abort();
       clearProgressFrame();
       tips.stop();
@@ -617,7 +639,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       setExpanded(trackMotion, false);
       setExpanded(tipMotion, false);
       cancelDownload.hidden = true;
-      returnDownload.hidden = close.disabled = false;
+      returnDownload.parentElement.hidden = returnDownload.hidden = close.disabled = false;
       window.removeEventListener('beforeunload', confirmLeavingDuringExport);
       window.removeEventListener('pagehide', cancelCurrentTask);
       document.removeEventListener('visibilitychange', syncProgressMotion);

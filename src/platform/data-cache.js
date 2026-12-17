@@ -1,6 +1,6 @@
 import { trace } from '../diagnostics.js';
 import { checkAbort, waitWithSignal } from './abort.js';
-import { putVerified, readVerified, removeRecord } from './public-store.js';
+import { inspectRecord, putVerified, readVerified, removeRecord } from './public-store.js';
 import { downloadData } from './data-sources.js';
 
 const keyOf = spec => ['esj', spec.id, spec.version, spec.format, spec.sha].join(':');
@@ -18,6 +18,12 @@ function save(key, state) {
     localStorage.setItem(key, JSON.stringify(state));
     localOnly.delete(key);
   } catch { localOnly.set(key, state); }
+}
+
+export function inspectData(spec, signal) {
+  const key = keyOf(spec);
+  const bytes = memory.get(key)?.bytes;
+  return bytes ? { status: 'memory', bytes } : inspectRecord(key, spec, signal);
 }
 
 export function dataStatus(spec) {

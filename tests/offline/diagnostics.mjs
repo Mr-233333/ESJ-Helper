@@ -30,6 +30,7 @@ export async function checkDiagnostics(t, browser) {
     else return false;
     return true;
   } });
+  await page.addInitScript(() => sessionStorage.setItem('esj-helper-diagnostics', '1'));
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
   await page.setViewportSize({ width: 320, height: 680 });
   await page.goto(origin + bookPath);
@@ -47,14 +48,29 @@ export async function checkDiagnostics(t, browser) {
     await page.evaluate(() => { location.hash = ''; });
     await showExport(page);
   }
-  async function finish() {
+  let quick;
+  async function finish(result) {
     await field('[data-return-download]').waitFor();
+    const button = field('[data-save-report]');
+    if (!result) assert(await button.isHidden());
+    else {
+      quick = await report(result, null, button);
+      assert(await field('[data-return-download]').isVisible());
+      assert(await button.evaluate(el => {
+        const group = el.parentElement;
+        const bar = group.parentElement;
+        const rect = el.getBoundingClientRect();
+        const back = el.nextElementSibling.getBoundingClientRect();
+        return back.x > rect.right && Math.abs(rect.y - back.y) < 1 && bar.scrollWidth <= bar.clientWidth + 1 &&
+          bar.querySelector('.esj-elapsed').getBoundingClientRect().x <= rect.x;
+      }));
+    }
     await field('.esj-close').click();
     await settings();
   }
-  async function report(result, sample) {
+  async function report(result, sample, control = save) {
     const event = page.waitForEvent('download');
-    await save.click();
+    await control.click();
     const file = await event;
     assert.match(file.suggestedFilename(), /^ESJ-Helper-diagnostics-\d+\.json$/);
     const bytes = await readFile(await file.path());
@@ -62,6 +78,7 @@ export async function checkDiagnostics(t, browser) {
     const json = bytes.toString();
     assert.doesNotMatch(json, /fixture-private|9001|7080\d|測試書|測試作者|雲远|https?:|Mozilla|base64|\.html|\.png|Cookie|password=/i);
     const data = JSON.parse(json);
+    if (control === save) assert.deepEqual(data, quick);
     assert.equal(data.result, result);
     assert.equal(data.schema, 1);
     assert(data.details.length <= 500);
@@ -75,7 +92,9 @@ export async function checkDiagnostics(t, browser) {
   await page.goBack();
   await menu.waitFor();
   await page.locator('[data-open=cache]').click();
-  assert.equal(await page.locator('[data-view=cache] [data-tool-label=unknown]').count(), 4);
+  assert.equal(await page.locator('[data-cache]').count(), 4);
+  await page.waitForFunction(() => document.querySelector('[data-cache=br]').textContent.includes(' · 字典'));
+  assert(await page.locator('[data-view=cache] button:disabled').isDisabled());
   await page.locator('[data-view=cache] [data-back]').click();
   await menu.click();
   await toggle.click();
@@ -87,19 +106,21 @@ export async function checkDiagnostics(t, browser) {
   await page.goto(origin + bookPath + '?fresh=1' + settingsHash);
   await menu.click();
   await toggle.waitFor();
+  await page.locator('[data-record]:checked').waitFor();
   assert(await toggle.isChecked() && await save.isDisabled());
   await bookView();
   await field('[name=end]').fill('1');
   const txt = await readFile(await download(page, 'txt'));
   assert(txt.toString().includes(secret));
-  await finish();
+  await finish('success');
   const normal = await report('success', 'normal');
   assert.equal(normal.handoff, 'returned');
   assert.equal(normal.counts.chapters, 1);
   assert.equal(normal.details.length, 0);
-  await page.locator('#diagnostics').click();
-  await page.locator('#diagnostics:enabled').waitFor({ timeout: 6500 });
+  assert.match(await page.locator('[data-tool-label=saveHint]').innerText(), /TXT · 1 章 · 報告僅本頁有效/);
+  await runPlan(page, 'chapter');
   assert.deepEqual(await report('success'), normal);
+  await page.setViewportSize({ width: 360, height: 700 });
   await bookView();
   await field('[name=script]').selectOption('simplified');
   await field('[name=engine][value=opencc]').check();
@@ -107,7 +128,7 @@ export async function checkDiagnostics(t, browser) {
   await field('[data-skip]').click();
   const epub = openEpub(await pending);
   assert(epub.xml('chapter2.xhtml').includes('font1'));
-  await finish();
+  await finish('partial');
   const multi = await report('partial', 'multiple');
   assert.deepEqual(multi.range.extraSlots, [7]);
   assert.equal(multi.conversion.path, 'opencc');
@@ -126,11 +147,13 @@ export async function checkDiagnostics(t, browser) {
   for (const [slot, code] of [[3,'locked'],[4,'http403'],[5,'challenge']]) {
     assert.deepEqual(multi.details.find(d => d.slot === slot), { stage: 'chapter', slot, code, outcome: 'failed' });
   }
+  assert(multi.concurrency.peakChapters > 0 && multi.concurrency.peakImages > 0);
+  await page.setViewportSize({ width: 768, height: 800 });
   await bookView();
   await field('[value=txt]').click();
   await field('[data-skip]').waitFor();
   await field('[data-cancel-download]').click();
-  await finish();
+  await finish('cancelled');
   const cancelled = await report('cancelled');
   assert.equal(cancelled.handoff, 'notStarted');
   assert.equal(cancelled.format, 'txt');
@@ -144,7 +167,7 @@ export async function checkDiagnostics(t, browser) {
     };
   });
   await field('[value=txt]').click();
-  await finish();
+  await finish('failed');
   assert.equal((await report('failed')).handoff, 'threw');
   await page.reload();
   await toggle.waitFor();
@@ -156,16 +179,20 @@ export async function checkDiagnostics(t, browser) {
   await finish();
   assert(await save.isDisabled());
   await page.evaluate(() => {
-    Object.defineProperty(window, 'sessionStorage', { get() { throw Error('unavailable'); } });
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'esj-helper-diagnostic-consent') throw Error('unavailable');
+      return set.call(this, key, value);
+    };
   });
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
   await page.evaluate(() => {
     for (const el of document.querySelectorAll('.trans')) el.classList.toggle('active', el.dataset.encode === '1');
   });
   await toggle.click();
-  assert.match(await warn.innerText(), /从下一次导出开始/);
+  assert.match(await warn.innerText(), /启用后，ESJ Helper/);
   await warn.locator('[value=confirm]').click();
-  assert.match(await page.locator('[data-tool-label=scope]').textContent(), /僅本頁有效|仅本页有效/);
+  await page.locator('[data-tool-label=scope]').filter({ hasText: /僅本頁有效|仅本页有效/ }).waitFor();
   await bookView();
   await field('[name=end]').fill('1');
   await page.evaluate(() => {
@@ -180,9 +207,9 @@ export async function checkDiagnostics(t, browser) {
   assert(await save.isDisabled());
   await page.reload();
   const clipped = await page.evaluate(async () => {
-    const { trace, diagnosticState, switchDiagnostics } = await import('/__src/diagnostics.js');
-    diagnosticState();
-    switchDiagnostics(true);
+    const { trace } = await import('/__src/diagnostics.js');
+    const { diagnosticState, switchDiagnostics } = await import('/__src/diagnostic-store.js');
+    await switchDiagnostics(true);
     const begin = () => {
       const { signal } = new AbortController();
       trace(signal, 'start', 'test', true, { start: 1, end: 5 }, {});
@@ -194,9 +221,15 @@ export async function checkDiagnostics(t, browser) {
     trace(first, 'access', 'login', 5);
     trace(first, 'finish', 'partial', {});
     const saved = diagnosticState().latest;
+    const before = begin();
+    if (diagnosticState().latest !== saved) throw Error('running task replaced report');
+    await switchDiagnostics(false);
+    await switchDiagnostics(true);
+    trace(before, 'finish', 'success', {});
+    if (diagnosticState().latest) throw Error('stale generation');
     const stale = begin();
     trace(first, 'finish', 'success', {});
-    if (diagnosticState().latest !== saved) throw Error('running task replaced report');
+    if (diagnosticState().latest) throw Error('running task replaced report');
     window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     trace(stale, 'finish', 'success', {});
@@ -209,4 +242,197 @@ export async function checkDiagnostics(t, browser) {
   assert.equal(summary.dropped, 102);
   assert.equal(summary.details.at(-1).code, 'login');
   assert(Buffer.byteLength(clipped) <= 524288);
+}
+
+const plan = steps => ({ type: 'esj-helper-debug-plan', schemaVersion: 1, steps });
+const all = ['inspect.cache', 'check.conversion', 'inspect.chapter', 'check.font'];
+const plans = {
+  cache: plan([all[0]]), conversion: plan([all[1]]), chapter: plan([all[2]]), font: plan([all[3]]), all: plan(all),
+  invalid: plan([all[0], 'unknown']), duplicate: plan([all[1], all[1]])
+};
+
+async function choose(page, value) {
+  await page.locator('[data-view=diagnostics] input[type=file]').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(typeof value === 'string' ? value : JSON.stringify(value))
+  });
+}
+async function runPlan(page, key) {
+  await choose(page, plans[key]);
+  const dialog = page.locator('[data-warning=debug]');
+  await dialog.waitFor();
+  const items = await dialog.locator('li').allTextContents();
+  assert.deepEqual(items.map(text => text.split(' · ')[1]), plans[key].steps);
+  await dialog.locator('[value=confirm]').click();
+  const event = page.waitForEvent('download');
+  await page.locator('[data-debug-save]').click();
+  const file = await event;
+  assert.match(file.suggestedFilename(), /^ESJ-Helper-debug-\d+\.json$/);
+  const json = await readFile(await file.path(), 'utf8');
+  assert.doesNotMatch(json, /fixture-private|9001|https?:|base64|測試書|\.html/i);
+  return JSON.parse(json).results;
+}
+
+export async function checkPlans(page, requests, native) {
+  const out = process.env.ESJ_DIAGNOSTIC_SAMPLES;
+  if (out) for (const [key, value] of Object.entries(plans)) await writeFile(join(out, 'plan-' + key + '.json'), JSON.stringify(value));
+  const feedback = page.locator('a[data-open=feedback]');
+  assert.equal(await feedback.getAttribute('href'), 'https://github.com/Mr-233333/ESJ-Helper/issues');
+  assert.equal(await feedback.getAttribute('referrerpolicy'), 'no-referrer');
+  await page.evaluate(async () => {
+    const { openccData, brotliData } = await import('/__src/platform/data-sources.js');
+    const { getData } = await import('/__src/platform/data-cache.js');
+    window.prime = async font => {
+      window.seeding = true;
+      try { await getData(font ? brotliData : openccData); }
+      finally { window.seeding = false; }
+    };
+    window.effects = { reads: 0, writes: 0, workers: 0 };
+    for (const [object, key] of [[Storage.prototype, 'setItem'], [Storage.prototype, 'removeItem'],
+      [IDBDatabase.prototype, 'transaction'], [IDBFactory.prototype, 'open'], [IDBFactory.prototype, 'databases']]) {
+      const original = object[key];
+      object[key] = function (...args) {
+        if (!window.seeding) {
+          if (key === 'open' || key === 'databases' || (key === 'transaction' && args[1] === 'readonly')) effects.reads++;
+          else effects.writes++;
+        }
+        return original.apply(this, args);
+      };
+    }
+    window.Worker = class extends Worker { constructor(url) { super(url); effects.workers++; } };
+  });
+  const snapshot = () => [...requests].filter(([key]) => !key.includes('pythonhosted') && !key.includes('jsdelivr'));
+  const before = snapshot();
+  const diagnostic = page.locator('[data-warning=debug]');
+  for (const invalid of [plans.invalid, plans.duplicate, { ...plans.cache, url: 'private' }, plan([]), plan([{ id: all[0] }]),
+    'alert(1)', ' '.repeat(32769), JSON.stringify(plans.cache).replace('{', '{"schemaVersion":1,')]) {
+    await choose(page, invalid);
+    await page.locator('[data-check-result]').filter({ hasText: /無效/ }).waitFor();
+    assert(!await diagnostic.isVisible());
+  }
+  await choose(page, plans.all);
+  await diagnostic.locator('button').first().click();
+  assert.deepEqual(await page.evaluate(() => effects), { reads: 0, writes: 0, workers: 0 });
+  assert.equal((await runPlan(page, 'conversion'))[0].status, 'skipped');
+  assert.equal((await runPlan(page, 'cache'))[0].cache.cc, 'missing');
+  assert.equal(await page.evaluate(async () => (await indexedDB.databases()).length), 0);
+  await page.evaluate(() => prime(false));
+  const results = await runPlan(page, 'all');
+  assert.deepEqual(results.map(item => item.step), all);
+  assert.deepEqual(results.map(item => item.status), ['pass', 'pass', 'na', native ? 'pass' : 'skipped']);
+  assert.equal(results[0].cache.cc, 'hit');
+  assert.equal(results[1].reason, 'matched');
+  if (native) assert.equal(results[3].reason, 'native');
+  await page.evaluate(() => {
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = blob => create(blob.type === 'text/javascript'
+      ? new Blob(['self.DecompressionStream = undefined;\n', blob], { type: blob.type }) : blob);
+  });
+  assert.equal((await runPlan(page, 'font'))[0].status, 'skipped');
+  await page.evaluate(() => prime(true));
+  assert.equal((await runPlan(page, 'font'))[0].reason, 'dictionary');
+  await page.evaluate(() => { window.Worker = undefined; });
+  assert.equal((await runPlan(page, 'font'))[0].status, 'error');
+  assert.deepEqual(snapshot(), before);
+  assert.equal([...requests].filter(([key]) => key.includes('pythonhosted') || key.includes('jsdelivr')).reduce((n, [, count]) => n + count, 0), 2);
+  assert.deepEqual(await page.evaluate(() => [effects.writes, fixtureImageRequests.length]), [0, 0]);
+  await page.evaluate(() => {
+    window.Worker = class { postMessage() {} terminate() { window.stopped = true; } };
+  });
+  await choose(page, plans.font);
+  await diagnostic.locator('[value=confirm]').click();
+  await page.locator('[data-stop]').click();
+  assert(await page.evaluate(() => window.stopped));
+  assert(await page.locator('[data-debug-save]').isHidden());
+}
+
+export async function checkPrivate(t, browser) {
+  const values = new Map();
+  const key = 'esj-helper-last-report';
+  let quota = false;
+  const { page } = await fixturePage(t, browser, { candidate: true,
+    preferences: { exportMode: 'auto', script: 'simplified', engine: 'opencc', idioms: true },
+    init: () => {
+      window.GM = { getValue: key => window.readPrivate(key), setValue: (key, value) => window.writePrivate(key, value) };
+      const fetch = window.fetch;
+      const timer = window.setTimeout;
+      window.setTimeout = (fn, ms, ...args) => timer(fn, window.retryCase && ([1500, 3000].includes(ms) || (ms === 20000 && window.retryCase[0] === 'timeout')) ? 10 : ms, ...args);
+      window.fetch = (url, options) => {
+        if (!window.retryCase || !String(url).includes('/forum/9001/')) return fetch(url, options);
+        const code = window.retryCase.shift();
+        if (code === 'timeout') return new Promise((_, reject) => options.signal.addEventListener('abort', reject));
+        return code ? Promise.resolve(new Response('', { status: code })) : fetch(url, options);
+      };
+    },
+    async respond(route, url) {
+      if (!/\/forum\/9001\/10[12]\.html/.test(url.pathname)) return;
+      const text = url.pathname.endsWith('101.html') ? '雲圖測試軟體與歸橋'.repeat(5) : '短';
+      await route.fulfill({ contentType: 'text/html;charset=utf-8', body: '<div class="forum-content">' + text + '</div>' });
+      return true;
+    }
+  });
+  const ctx = page.context();
+  await ctx.exposeFunction('readPrivate', id => values.get(id) ?? null);
+  await ctx.exposeFunction('writePrivate', (id, value) => {
+    if (quota && id === key && value) throw Error('quota');
+    values.set(id, value);
+  });
+  const settings = origin + bookPath + settingsHash + '-diagnostics';
+  await page.goto(settings);
+  const enable = async () => {
+    await page.locator('[data-record]').click();
+    await page.locator('[data-warning=record] [value=confirm]').click();
+    await page.waitForFunction(async () => !!await window.readPrivate('esj-helper-diagnostic-consent'));
+  };
+  await enable();
+  const second = await ctx.newPage();
+  await second.goto(origin + bookPath);
+  await showExport(second);
+  const field = selector => exportField(second, selector);
+  async function submit(slot, timeout) {
+    await field('[name=end]').fill(String(slot));
+    await field('[name=start]').fill(String(slot));
+    await field(slot === 1 ? '[data-text=originalTraditional]' : '[data-text=originalUnknown]').waitFor({ state: 'attached' });
+    await field('[value=txt]').evaluate((button, timeout) => button.addEventListener('click', () => {
+      window.retryCase = [503, 522, timeout ? 'timeout' : 0];
+    }, { capture: true, once: true }), timeout);
+    await field('[value=txt]').click();
+    const saved = second.waitForEvent('download', { predicate: file => file.suggestedFilename().endsWith('.json') });
+    await field('[data-save-report]').click();
+    const bytes = await readFile(await (await saved).path());
+    if (process.env.ESJ_DIAGNOSTIC_SAMPLES) await writeFile(join(process.env.ESJ_DIAGNOSTIC_SAMPLES, 'retry-' + slot + '.json'), bytes);
+    assert.deepEqual(await second.evaluate(() => window.retryCase), []);
+    return JSON.parse(bytes);
+  }
+  const first = await submit(1, false);
+  assert.deepEqual(first.details[0].history, ['HTTP_503', 'HTTP_522', 'OK']);
+  assert.equal(first.conversion.decision, 'languageMatch');
+  assert.equal(first.conversion.detection, 'originalTraditional');
+  await page.locator('[data-report]:enabled').waitFor();
+  await page.reload();
+  await page.locator('[data-report]:enabled').waitFor();
+  assert.deepEqual(JSON.parse(JSON.parse(values.get(key)).json), first);
+  await field('[data-return-download]').click();
+  assert(await field('[data-save-report]').isHidden());
+  quota = true;
+  const next = await submit(2, true);
+  assert.equal(next.conversion.decision, 'undetermined');
+  assert.equal(next.conversion.detection, 'originalUnknown');
+  assert.deepEqual(next.details[0].history, ['HTTP_503', 'HTTP_522', 'TIMEOUT']);
+  assert.equal(next.details[0].outcome, 'failed');
+  assert.equal(values.get(key), '');
+  assert(!await second.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes('handoff')));
+  await field('.esj-close').click();
+  await second.locator('#more-settings').click();
+  await second.locator('[data-open=diagnostics]').click();
+  await second.locator('[data-tool-label=saveHint]').filter({ hasText: '報告僅本頁有效' }).waitFor();
+  await page.locator('[data-report]:disabled').waitFor();
+  await page.locator('[data-record]').click();
+  await second.locator('[data-report]:disabled').waitFor();
+  quota = false;
+  await enable();
+  const generation = values.get('esj-helper-diagnostic-consent');
+  values.set(key, JSON.stringify({ generation, at: Date.now() - 86400001, json: JSON.stringify(first) }));
+  await page.reload();
+  await page.waitForFunction(async () => document.querySelector('[data-record]')?.checked && !await window.readPrivate('esj-helper-last-report'));
+  assert(await page.locator('[data-report]').isDisabled());
 }

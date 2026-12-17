@@ -25,12 +25,12 @@ export const defaultPreferences = Object.freeze({
   imageConcurrency: downloadConcurrencyTiers.imageConcurrency[1],
 });
 
-function userscriptStorage() {
+export function userscriptStorage(key = storageKey) {
   if (typeof GM !== 'undefined' && typeof GM?.getValue === 'function' && typeof GM?.setValue === 'function') {
-    return { read: () => GM.getValue(storageKey, null), write: value => GM.setValue(storageKey, value) };
+    return { read: () => GM.getValue(key, null), write: value => GM.setValue(key, value) };
   }
   if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
-    return { read: () => GM_getValue(storageKey, null), write: value => GM_setValue(storageKey, value) };
+    return { read: () => GM_getValue(key, null), write: value => GM_setValue(key, value) };
   }
 }
 

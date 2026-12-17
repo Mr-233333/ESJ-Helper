@@ -35,7 +35,7 @@ export function launchBrowser(engine = 'chromium') {
 
 export async function fixturePage(t, browser, {
   candidate = false, duplicate = false, preferences, failures = [], holds = new Map(), empty = false, clock = false, respond,
-  previousScript,
+  previousScript, init,
 } = {}) {
   const context = await browser.newContext({ offline: true, serviceWorkers: 'block', acceptDownloads: true });
   const unexpected = [];
@@ -114,6 +114,7 @@ export async function fixturePage(t, browser, {
       queueMicrotask(() => request.onerror());
     };
   }, { prefs: preferences, storageKey: preferencesKey });
+  if (init) await context.addInitScript(init);
   if (candidate) {
     const script = await readFile(candidatePath(fileURLToPath(repo)), 'utf8');
     const content = previousScript ? `

@@ -1,9 +1,13 @@
 import { checkAbort } from './abort.js';
 import { verifyData } from './data-sources.js';
 
+export function storageFailure(error) {
+  return ['SecurityError', 'NotAllowedError'].includes(error?.name) ? 'denied' : 'unknown';
+}
+
 // A transaction, including opening the database, gets a single time budget.
 // Neither a late open nor a request's success can stand in for a commit.
-function transact(mode, issue, signal, budget = 600) {
+function transact(mode, issue, signal, budget = 600, inspect = false) {
   checkAbort(signal);
   return new Promise(resolve => {
     let db, tx, ended = false;
@@ -23,10 +27,11 @@ function transact(mode, issue, signal, budget = 600) {
     const timer = setTimeout(() => stop('timeout'), budget);
     signal?.addEventListener('abort', cancel, { once: true });
     try {
-      const request = indexedDB.open('esj-public-data', 1);
-      request.onerror = request.onblocked = () => finish();
+      const request = inspect ? indexedDB.open('esj-public-data') : indexedDB.open('esj-public-data', 1);
+      request.onerror = () => finish(inspect ? storageFailure(request.error) : undefined);
+      request.onblocked = () => finish();
       request.onupgradeneeded = () => {
-        if (ended) request.transaction.abort();
+        if (ended || inspect) request.transaction.abort();
         else request.result.createObjectStore('data');
       };
       request.onsuccess = () => {
@@ -37,14 +42,30 @@ function transact(mode, issue, signal, budget = 600) {
           const result = issue(tx.objectStore('data'));
           tx.oncomplete = () => finish('complete', result.result);
           tx.onabort = () => finish();
-        } catch { stop('unavailable'); }
+        } catch (error) { stop(inspect ? storageFailure(error) : 'unavailable'); }
       };
-    } catch { finish(); }
+    } catch (error) { finish(inspect ? storageFailure(error) : undefined); }
   });
 }
 
-export async function readVerified(key, spec, signal, budget) {
-  const { status, value } = await transact('readonly', store => store.get(key), signal, budget);
+// An ordinary open may create or upgrade the database. In inspection mode
+// enumerate first, never request a version and abort any creation race.
+export async function inspectRecord(key, spec, signal) {
+  try {
+    if (!indexedDB.databases || !crypto.subtle) return { status: 'unknown' };
+    const databases = await indexedDB.databases();
+    checkAbort(signal);
+    if (!databases.some(db => db.name === 'esj-public-data')) return { status: 'missing' };
+    const result = await readVerified(key, spec, signal, 1200, true);
+    return ['hit', 'missing', 'corrupt', 'denied'].includes(result.status) ? result : { status: 'unknown' };
+  } catch (error) {
+    checkAbort(signal);
+    return { status: storageFailure(error) };
+  }
+}
+
+export async function readVerified(key, spec, signal, budget, inspect = false) {
+  const { status, value } = await transact('readonly', store => store.get(key), signal, budget, inspect);
   checkAbort(signal);
   if (status !== 'complete') return { status };
   if (value === undefined) return { status: 'missing' };

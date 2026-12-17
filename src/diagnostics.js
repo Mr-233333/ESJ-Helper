@@ -1,34 +1,10 @@
-// Only the toggle crosses document boundaries. Never retain a book, response,
-// exception, resource address or DOM node in a report.
-const key = 'esj-helper-diagnostics';
-let enabled, local = false, active, latest;
-function clear() { active?.close(); active = latest = undefined; }
+import { diagnosticState, observeDiagnostics, publishReport } from './diagnostic-store.js';
 
-export function diagnosticState() {
-  if (enabled === undefined) {
-    try { enabled = sessionStorage.getItem(key) === '1'; }
-    catch { enabled = false; local = true; }
-    window.addEventListener('pagehide', clear);
-    window.addEventListener('pageshow', event => {
-      if (!event.persisted) return;
-      clear();
-      if (!local) {
-        try { enabled = sessionStorage.getItem(key) === '1'; }
-        catch { local = true; enabled = false; }
-      }
-    });
-  }
-  return { enabled, local, latest };
-}
-
-export function switchDiagnostics(value) {
-  enabled = value;
-  if (!enabled) clear();
-  try {
-    if (enabled) sessionStorage.setItem(key, '1');
-    else sessionStorage.removeItem(key);
-  } catch { local = true; }
-}
+let active;
+function stop() { active?.close(); active = undefined; }
+observeDiagnostics(() => {
+  if (active && active.generation !== diagnosticState().generation) stop();
+});
 
 const number = n => Number.isSafeInteger(n) && n >= 0 && n <= 0x7fffffff ? n : 0;
 const choice = (value, list) => list.includes(value) ? value : 'unknown';
@@ -44,7 +20,7 @@ const reasons = ['network', 'timeout', 'http', 'http403', 'http429', 'challenge'
 const counts = ['unlocked', 'lockSkipped', 'optimized', 'kept', 'fontSkipped', 'invalid'];
 const resource = id => typeof id === 'string' && /^(?:img|font|cover)\d{1,9}$/.test(id) ? id : undefined;
 
-function recorder(signal, version, txt, range, preferences, automatic, selected, selectedEngine, idioms) {
+function recorder(signal, version, txt, range, preferences, automatic, selected, selectedEngine, idioms, manual) {
   const started = performance.now();
   const report = {
     schema: 1, version: /^\d+\.\d+\.\d+(?:-(?:alpha|beta)\.\d+)?$/.test(version) ? version : 'unknown', format: txt ? 'txt' : 'epub',
@@ -54,19 +30,25 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
       gmImage: typeof GM_xmlhttpRequest === 'function' || typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function'
     },
     range: { start: number(range.start), end: number(range.end) },
-    concurrency: { chapters: number(preferences.chapterConcurrency), images: number(preferences.imageConcurrency) },
+    concurrency: { chapters: number(preferences.chapterConcurrency), images: number(preferences.imageConcurrency), peakChapters: 0, peakImages: 0 },
     conversion: { mode: choice(preferences.exportMode, ['default', 'auto', 'override']), automatic: !!automatic,
       preferred: script(preferences.script), engine: engine(preferences.engine), idioms: !!preferences.idioms,
       selected: script(selected), selectedEngine: engine(selectedEngine), selectedIdioms: !!idioms,
+      detection: 'notRun', decision: manual ? 'manual' : automatic ? 'pending' : preferences.exportMode === 'override' ? 'override' : 'default',
       path: 'pending', converted: 0, original: 0, protected: 0 },
     fontMode: txt ? undefined : choice(preferences.fontMode, ['optimize', 'keep', 'skip']),
     counts: { chapters: 0, failedChapters: 0, images: 0, failedImages: 0, glyphFallbacks: 0, recovered: 0 },
-    activity: { hidden: 0, visible: 0, prompts: 0, reuse: 0, wake: 'unsupported' },
+    activity: { hidden: 0, visible: 0, prompts: 0, reuse: 0, wake: 'unsupported', wakeHeldMs: 0, acquisitions: 0, releases: 0 },
     stageMs: {}, reads: { chapters: [0,0,0,0], images: [0,0,0,0] }, dependencies: {},
     handoff: 'notStarted', dropped: 0, details: []
   };
   const { details, conversion, activity } = report;
-  let stage, since = started, prior;
+  let stage, since = started, prior, held;
+  const running = { peakChapters: 0, peakImages: 0 };
+  function wakeTime() {
+    if (held !== undefined) activity.wakeHeldMs += Math.round(performance.now() - held);
+    held = undefined;
+  }
   function transition(next) {
     if (next === stage) return;
     const now = performance.now();
@@ -91,7 +73,7 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
   const close = () => document.removeEventListener('visibilitychange', visibility);
   signal.addEventListener('abort', close, { once: true });
 
-  return { signal, close, event(type, a, b, c, d, e, f) {
+  return { signal, close, generation: diagnosticState().generation, event(type, a, b, c, d, e, f) {
     switch (type) {
       case 'stage': if (!prior) transition(choice(a, stages)); break;
       case 'wait':
@@ -100,8 +82,24 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
         break;
       case 'reuse': activity.reuse++; break;
       case 'visibility': activity[a ? 'hidden' : 'visible']++; break;
-      case 'wake': activity.wake = choice(a, ['requesting', 'held', 'released', 'denied']); break;
-      case 'read': report.reads[a === 'chapter' ? 'chapters' : 'images'][b < 1000 ? 0 : b < 5000 ? 1 : b < 15000 ? 2 : 3]++; break;
+      case 'wake':
+        activity.wake = choice(a, ['requesting', 'held', 'released', 'denied']);
+        if (a === 'held') { activity.acquisitions++; held = performance.now(); }
+        if (a === 'released') { activity.releases++; wakeTime(); }
+        break;
+      case 'beginRead': {
+        const key = a === 'chapter' ? 'peakChapters' : 'peakImages';
+        report.concurrency[key] = Math.max(report.concurrency[key], ++running[key]);
+        break;
+      }
+      case 'read':
+        running[a === 'chapter' ? 'peakChapters' : 'peakImages']--;
+        report.reads[a === 'chapter' ? 'chapters' : 'images'][b < 1000 ? 0 : b < 5000 ? 1 : b < 15000 ? 2 : 3]++;
+        break;
+      case 'detection':
+        conversion.detection = choice(a, ['originalSimplified', 'originalTraditional', 'originalMixed', 'originalMapped', 'originalUnknown']);
+        if (b) conversion.decision = choice(b, ['languageMatch', 'languageMismatch', 'undetermined']);
+        break;
       case 'selection':
         report.range = { start: number(a.start), end: number(a.end), chapters: number(b), extras: number(c) };
         conversion.target = script(d);
@@ -127,7 +125,9 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
         detail('chapter', a, 'failed', { slot: number(b) });
         break;
       case 'request':
-        detail('chapter', a, c ? 'recovered' : 'failed', { slot: number(b), attempts: number(d), http: http(e) });
+        detail('chapter', a, c ? 'recovered' : 'failed', { slot: number(b), attempts: number(d), http: http(e),
+          history: d > 1 && Array.isArray(f) ? f.slice(0, 3).map(code => http(code) ? 'HTTP_' + code :
+            choice(code, ['OK', 'TIMEOUT', 'NETWORK', 'MISSING', 'IDENTITY'])) : undefined });
         break;
       case 'font':
         if (a === 'glyphFallback') report.counts.glyphFallbacks += number(d);
@@ -167,6 +167,7 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
         if (!a) detail('handoff', 'click', 'failed');
         break;
       case 'finish': {
+        wakeTime();
         close();
         report.result = choice(a, ['success', 'partial', 'failed', 'cancelled']);
         report.lastStage = stage;
@@ -182,8 +183,8 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
           report.dropped++;
           json = JSON.stringify(report);
         }
-        latest = json;
         active = undefined;
+        if (new Blob([json]).size <= 524288) return publishReport(json);
       }
     }
   } };
@@ -195,9 +196,9 @@ export function trace(signal, type, ...args) {
   try {
     if (type === 'start') {
       if (diagnosticState().enabled) active = recorder(signal, ...args);
-    } else if (active && active.signal === signal) active.event(type, ...args);
+    } else if (active && active.signal === signal) return active.event(type, ...args);
   } catch {
-    if (active?.signal === signal) clear();
+    if (active?.signal === signal) stop();
   }
 }
 

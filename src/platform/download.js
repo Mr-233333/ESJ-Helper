@@ -26,3 +26,7 @@ export function downloadFile(filename, blob, { signal, onHandoff } = {}) {
   }
   setTimeout(cleanup, 1000);
 }
+
+export function saveDiagnostic(json, kind = 'diagnostics') {
+  downloadFile('ESJ-Helper-' + kind + '-' + Date.now() + '.json', new Blob([json], { type: 'application/json' }));
+}

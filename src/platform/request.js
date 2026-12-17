@@ -84,6 +84,7 @@ async function timedImage(load, headers, signal, limit, budget, manager) {
   arm(manager ? 60000 : 20000);
   signal?.addEventListener('abort', abort, { once: true });
   try {
+    trace(signal, 'beginRead', 'image');
     return await waitWithSignal(load(headers, controller.signal, (ms = 15000) => arm(ms), hard), controller.signal);
   } catch (error) {
     checkAbort(signal);

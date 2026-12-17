@@ -18,6 +18,7 @@ export function keepScreenAwake(signal) {
     if (held) {
       const lock = held;
       held = undefined;
+      trace(signal, 'wake', 'released');
       void release(lock);
     }
   }
