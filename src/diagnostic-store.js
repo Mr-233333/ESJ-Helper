@@ -1,4 +1,4 @@
-import { userscriptStorage } from './preferences.js';
+import { userscriptStorage } from './platform/userscript-storage.js';
 
 // Consent has its own generation. An unrelated preferences save or a delayed
 // report must never restore permission. Only the generation may use site storage.
