@@ -1,5 +1,8 @@
 import { diagnosticState, observeDiagnostics, refreshDiagnostics, switchDiagnostics } from '../diagnostic-store.js';
-import { inspectCache, parsePlan, runCheck } from '../debug-plan.js';
+import { parsePlan } from '../debug/protocol.js';
+import { resume } from '../debug/navigation.js';
+import { execute } from '../debug/runner.js';
+import { inspectCache } from '../debug-plan.js';
 import { saveDiagnostic } from '../platform/download.js';
 import { settingsHash } from './settings-navigation.js';
 
@@ -10,7 +13,7 @@ const labels = {
   resources: ['快取資源', '缓存资源'], operations: ['快取操作', '缓存操作'],
   cc: ['OpenCC 詞庫', 'OpenCC 词库'], c2: ['簡轉繁詞表', '简转繁词表'], br: ['Brotli 字典', 'Brotli 字典'],
   ccHint: ['用於簡繁和慣用語轉換', '用于简繁和惯用语转换'], c2Hint: ['加快簡轉繁引擎啟動', '加快简转繁引擎启动'],
-  brHint: ['瀏覽器不支援原生解碼時，用於解碼 WOFF2 字型', '浏览器不支持原生解码时，用于解码 WOFF2 字体'],
+  brHint: ['用於解碼混淆章節的字型', '用于解码混淆章节的字体'],
   site: ['本站簡繁字表', '本站简繁字表'], siteHint: ['用於預設轉換和原文語言偵測', '用于默认转换和原文语言检测'],
   clear: ['清除快取', '清除缓存'], noClear: ['目前無需清除快取', '当前无需清除缓存'],
   memory: ['記憶體可用', '内存可用'], hit: ['已快取', '已缓存'], missing: ['未快取', '未缓存'],
@@ -35,13 +38,23 @@ const labels = {
   checks: ['本次檢查項目', '本次检查项目'], invalid: ['調試檔案無效', '调试文件无效'], running: ['檢查中', '检查中'],
   'inspect.cache': ['唯讀快取', '只读缓存'], 'check.conversion': ['短句轉換', '短句转换'],
   'inspect.chapter': ['章節類型', '章节类型'], 'check.font': ['字型 Worker 與 Brotli', '字体 Worker 与 Brotli'],
-  pass: ['通過', '通过'], error: ['異常', '异常'], skipped: ['未執行', '未执行'], na: ['不適用', '不适用'],
-  noChapter: ['無章節正文', '无章节正文'], normal: ['普通章節', '普通章节'], mapped: ['混淆章節', '混淆章节'],
-  locked: ['密碼章節', '密码章节'], login: ['需要登入', '需要登录'], restricted: ['存取受限', '访问受限'],
-  uncertain: ['疑似混淆', '疑似混淆'], worker: ['Worker 驗證失敗', 'Worker 验证失败'],
-  timeout: ['逾時', '超时'], matched: ['轉換符合預期', '转换符合预期'], mismatch: ['轉換不符', '转换不符'],
-  dictionary: ['字典解碼通過', '字典解码通过'], inspected: ['已檢查快取狀態', '已检查缓存状态'],
-  result: ['匯出檢查結果', '导出检查结果']
+  'inspect.catalog': ['檢視目錄', '查看目录'], 'select.chapter': ['選擇單章', '选择单章'],
+  'sample.language': ['原文抽樣', '原文抽样'], 'export.configure': ['設定轉換和字型', '设置转换和字体'],
+  'export.start': ['啟動匯出', '启动导出'], 'export.wait': ['等待匯出', '等待导出'], 'export.cancel': ['取消匯出', '取消导出'],
+  'panel.open': ['開啟下載面板', '打开下载面板'], 'panel.observe': ['觀察面板', '观察面板'],
+  'panel.return': ['返回下載設定', '返回下载设置'], 'panel.close': ['關閉面板', '关闭面板'],
+  'artifact.inspect': ['核對成品', '核对成品'], 'artifact.compare': ['比較成品', '比较成品'],
+  'site.book': ['切換作品', '切换作品'], 'site.language': ['切換網站語言', '切换网站语言'], 'site.reload': ['重新整理', '刷新页面'],
+  result: ['匯出調試報告', '导出调试报告'], empty: ['等待執行調試腳本', '等待运行调试脚本'],
+  download: ['下載調試報告', '下载调试报告'], ask: ['調試結束，現在下載報告？', '调试结束，现在下载报告？'],
+  network: ['可能連網讀取章節、圖片和相依資源', '可能联网读取章节、图片和依赖资源'],
+  settings: ['臨時調整匯出選項', '临时调整导出选项'], language: ['切換網站語言，結束時嘗試還原', '切换网站语言，结束时尝试恢复'],
+  book: ['前往同站其他作品', '前往同站其他作品'], reload: ['重新整理後繼續', '刷新后继续'],
+  saveFiles: ['另存包含作品內容的測試檔案', '另存包含作品内容的测试文件'],
+  pass: ['通過', '通过'], observed: ['已觀察', '已观察'], partial: ['部分完成', '部分完成'], na: ['不適用', '不适用'],
+  failedRun: ['調試失敗', '调试失败'], budget: ['已達請求上限', '已达请求上限'], timeout: ['已逾時', '已超时'],
+  revoking: ['正在關閉診斷', '正在关闭诊断'], revoke: ['未能儲存關閉狀態', '未能保存关闭状态'], cleanup: ['舊報告未能清除', '旧报告未能清除'],
+  retryOff: ['重試關閉', '重试关闭'], missingCover: ['缺少封面', '缺少封面'], illustrations: ['張插圖', '张插图']
 };
 
 const label = key => `<span data-tool-label="${key}"></span>`;
@@ -77,15 +90,16 @@ export function mountTools(page, main, showRoute) {
     ${card('operations', `<div class="esj-setting-row"><small>${label('noClear')}</small><button class="btn btn-outline-secondary btn-sm" disabled>${label('clear')}</button></div>`)}
     ${back}</div>
     <div data-view="diagnostics">${card('record',
-      `<label class="esj-setting-row">${caption('toggle', label('scope'))}<input class="esj-setting-switch" type="checkbox" role="switch" data-record></label>` +
+      `<label class="esj-setting-row">${caption('toggle', label('scope'))}<input class="esj-setting-switch" type="checkbox" role="switch" data-record></label>
+      ${button('retryOff', 'data-retry-off hidden')}` +
       row('save', label('saveHint'), button('export', 'data-report disabled')))}
-    ${card('debug', row('file', label('fileHint'), button('import', 'data-import')) +
-      `<input type="file" hidden accept=".json,application/json">
-      <div class="esj-setting-hint" data-check-result role="status" hidden></div>
-      ${button('cancel', 'data-stop hidden')}${button('result', 'data-debug-save hidden')}`)}
+    ${card('debug', row('file', label('fileHint'), button('import', 'data-import') + button('cancel', 'data-stop hidden')) +
+      row('result', '<span data-check-result role="status"></span>', button('export', 'data-debug-save disabled')))}
+    <input type="file" hidden accept=".json,application/json">
     ${back}</div>
     ${warning('record', ['start','privacy','retention'].map(key => '<p>' + label(key) + '</p>').join(''), 'yes')}
-    ${warning('debug', `<p>${label('trust')}</p><p>${label('offline')}</p><strong>${label('checks')}</strong><ul></ul>`, 'execute')}`;
+    ${warning('debug', `<p>${label('trust')}</p><p data-effects></p><strong>${label('checks')}</strong><ul></ul>`, 'execute')}
+    ${warning('finish', `<p>${label('ask')}</p>`, 'download')}`;
   page.append(tools);
   const find = selector => tools.querySelector(selector);
   const toggle = find('[data-record]');
@@ -93,18 +107,25 @@ export function mountTools(page, main, showRoute) {
   const prompt = find('[data-warning=record]');
   let lang = 0, current, cache, reader;
   const text = key => labels[key]?.[lang] ?? labels.unknown[lang];
+  const retryOff = find('[data-retry-off]');
+  retryOff.onclick = () => { void switchDiagnostics(false); };
   function refresh() {
     const state = diagnosticState();
     toggle.checked = state.enabled;
-    find('[data-tool-label=scope]').textContent = text('scope') + (state.local ? ' · ' + text('local') : '');
+    retryOff.hidden = !state.revokeError || state.revokeError === 'revoking';
+    toggle.disabled = !!state.revokeError;
+    find('[data-tool-label=scope]').textContent = state.revokeError ? text(state.revokeError) : text('scope') + (state.local ? ' · ' + text('local') : '');
     find('[data-tool-label=retention]').textContent = text(state.memory ? 'transient' : 'retention');
     save.disabled = !state.latest;
     let hint = text(state.enabled ? 'waiting' : 'saveHint');
     if (state.latest) {
-      const { format, result, counts } = JSON.parse(state.latest);
+      const { format, result, counts, cover } = JSON.parse(state.latest);
       const summary = result === 'cancelled' ? text('cancelled') : result === 'failed' ? text('failure') :
         counts.chapters + ' 章' + (counts.failedChapters ? ' · ' + text('lost') + ' ' + counts.failedChapters + ' 章' : '');
-      hint = format.toUpperCase() + ' · ' + summary;
+      const parts = [format.toUpperCase(), summary];
+      if (cover === 'coverMissing' || cover === 'coverFailed') parts.push(text('missingCover'));
+      if (counts.failedImages) parts.push(text('lost') + ' ' + counts.failedImages + ' ' + text('illustrations'));
+      hint = parts.join(' · ');
     }
     find('[data-tool-label=saveHint]').textContent = hint + (state.enabled && state.memory ? ' · ' + text('temporary') : '');
   }
@@ -140,7 +161,13 @@ export function mountTools(page, main, showRoute) {
     for (const node of tools.querySelectorAll('[data-cache]')) {
       const id = node.dataset.cache;
       const prefix = id === 'br' && cache ? text(cache.native ? 'native' : 'fallback') + ' · 字典' : '';
-      node.textContent = prefix + text(cache?.[id] ?? 'unknown');
+      const value = text(cache?.[id] ?? 'unknown');
+      if (!prefix) node.textContent = value;
+      else {
+        const dictionary = document.createElement('span');
+        dictionary.textContent = '字典' + value;
+        node.replaceChildren(prefix.slice(0, -2), dictionary);
+      }
     }
   }
   const debug = find('[data-warning=debug]');
@@ -148,64 +175,101 @@ export function mountTools(page, main, showRoute) {
   const status = find('[data-check-result]');
   const output = find('[data-debug-save]');
   const stop = find('[data-stop]');
-  let selection, steps, results, message;
+  const choose = find('[data-import]');
+  const finish = find('[data-warning=finish]');
+  finish.querySelector('h2 span').dataset.toolLabel = 'result';
+  const saveDebug = () => {
+    if (!results) return;
+    try { saveDiagnostic(JSON.stringify(results), 'debug'); }
+    catch { status.textContent = text('retry'); }
+  };
+  let selection, inputPlan, results, message, progress, running;
   function render() {
-    find('[data-warning=debug] ul').replaceChildren(...(steps || []).map(step => {
+    const plan = inputPlan?.plan;
+    const names = new Set(plan?.steps.map(step => step.op));
+    find('[data-warning=debug] ul').replaceChildren(...[...names].map(op => {
       const li = document.createElement('li');
-      li.textContent = text(step) + ' · ' + step;
+      const code = document.createElement('code');
+      code.textContent = op;
+      li.append(text(op) + ' · ', code);
       return li;
     }));
-    status.textContent = results ? results.map(item => [item.step, item.status, item.reason].map(text).join(' · ')).join('\n') :
-      message ? text(message) : '';
-    status.hidden = !status.textContent;
-    stop.hidden = message !== 'running';
-    output.hidden = !results;
+    find('[data-effects]').textContent = plan?.flags.length ?
+      plan.flags.map(key => text(key === 'save' ? 'saveFiles' : key)).join('，') + '。' : text('offline');
+    status.textContent = running ? text('running') + ' · ' + progress :
+      message ? text(message) : results ? text(results.result === 'failed' ? 'failedRun' : results.result) +
+        ' · ' + results.counts.pass + ' ' + text('pass') + ' / ' + results.results.length : text('empty');
+    choose.hidden = !!running;
+    stop.hidden = !running;
+    output.disabled = !results || !!running;
   }
   function reset(note) {
-    selection?.abort();
-    selection = steps = results = undefined;
+    selection?.abort('cancelled');
+    selection = inputPlan = undefined;
     message = note;
     file.value = '';
     if (debug.open) debug.close();
+    if (finish.open) finish.close();
     render();
   }
-  find('[data-import]').onclick = () => { reset(); file.click(); };
+  choose.onclick = () => { if (!running) { reset(); file.click(); } };
   file.onchange = async () => {
     const input = file.files[0];
+    if (running) return;
     reset();
     if (!input || current !== 'diagnostics') return;
     const { signal } = selection = new AbortController();
     try {
-      const plan = await parsePlan(input);
+      const parsed = await parsePlan(input);
       if (signal.aborted) return;
-      steps = plan;
+      inputPlan = parsed;
       render();
       debug.showModal();
     } catch { if (!signal.aborted) reset('invalid'); }
   };
-  debug.oncancel = () => reset();
-  stop.onclick = () => reset('cancelled');
-  debug.onsubmit = async event => {
-    event.preventDefault();
-    if (!debug.open || !steps || event.submitter?.value !== 'confirm') return reset();
-    debug.close();
-    const { signal } = selection;
-    const list = [];
-    message = 'running';
+  async function start(parsed) {
+    if (running || current !== 'diagnostics') return;
+    running = selection = new AbortController();
+    inputPlan = message = results = undefined;
+    progress = '';
     render();
     try {
-      for (const step of steps) list.push(await runCheck(step, signal));
-      if (signal.aborted) return;
-      steps = message = undefined;
-      results = list;
+      results = await execute(parsed, running, (index, total) => {
+        progress = index + '/' + total;
+        render();
+      });
+    } catch { message = 'failedRun'; }
+    finally {
+      running = selection = undefined;
       render();
-    } catch { if (!signal.aborted) reset('failed'); }
+    }
+    if (results && parsed.plan.onFinish === 'prompt' && current === 'diagnostics') finish.showModal();
+  }
+  debug.oncancel = () => reset();
+  stop.onclick = () => running?.abort('cancelled');
+  let confirmed;
+  for (const dialog of [debug, finish]) {
+    dialog.querySelector('[value=confirm]').addEventListener('click', event => {
+      if (!event.isTrusted) return event.preventDefault();
+      confirmed = dialog;
+      setTimeout(() => { confirmed = undefined; }, 0);
+    });
+  }
+  debug.onsubmit = event => {
+    event.preventDefault();
+    if (confirmed !== debug || !debug.open || !inputPlan || event.submitter?.value !== 'confirm') return reset();
+    debug.close();
+    void start(inputPlan);
   };
-  output.onclick = () => {
-    if (!results) return;
-    try { saveDiagnostic(JSON.stringify({ schemaVersion: 1, results }), 'debug'); }
-    catch { status.textContent = text('retry'); }
+  output.onclick = saveDebug;
+  finish.onsubmit = event => {
+    event.preventDefault();
+    if (confirmed === finish && finish.open && event.submitter?.value === 'confirm') saveDebug();
+    finish.close();
   };
+  void resume().then(parsed => {
+    if (parsed && !selection && !running) return start(parsed);
+  }).catch(() => {});
   window.addEventListener('pagehide', () => {
     current = undefined;
     reader?.abort();

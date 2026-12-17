@@ -43,6 +43,16 @@ export function restoreSiteLanguage() {
   refreshInterfaceLanguage();
 }
 
+// Use only the native language buttons already bound to this page.
+export function chooseSiteEncoding(value) {
+  if (!['0', '1', '2'].includes(value)) throw Error();
+  const control = siteLanguageControls?.querySelector(`.trans[data-encode="${value}"]`);
+  if (!control || !control.isConnected) throw Error();
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+  click.preventDefault();
+  control.dispatchEvent(click);
+}
+
 export function activeSiteEncoding() {
   return siteLanguageControls?.querySelector('.trans.active[data-encode]')?.dataset.encode;
 }

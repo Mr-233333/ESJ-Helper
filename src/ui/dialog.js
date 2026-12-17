@@ -1,4 +1,5 @@
-import { currentReport, observeDiagnostics, refreshDiagnostics } from '../diagnostic-store.js';
+import { connectPanel } from '../debug/session.js';
+import { readyForDiagnostics, currentReport, observeDiagnostics, refreshDiagnostics } from '../diagnostic-store.js';
 import { saveDiagnostic } from '../platform/download.js';
 import { trace } from '../diagnostics.js';
 import { SCRIPT_VERSION } from '../updates.js';
@@ -33,6 +34,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     titleInput, authorInput, rangeHint, rangePreview, status, elapsed, from, to,
     scriptOption, engineOptions, enginePanel, idiomsOption, originalOption
   } = createDialogView(actions);
+  void refreshDiagnostics();
+  let automation, pendingRun;
   let catalog;
   let bookInfo;
   let titleDraft;
@@ -171,6 +174,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   }
 
   function detectSelectedRange() {
+    if (automation) return;
     const range = readRange();
     if (!range) {
       stopRangeDetection();
@@ -291,7 +295,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     if (dialog.open) return;
     const request = ++previewRequest;
     // The trigger mounts early, but opening still waits for the full chapter list.
-    void refreshDiagnostics();
+    if (!automation) void refreshDiagnostics();
     await siteReady;
     if (previewRequest !== request || dialog.open) return;
     syncInterface();
@@ -324,7 +328,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const original = originalPending ? readOriginalDetail(opening.signal).catch(() => null) : null;
     const saved = await readPreferences();
     if (!dialog.open || opening.signal.aborted) return;
-    preferences = saved;
+    preferences = automation ? { ...saved, exportMode: 'default' } : saved;
     applyConversionOptions(preferences.exportMode === 'override' ? preferences : defaultPreferences);
     fields.disabled = false;
     detectSelectedRange();
@@ -384,7 +388,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     if (needsOpenCC && !originalNotice) setStatus(() => text('loadingOpenCC'));
     else restorePreviewStatus();
     try {
-      const convert = await readSelectedConverter();
+      const convert = await readSelectedConverter(automation?.signal);
       if (!dialog.open || task || request !== previewRequest) return;
       if (titleInput.value !== lastPreviewedTitle) titleDraft = titleInput.value;
       titleInput.value = lastPreviewedTitle = convert ? convert(titleDraft) : titleDraft;
@@ -481,6 +485,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (task || fields.disabled || !catalog.chapters.length) return;
+    const probe = pendingRun;
+    if (automation && !probe) return;
     const titleBefore = titleInput.value;
     const titleWasDefault = titleBefore === lastPreviewedTitle && titleDraft === bookInfo.title;
     const title = (titleBefore === lastPreviewedTitle ? titleDraft : titleBefore).trim();
@@ -495,7 +501,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       return;
     }
 
-    const current = { controller: new AbortController(), delivered: false };
+    const current = { controller: probe?.controller ?? new AbortController(), delivered: false };
     task = current;
     exportBusy(true, scriptOption.value !== 'original' && engineOptions.value === 'opencc');
     const { signal } = current.controller;
@@ -504,13 +510,22 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     const useAutomatic = preferences.exportMode === 'auto' && !manualConversion;
     const counts = { unlocked: 0, lockSkipped: 0, optimized: 0, kept: 0, fontSkipped: 0, invalid: 0 };
     let terminal = 'failed';
-    trace(signal, 'start', SCRIPT_VERSION, txt, range, preferences, useAutomatic, scriptOption.value, engineOptions.value, idiomsOption.checked, manualConversion);
+    if (probe) probe.begin(signal, preferences);
+    else if (await readyForDiagnostics() && !signal.aborted) {
+      trace(signal, 'start', SCRIPT_VERSION, txt, range, preferences, useAutomatic, scriptOption.value, engineOptions.value, idiomsOption.checked, manualConversion);
+    }
+    if (signal.aborted) {
+      task = undefined;
+      exportBusy(false);
+      return;
+    }
     if (!useAutomatic && rangeDetection?.result && rangeDetection.key === rangeKey(range)) trace(signal, 'detection', rangeDetection.result);
     keepScreenAwake(signal);
     const setProgress = (done, total, name = 'chapterProgress') => {
       if (task !== current || signal.aborted || current.delivered) return;
       const newStage = stage !== name;
       if (newStage) trace(signal, 'stage', name);
+      probe?.progress(done, total, name);
       stage = name;
       latestProgress = { done, total, name };
       if (newStage || document.hidden || (total && done === total)) {
@@ -579,10 +594,14 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       setProgress(0, 0, 'preparing');
       const script = scriptOption.value;
       const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? 'txt' : 'epub');
+      if (probe && (selection.length !== 1 || selection[0].url !== probe.entry.url ||
+          script !== probe.config.script || engineOptions.value !== probe.config.engine ||
+          idiomsOption.checked !== probe.config.idioms)) throw Error();
       trace(signal, 'selection', range, chapterCount, extraCount, script, engineOptions.value, idiomsOption.checked);
       if (extraCount) trace(signal, 'extras', selection, catalog.extras);
       const convert = await readSelectedConverter(signal);
       checkAbort(signal);
+      if (probe) probe.convert = convert;
       const originalTitle = titleWasDefault ? titleDraft.trim() : title;
       const exportBook = { title: convert ? convert(originalTitle) : originalTitle, author: authorInput.value.trim(), language: languageCodes[script] };
       const contentsLanguage = !txt && script === 'original'
@@ -593,7 +612,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         : exportBook.language;
       if (typeof contentsLanguage !== 'string') void contentsLanguage.catch(() => {});
       const panel = passwordPanel(dialog, signal, text, ch => catalog.chapters.indexOf(ch) + 1 || selection.indexOf(ch) + 1, beginMotion);
-      const gate = createPasswordGate(signal, panel.prompt, waiting => {
+      const gate = probe ? undefined : createPasswordGate(signal, panel.prompt, waiting => {
         if (signal.aborted) return;
         current.waiting = waiting;
         if (!waiting) panel.hide();
@@ -601,7 +620,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         applyProgress();
       }, counts);
       const info = txt
-        ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts })
+        ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts, deliver: probe?.deliver })
         : await exportEpub(selection, { ...exportBook, source: bookInfo.source }, convert, setProgress, {
           contentsLanguage,
           embedContents: preferences.embedContents,
@@ -610,7 +629,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
           tags: bookInfo.tags,
           runChapterTask,
           imageConcurrency: preferences.imageConcurrency,
-          signal, onHandoff, gate, counts, fontMode: preferences.fontMode
+          signal, onHandoff, gate, counts, deliver: probe?.deliver, fontMode: probe?.config.font ?? preferences.fontMode
         });
       checkAbort(signal);
       finishMotion = beginMotion();
@@ -631,7 +650,9 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       finishMotion ??= beginMotion();
       stopRangeDetection(true, true);
       if (originalOption.dataset.text === 'originalPending') setOriginalLabel('original');
-      bindReport(trace(signal, 'finish', signal.aborted ? 'cancelled' : terminal, counts));
+      const result = signal.aborted ? 'cancelled' : terminal;
+      if (probe) probe.finish(result, counts);
+      else bindReport(trace(signal, 'finish', result, counts));
       current.controller.abort();
       clearProgressFrame();
       tips.stop();
@@ -648,6 +669,66 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       exportBusy(false);
       finishMotion();
       returnDownload.focus({ preventScroll: true });
+    }
+  });
+
+  // The driver can only operate the already mounted controls. A probe is
+  // consumed by one synchronous submit, never by a later user download.
+  const stop = document.createElement('button');
+  stop.type = 'button';
+  stop.className = 'esj-debug-stop';
+  stop.hidden = true;
+  stop.onclick = () => automation?.abort('cancelled');
+  close.before(stop);
+  dialog.addEventListener('cancel', () => automation?.abort('cancelled'));
+  close.addEventListener('click', () => automation?.abort('cancelled'));
+  connectPanel({
+    open(owner) {
+      if (dialog.open || task) throw Error();
+      automation = owner;
+      stop.textContent = locale === 'zh-Hans' ? '停止调试' : '停止調試';
+      stop.hidden = false;
+      trigger.click();
+    },
+    ready: () => dialog.open && !fields.disabled && !originalPending && !originalBlocked && !task,
+    select(entry) {
+      const index = catalog.chapters.findIndex(ch => ch.url === entry.url);
+      if (index < 0 || (catalog.chapters.length === 1 && catalog.extras.length)) throw Error();
+      from.value = to.value = String(index + 1);
+      to.dispatchEvent(new Event('input', { bubbles: true }));
+      if (readRange()?.start !== index + 1 || readRange()?.end !== index + 1) throw Error();
+    },
+    configure(config) {
+      scriptOption.value = config.script;
+      engineOptions.value = config.engine;
+      idiomsOption.checked = config.idioms;
+      scriptOption.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+    start(run) {
+      pendingRun = run;
+      try { form.querySelector('button[value=' + run.format + ']').click(); }
+      finally { pendingRun = undefined; }
+      if (task?.controller !== run.controller) throw Error();
+    },
+    observe() {
+      return { open: dialog.open, ready: dialog.open && !fields.disabled && !task,
+        result: dialog.open && !returnDownload.hidden && !task && progressArea.hasAttribute('data-expanded'),
+        busy: !!task, cancel: !cancelDownload.hidden && !cancelDownload.disabled,
+        progress: track.hasAttribute('aria-valuenow'), tip: tipMotion.hasAttribute('data-expanded'),
+        reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        animations: tipMotion.getAnimations?.({ subtree: true }).length ?? 0 };
+    },
+    cancel() { cancelDownload.click(); },
+    back() { returnDownload.click(); },
+    close(owner) {
+      if (automation !== owner) return;
+      automation = undefined;
+      stop.hidden = true;
+      previewRequest++;
+      cancelCurrentTask();
+      session?.abort();
+      stopRangeDetection();
+      if (dialog.open) dialog.close();
     }
   });
 }

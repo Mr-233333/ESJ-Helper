@@ -1,3 +1,5 @@
+import { charge } from '../debug/session.js';
+
 const wheel = 'packages/91/30/6a07c72c8215ad065bd4dbeb22d40575daba0109d44a18899a0d4e421677/opencc_data-1.4.2-py3-none-any.whl';
 const revision = 'db24a98aed38a16de78cc05ca15cdd8dc2a0d92d';
 const dictionary = revision + '/c/common/dictionary.bin';
@@ -109,6 +111,7 @@ export function downloadData(spec, preferred, job) {
       active.add(controller);
       const timeout = setTimeout(() => controller.abort(), job.foreground ? 5200 : 3600);
       try {
+        charge();
         const bytes = gm ? await managerRequest(send, url, spec.size, controller.signal) :
           await readBinary(await fetch(url, {
             credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: controller.signal

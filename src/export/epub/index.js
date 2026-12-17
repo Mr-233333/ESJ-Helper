@@ -1,4 +1,4 @@
-import { trace, linkImage } from '../../diagnostics.js';
+import { trace, linkImage, measure } from '../../diagnostics.js';
 import { chapterFonts } from './fonts.js';
 import { fetchChapter } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
@@ -27,7 +27,7 @@ function resolveImages({ html, images, css }, imageAssets) {
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, counts = {}, fontMode = 'optimize'
+  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, deliver = downloadFile, counts = {}, fontMode = 'optimize'
 }) {
   const fonts = chapterFonts(fontMode, signal, counts);
   const runImageTask = createTaskPool(() => imageConcurrency);
@@ -55,7 +55,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
       const title = convert ? convert(ch.title) : ch.title;
       try {
         const chapter = await fetchChapter(ch, signal, gate, index + 1);
-        const prepared = await fonts.prepare(chapter, convert, index + 1);
+        const prepared = await measure(signal, 'fontPrepare', () => fonts.prepare(chapter, convert, index + 1));
         parsing = true;
         const parsed = parseChapterContent(chapter, imgCounter, imgMap, prepared.convert, Boolean(prepared.css));
         parsed.images.forEach(im => { im.slot = index + 1; allImages.push(im); });
@@ -87,8 +87,8 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     async function load(im, retry) {
       const budget = im.budget ??= imageBudget();
       try {
-        const image = await downloadImage(im.url, signal, budget);
-        const { blob, extension } = await prepareChapterImage(image, im.url, signal);
+        const image = await measure(signal, 'imageRead', () => downloadImage(im.url, signal, budget));
+        const { blob, extension } = await measure(signal, 'imagePrepare', () => prepareChapterImage(image, im.url, signal));
         im.asset = { id: im.id, href: 'images/' + im.id + '.' + extension,
           type: MIME[extension], data: new Uint8Array(await blob.arrayBuffer()) };
         trace(signal, 'image', im.id, null, budget, im.refs);
@@ -113,7 +113,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
       pending.sort((a, b) => a.budget.retryAt - b.budget.retryAt);
       await runPool(pending, recover, async im => {
         const delay = im.budget.retryAt - Date.now();
-        if (delay > 0) await sleep(delay, signal);
+        if (delay > 0) await measure(signal, 'imageBackoff', () => sleep(delay, signal));
         await runImageTask(() => load(im, true), signal);
       }, () => {}, signal);
     }
@@ -121,7 +121,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     const imageAssets = new Map(imgItems.map(im => [im.id, im]));
 
     setProgress(0, 0, 'cover');
-    const cover = await coverPromise;
+    const cover = await measure(signal, 'coverWait', () => coverPromise);
     trace(signal, 'cover', cover.status);
     setProgress(0, 0, 'packing');
     const checkpoint = createCheckpoint(signal);
@@ -185,7 +185,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
 
     const blob = await zip.generate({ compress: true, signal, onProgress: (done, total) => setProgress(done, total, 'packingProgress') });
     checkAbort(signal);
-    downloadFile(book.title + '.epub', blob, { signal, onHandoff });
+    deliver(book.title + '.epub', blob, { signal, onHandoff });
     return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };
   }
 }

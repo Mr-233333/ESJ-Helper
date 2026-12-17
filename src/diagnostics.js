@@ -1,6 +1,21 @@
 import { diagnosticState, observeDiagnostics, publishReport } from './diagnostic-store.js';
 
 let active;
+const probes = new WeakMap();
+export function beginProbe(signal, ...args) {
+  const record = recorder(signal, ...args);
+  probes.set(signal, record);
+  return (result, counts) => {
+    const data = record.event('finish', result, counts);
+    probes.delete(signal);
+    return data;
+  };
+}
+export async function measure(signal, key, work) {
+  const start = performance.now();
+  try { return await work(); }
+  finally { trace(signal, 'duration', key, performance.now() - start); }
+}
 function stop() { active?.close(); active = undefined; }
 observeDiagnostics(() => {
   if (active && active.generation !== diagnosticState().generation) stop();
@@ -75,6 +90,16 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
 
   return { signal, close, generation: diagnosticState().generation, event(type, a, b, c, d, e, f) {
     switch (type) {
+      case 'duration': {
+        const key = choice(a, ['coverRead', 'coverDecode', 'coverEncode', 'coverBytes', 'coverWait', 'coverBackoff',
+          'imageRead', 'imageDecode', 'imageEncode', 'imagePrepare', 'imageBackoff', 'fontPrepare']);
+        const timings = report.timings ??= {};
+        timings[key] = (timings[key] || 0) + number(Math.round(b));
+        break;
+      }
+      case 'binding':
+        report.binding = { type: choice(a, ['normal', 'mapped', 'uncertain']), families: number(b) };
+        break;
       case 'stage': if (!prior) transition(choice(a, stages)); break;
       case 'wait':
         if (a && !prior) { prior = stage; transition('password'); activity.prompts++; }
@@ -175,6 +200,7 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
         transition();
         for (const name of counts) report.counts[name] = number(b[name]);
         if (a === 'failed' && report.handoff !== 'threw') detail(report.lastStage, 'export', 'failed');
+        if (probes.has(signal)) return report;
         // Keep the terminal summary even if future schema additions grow.
         let json = JSON.stringify(report);
         while (new Blob([json]).size > 524288 && details.length) {
@@ -194,6 +220,7 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
 // download path, including failures during serialization or cancellation.
 export function trace(signal, type, ...args) {
   try {
+    if (probes.has(signal)) return probes.get(signal).event(type, ...args);
     if (type === 'start') {
       if (diagnosticState().enabled) active = recorder(signal, ...args);
     } else if (active && active.signal === signal) return active.event(type, ...args);
@@ -203,7 +230,7 @@ export function trace(signal, type, ...args) {
 }
 
 export function linkImage(signal, image, slot) {
-  if (!active || active.signal !== signal) return;
+  if (!probes.has(signal) && (!active || active.signal !== signal)) return;
   try {
     const refs = image.refs ??= { slots: [], omitted: 0 };
     if (!slot) refs.synopsis = true;

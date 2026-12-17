@@ -7,24 +7,11 @@
 - 只记录真实导出。预览、预取、调试不会覆盖报告。反馈入口只打开 GitHub Issues，不带来源、报告或预填信息。
 - 诊断不增加网络请求，也不上传。只保留固定分类、能力标志、任务相对序号、计数和时长。不写入书章 ID、标题、正文、密码、身份、Cookie、请求头、地址、完整 UA、原始异常、堆栈、DOM、图像或字型数据。序号和组合统计仍可能间接反映阅读范围，分享前请检查。
 
-## 离线检查
+## 主动调试
 
-「缓存管理」只查看当前来源的 OpenCC 词库、简转繁词表、Brotli 字典和本站字表。优先显示内存可用，否则区分已缓存、未缓存、损坏、过期、权限受限或无法确认。浏览器原生解码和字典分开显示。清除按钮暂不可用。
+[调试脚本协议与示例](debug-script.md)说明如何主动检查缓存、操作面板和分析真实生成的文件。v1 四项检查保持离线只读，v2 按确认的操作可能联网。调试有独立的报告，不要求开启普通诊断。
 
-「导入调试脚本」无需启用诊断。选择可信的 UTF-8 JSON 文件，核对项目和顺序后确认。最多 32 KiB，仅接受以下三个字段，steps 可选其中一到四项，不能重复、附带参数或指定外部代码。取消、离开或换文件后需重新选择。
-
-```json
-{"type":"esj-helper-debug-plan","schemaVersion":1,"steps":["inspect.cache","check.conversion","inspect.chapter","check.font"]}
-```
-
-| 接口 | 本机行为 |
-| --- | --- |
-| `inspect.cache` | 检查已知资源，不建库、不升级、不修复或补抓 |
-| `check.conversion` | 用现有 OpenCC 词库核对「軟體與滑鼠」转为「软件与鼠标」 |
-| `inspect.chapter` | 只分类已加载的章节，无正文时不适用，不抓章或解锁 |
-| `check.font` | 在 Worker 中核验内置 Brotli 样本，原生解码不可用时只读已验证字典 |
-
-每项限时 5 秒。结果分通过、异常、未执行和不适用。缺依赖时不会联网。可手动导出独立的检查结果 JSON，内容仅含接口、状态、原因码及所检查的缓存状态。
+开关读取延迟时，任务最多等待 1.8 秒，超时继续导出但不补录。关闭时立即停采。若撤销或清理失败，显示原因与重试关闭入口。本来源会尝试保留拒绝标记，只有成功重试后才能确认持久清理完成。两个存储都不可写时，请在恢复权限后再次核对。摘要分别标出缺章、缺封面和缺插图。
 
 ## 读懂 JSON
 
@@ -40,7 +27,7 @@
 | `result`、`handoff` | success、partial、failed、cancelled。notStarted、returned、threw 分别表示未点击、浏览器下载点击已返回、点击抛错。无法据此确认文件已落盘 |
 | `counts` | chapters 为处理完的章数，含 failedChapters。images 和 failedImages 分列去重后的成功与失败插图。另计解锁、跳过、字体优化、保留、不可用、普通缺字回退次数及恢复事件数。封面独立见 `cover` |
 | `stageMs`、`elapsedMs`、`reads` | 毫秒。按前台任务阶段累计，密码输入等待单列 password。cover 为等待封面阶段，封面可与正文并行。网络读取按小于 1 秒、1 到不足 5 秒、5 到不足 15 秒、至少 15 秒四档计数，图片含封面及分块。并发读耗时不可直接相加 |
-| `activity` | 显示和隐藏切换、密码提示和自动复用次数、屏幕常亮最后观测状态、取得和释放次数及任务内持有毫秒数。请求被拒绝不影响导出 |
+| `timings` | 封面读取、解码、编码、取字节、退避和等待分别计时。插图读取、准备、解码、编码、退避及字体处理按实际调用累计。等待可与处理重叠，准备含解码和编码，不能直接相加，未记录段未知 |\n| `activity` | 显示和隐藏切换、密码提示和自动复用次数、屏幕常亮最后观测状态、取得和释放次数及任务内持有毫秒数。请求被拒绝不影响导出 |
 | `details`、`dropped` | 最多 500 条明细，优先保留最终失败，裁剪数另计。完整 UTF-8 JSON 上限 524288 字节，终态和汇总独立保留 |
 
 `conversion.detection` 为 originalSimplified、originalTraditional、originalMixed、originalMapped、originalUnknown 或 notRun。`decision` 区分语言匹配 languageMatch、语言不匹配 languageMismatch、无法确定单一语言 undetermined、手动 manual、覆盖 override 和默认 default。自动选择完成前终止时可为 pending。以 target 和 path 判断执行结果。

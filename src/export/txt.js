@@ -53,7 +53,7 @@ async function parseText(el, convert, signal) {
   return convert ? convert(text) : text;
 }
 
-export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts } = {}) {
+export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts, deliver = downloadFile } = {}) {
   const head = [book.title,
     ...(book.author ? ['作者：' + book.author] : []),
     '共 ' + realCount + ' 章' + (pinnedCount ? '，附录 ' + pinnedCount + ' 个（图片/公告）' : ''),
@@ -67,6 +67,7 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
       parsing = true;
       const bindings = new Map();
       const state = detectMappedText(chapter, bindings);
+      trace(signal, 'binding', state, bindings.size);
       if (state === 'mapped' || (state === 'uncertain' && (bindings.size || bindings.unresolved))) {
         if (counts) counts.fontSkipped++;
         parsing = false;
@@ -97,6 +98,6 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
     const pause = checkpoint();
     if (pause) await pause;
   }
-  downloadFile(book.title + '.txt', new Blob(body, { type: 'text/plain;charset=utf-8' }), { signal, onHandoff });
+  deliver(book.title + '.txt', new Blob(body, { type: 'text/plain;charset=utf-8' }), { signal, onHandoff });
   return { failedChapters };
 }

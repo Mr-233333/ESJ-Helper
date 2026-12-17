@@ -266,6 +266,7 @@ export function chapterFonts(mode, signal, counts) {
     async prepare(body, convert, index) {
       const bindings = new Map();
       const state = detectMappedText(body, bindings);
+      trace(signal, 'binding', state, bindings.size);
       if (state === 'normal') return { convert };
       if (!bindings.size && !bindings.unresolved) return {}; // marker only
       if (mode === 'skip') {

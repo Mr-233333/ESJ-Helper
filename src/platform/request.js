@@ -1,3 +1,4 @@
+import { charge } from '../debug/session.js';
 import { trace } from '../diagnostics.js';
 import { checkAbort, waitWithSignal } from './abort.js';
 
@@ -27,6 +28,7 @@ export async function readResponse(url, options, timeout, readBody) {
   signal?.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
+    charge();
     const response = await fetch(url, { ...options, signal: controller.signal });
     if (!response.ok) throw Object.assign(new Error('HTTP ' + response.status), { status: response.status, url: response.url, challenge: response.headers?.get('cf-mitigated') === 'challenge' });
     // 保持计时直到正文读完，响应头抵达后正文也可能停住。
@@ -68,6 +70,7 @@ export function imageBudget() {
 async function timedImage(load, headers, signal, limit, budget, manager) {
   checkAbort(signal);
   if (!budget.requests || budget.remaining <= 0) throw imageError('budget');
+  charge();
   budget.requests--;
   if (headers) budget.ranged = true;
   const start = performance.now();

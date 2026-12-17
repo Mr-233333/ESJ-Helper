@@ -252,7 +252,7 @@ const plans = {
 };
 
 async function choose(page, value) {
-  await page.locator('[data-view=diagnostics] input[type=file]').setInputFiles({
+  await page.locator('#esj-helper-settings-page input[type=file]').setInputFiles({
     name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(typeof value === 'string' ? value : JSON.stringify(value))
   });
 }
@@ -342,13 +342,13 @@ export async function checkPlans(page, requests, native) {
   await diagnostic.locator('[value=confirm]').click();
   await page.locator('[data-stop]').click();
   assert(await page.evaluate(() => window.stopped));
-  assert(await page.locator('[data-debug-save]').isHidden());
+  await page.locator('[data-check-result]').filter({ hasText: /已取消/ }).waitFor();
 }
 
 export async function checkPrivate(t, browser) {
   const values = new Map();
   const key = 'esj-helper-last-report';
-  let quota = false;
+  let quota = false, reject, delay = false;
   const { page } = await fixturePage(t, browser, { candidate: true,
     preferences: { exportMode: 'auto', script: 'simplified', engine: 'opencc', idioms: true },
     init: () => {
@@ -371,8 +371,15 @@ export async function checkPrivate(t, browser) {
     }
   });
   const ctx = page.context();
-  await ctx.exposeFunction('readPrivate', id => values.get(id) ?? null);
+  await ctx.exposeFunction('readPrivate', async id => {
+    if (delay && id.endsWith('-consent')) {
+      delay = false;
+      await new Promise(resolve => setTimeout(resolve, 1400));
+    }
+    return values.get(id) ?? null;
+  });
   await ctx.exposeFunction('writePrivate', (id, value) => {
+    if (reject === id || reject === 'both') throw Error('denied');
     if (quota && id === key && value) throw Error('quota');
     values.set(id, value);
   });
@@ -435,4 +442,40 @@ export async function checkPrivate(t, browser) {
   await page.reload();
   await page.waitForFunction(async () => document.querySelector('[data-record]')?.checked && !await window.readPrivate('esj-helper-last-report'));
   assert(await page.locator('[data-report]').isDisabled());
+
+  // A new tab may submit before an async manager returns its consent key.
+  const fresh = await ctx.newPage();
+  delay = true;
+  await fresh.goto(origin + bookPath);
+  await showExport(fresh);
+  await exportField(fresh, '[name=end]').fill('2');
+  await download(fresh, 'txt');
+  const saved = fresh.waitForEvent('download');
+  await exportField(fresh, '[data-save-report]').click();
+  const two = JSON.parse(await readFile(await (await saved).path()));
+  assert.equal(two.counts.chapters, 2);
+  await page.locator('[data-report]:enabled').waitFor();
+  const retry = page.locator('[data-retry-off]');
+  reject = 'both';
+  await page.locator('[data-record]').click();
+  await retry.waitFor();
+  await exportField(fresh, '[data-save-report]').waitFor({ state: 'hidden' });
+  await page.reload();
+  await retry.waitFor();
+  assert(await page.locator('[data-report]').isDisabled());
+  reject = key;
+  await retry.click();
+  await page.locator('[data-tool-label=scope]').filter({ hasText: /未能清除/ }).waitFor();
+  reject = undefined;
+  await retry.click();
+  await page.waitForFunction(() => !localStorage.getItem('esj-helper-diagnostic-consent-revoked'));
+  assert.equal(values.get(key), '');
+  await page.reload();
+  await page.locator('[data-record]:enabled').waitFor();
+  assert(!await page.locator('[data-record]').isChecked() && await page.locator('[data-report]').isDisabled());
+  await fresh.reload();
+  await showExport(fresh);
+  await exportField(fresh, '[name=end]').fill('1');
+  await download(fresh, 'txt');
+  assert(await exportField(fresh, '[data-save-report]').isHidden());
 }

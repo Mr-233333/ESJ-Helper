@@ -10,21 +10,6 @@ import { checkFontSupport } from './export/epub/fonts.js';
 import { inspectChapter } from './site/chapter-status.js';
 import { detectMappedText } from './site/mapped-text.js';
 
-export const checks = ['inspect.cache', 'check.conversion', 'inspect.chapter', 'check.font'];
-
-export async function parsePlan(file) {
-  if (!file || file.size > 32768) throw Error();
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-  const plan = JSON.parse(text);
-  // None of the legal keys or string values contains a colon. Count members
-  // before trusting JSON.parse's last-wins interpretation of duplicate keys.
-  if (plan?.type !== 'esj-helper-debug-plan' || plan.schemaVersion !== 1 ||
-      Object.keys(plan).length !== 3 || text.split(':').length !== 4 ||
-      !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.length > checks.length ||
-      !plan.steps.every(step => checks.includes(step)) || new Set(plan.steps).size !== plan.steps.length) throw Error();
-  return plan.steps;
-}
-
 export async function inspectCache(signal) {
   const [cc, derived, br, native] = await Promise.all([
     inspectData(openccData, signal), inspectRecord(c2.key, c2, signal), inspectData(brotliData, signal), nativeBrotli()

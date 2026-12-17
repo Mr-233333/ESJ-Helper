@@ -92,7 +92,7 @@ function sampleOrder(urls) {
   return Array.from(indices, index => urls[index]);
 }
 
-export async function detectOriginalScript(chapters, runChapterTask, signal, slots = 3) {
+export async function detectOriginalScript(chapters, runChapterTask, signal, slots = 3, stats) {
   checkAbort(signal);
   const samples = sampleCache();
   const candidates = new Set();
@@ -115,6 +115,10 @@ export async function detectOriginalScript(chapters, runChapterTask, signal, slo
     const remaining = urls.filter(url => !samples.mapped.has(url));
     const eligible = url => samples.languages.get(url)?.length >= minimum;
     const known = remaining.filter(eligible);
+    if (stats) {
+      stats.cached = known.length + urls.length - remaining.length;
+      stats.requested = 0;
+    }
     if (known.length) {
       for (const url of sampleOrder(known).slice(0, 3)) valid.push(samples.languages.get(url).script);
     }
@@ -126,6 +130,7 @@ export async function detectOriginalScript(chapters, runChapterTask, signal, slo
         while (order.length && !controller.signal.aborted) {
           const url = order.shift();
           active++;
+          if (stats && !samples.pending.has(url)) stats.requested++;
           const sample = await readSample(samples.pending, url, runChapterTask, tables, controller.signal).catch(() => null);
           active--;
           if (controller.signal.aborted) break;
@@ -147,6 +152,10 @@ export async function detectOriginalScript(chapters, runChapterTask, signal, slo
     abort();
   }
   checkAbort(signal);
+  if (stats) {
+    stats.valid = valid.length;
+    stats.mappedCount = urls.filter(url => samples.mapped.has(url)).length;
+  }
   if (samples.key !== pageContext()) return 'originalUnknown';
   if (complete && urls.every(url => samples.mapped.has(url))) return 'originalMapped';
   if (valid.length < Math.min(2, chapters.length)) return 'originalUnknown';

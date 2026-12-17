@@ -8,6 +8,18 @@ const consent = userscriptStorage(key) ?? {
   write: value => value ? localStorage.setItem(key, value) : localStorage.removeItem(key)
 };
 const store = userscriptStorage('esj-helper-last-report');
+// A local denial can only revoke. It never authorizes capture or contains a report.
+const denial = key + '-revoked';
+let revokeError, reading;
+function denialState() {
+  try { return localStorage.getItem(denial); } catch { return null; }
+}
+function markDenied(reason) {
+  try {
+    if (reason) localStorage.setItem(denial, reason);
+    else localStorage.removeItem(denial);
+  } catch { /* Keep the in-page stop even when both stores fail. */ }
+}
 const day = 86400000;
 const listeners = new Set();
 let generation = '', local = false, memory = !store, latest, timer, channel;
@@ -52,7 +64,7 @@ function remember(ticket) {
   notify();
 }
 export function diagnosticState() {
-  return { enabled: !!generation, generation, local, memory, latest: currentReport(latest) };
+  return { enabled: !!generation, generation, local, memory, revokeError, latest: currentReport(latest) };
 }
 
 function init() {
@@ -64,7 +76,13 @@ function init() {
     channel = new BroadcastChannel(key);
     channel.onmessage = sync;
   } catch { /* Storage events and page activation still work. */ }
-  window.addEventListener('storage', event => { if (event.key === key || !event.key) sync(); });
+  window.addEventListener('storage', event => {
+    if (event.key === denial && event.newValue) {
+      revision++;
+      revokeError = event.newValue === 'cleanup' ? 'cleanup' : 'revoke';
+      reset('');
+    } else if (event.key === key || event.key === denial || !event.key) sync();
+  });
   window.addEventListener('focus', sync);
   window.addEventListener('pagehide', () => {
     away = true;
@@ -80,9 +98,34 @@ async function readConsent() {
   const value = await consent.read();
   return typeof value === 'string' && /^d\d+-\d+$/.test(value) ? value : '';
 }
-export async function refreshDiagnostics() {
+export function refreshDiagnostics() {
   init();
-  if (local || away) return;
+  if (reading) return reading;
+  reading = readState().finally(() => { reading = undefined; });
+  return reading;
+}
+
+// Start reading before the dialog opens. A stalled manager cannot hold the
+// export indefinitely, and a late read must not retroactively start a trace.
+export async function readyForDiagnostics() {
+  if (!reading) return !!generation;
+  let timer;
+  try {
+    return await Promise.race([reading.then(() => !!generation),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), 1800); })]);
+  } finally { clearTimeout(timer); }
+}
+
+async function readState() {
+  if (away) return;
+  const denied = denialState();
+  if (denied) {
+    revokeError = denied === 'cleanup' ? 'cleanup' : 'revoke';
+    reset('');
+    return;
+  }
+  if (local) return;
+  if (revokeError) { revokeError = undefined; notify(); }
   const rev = revision;
   try {
     await serialize(async () => {
@@ -118,11 +161,38 @@ export async function switchDiagnostics(enabled) {
   const rev = ++revision;
   const value = enabled ? 'd' + Date.now() + '-' + Math.floor(Math.random() * 1e12) : '';
   local = false;
+  revokeError = enabled ? undefined : 'revoking';
+  if (!enabled) markDenied('revoke');
   reset(value);
+  if (!enabled) {
+    try {
+      await serialize(async () => {
+        let failure;
+        try {
+          await consent.write('');
+          if (await readConsent()) throw Error();
+        } catch { failure = 'revoke'; }
+        if (store) {
+          try {
+            await store.write('');
+            if (await store.read()) throw Error();
+          } catch { failure ||= 'cleanup'; }
+        }
+        if (rev === revision) {
+          revokeError = failure;
+          markDenied(failure);
+          announce();
+        }
+      });
+    } catch { if (rev === revision) revokeError = 'revoke'; }
+    notify();
+    return;
+  }
   try {
     await serialize(async () => {
       await consent.write(value);
       if (await readConsent() !== value) throw Error();
+      markDenied();
       announce();
       if (store) {
         try { await store.write(''); }
@@ -145,7 +215,7 @@ export function publishReport(json) {
       if (latest !== ticket) return;
       const value = await readConsent();
       if (latest !== ticket) return;
-      if (value !== ticket.generation) return reset(value);
+      if (denialState() || value !== ticket.generation) return reset('');
       const raw = JSON.stringify(ticket);
       // Retire the previous result even if the next write exceeds quota.
       const previous = await store.read();

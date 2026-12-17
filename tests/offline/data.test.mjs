@@ -397,6 +397,8 @@ test('O48 Export diagnostics, offline debug plans and Worker decoding', async t 
     throw Error('Output limit not enforced');
   });
   await checkPlans(page, requests, native);
+  const { checkProtocol } = await import('./debug.mjs');
+  await checkProtocol(t, browser);
 });
 
 test('O49 Auto, override and site reading share the verified resource across fresh documents', async t => {

@@ -119,7 +119,7 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-setting-switch:checked::before { transform: translateX(16px); }
     #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
     #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
-    #${settingsPageId} .esj-tool-rows { display: grid; gap: 14px; }
+    #${settingsPageId} .esj-tool-rows { display: grid; gap: 10px; }
     #${settingsPageId} .esj-tool-rows > * { min-width: 0; }
     #${settingsPageId} .esj-tool-rows strong { font-weight: 700; }
     #${settingsPageId} .esj-more { border-bottom: 1px solid #e1e7ec; padding-bottom: 16px; margin-bottom: 12px; }
@@ -131,6 +131,8 @@ export function mountSettingsPageStyles() {
       cursor: default; opacity: .65; filter: grayscale(1);
     }
     #${settingsPageId} [data-check-result] { white-space: pre-line; margin: 0; }
+    #${settingsPageId} [data-cache] span { display: inline-block; }
+    #${settingsPageId} .esj-warning code { color: #087dab; background: transparent; padding: 0; }
     #${settingsPageId} [data-cache] { text-align: right; max-width: 45%; flex: 0 0 auto; }
     #${settingsPageId} .esj-warning li { overflow-wrap: anywhere; }
     #${settingsPageId} [data-check-result] { overflow-wrap: anywhere; }
