@@ -215,6 +215,7 @@ export function createDialogView(actions) {
         from { background-position: 100% 0; }
         to { background-position: 0% 0; }
       }
+      dialog[data-reduced] .esj-motion { transition:none !important; }
       @media (prefers-reduced-motion: reduce) {
         .esj-motion, .esj-motion[data-expanded] { transition: none; }
         .esj-tip[data-animating] .esj-tip-text { animation: none !important; }

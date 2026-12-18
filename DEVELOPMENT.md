@@ -154,7 +154,7 @@ Alpha.3 → Alpha.4 离线对照使用 Linux Chromium 159，开启减少动态�
 
 ## 开发路线图
 
-[导出诊断](docs/diagnostics.md)由 [diagnostics.js](src/diagnostics.js) 按任务信号隔离。仅在下载对话框真正提交后开始，在 finally 清理信号前记录终态。白名单投影和裁剪集中在记录器中，观察失败不得打断下载。[diagnostic-store.js](src/diagnostic-store.js) 将同意代次与报告分开，按代次拒绝旧任务。结果页持有本次引用，设置页读取最近已结束任务。二级页面见 [settings-tools.js](src/ui/settings-tools.js)。[内置检查](src/debug-plan.js) 只接受固定 JSON 清单，使用只读资源入口和独立中止信号，禁止调用联网加载、缓存修复和 C2 预热路径。主动调试的[协议](docs/debug-script.md)、[注册表](src/debug/protocol.js)与[Schema 构造器](tests/offline/debug-schema.mjs)同步维护。真实下载面板和直接模式共用导出器，调试任务只向自己的交付回调传 Blob。只有私有续跑记录可携带计划，报告只投影白名单结果。[运行器](src/debug/runner.js)在安全点暂停，使用[私有记录](src/debug/navigation.js)校验续跑。[调试蒙版](src/ui/debug-overlay.js)独占模态顶层。章首观测仅按显式请求向目标 EPUB 任务传递回调。
+[导出诊断](docs/diagnostics.md)由 [diagnostics.js](src/diagnostics.js) 按任务信号隔离。仅在下载对话框真正提交后开始，在 finally 清理信号前记录终态。白名单投影和裁剪集中在记录器中，观察失败不得打断下载。[diagnostic-store.js](src/diagnostic-store.js) 将同意代次与报告分开，按代次拒绝旧任务。结果页持有本次引用，设置页读取最近已结束任务。二级页面见 [settings-tools.js](src/ui/settings-tools.js)。[内置检查](src/debug-plan.js) 只接受固定 JSON 清单，使用只读资源入口和独立中止信号，禁止调用联网加载、缓存修复和 C2 预热路径。主动调试的[协议](docs/debug-script.md)、[注册表](src/debug/protocol.js)与[Schema 构造器](tests/offline/debug-schema.mjs)同步维护。真实下载面板和直接模式共用导出器，调试任务只向自己的交付回调传 Blob。只有私有续跑记录可携带计划，报告只投影白名单结果。[运行器](src/debug/runner.js)在结束确认期间冻结总预算并阻止新步骤，独立处理导出超时。使用[私有记录](src/debug/navigation.js)校验续跑。执行记录和站点语言补偿标记分开保存。接口影响等级、预算及允许重试的操作由注册表统一管理。[调试蒙版](src/ui/debug-overlay.js)独占模态顶层。章首观测仅按显式请求向目标 EPUB 任务传递回调。
 
 星星动画和曲线保留在 Demo。连续封面、长漫画等图片排版和缓存清除留待后续评估。
 

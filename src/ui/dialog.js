@@ -79,7 +79,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   const tips = createDownloadTips(tip, () => locale);
   let locale;
   let statusMessage = () => '';
-  const runChapterTask = createTaskPool(() => preferences.chapterConcurrency);
+  const runChapterTask = createTaskPool(() => task?.config?.chapterConcurrency ?? preferences.chapterConcurrency);
   const timer = createElapsedTimer(value => {
     if (elapsed.textContent === value) return;
     elapsed.textContent = value;
@@ -503,7 +503,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       return;
     }
 
-    const current = { controller: probe?.controller ?? new AbortController(), delivered: false };
+    const current = { config: probe?.config, controller: probe?.controller ?? new AbortController(), delivered: false };
     task = current;
     exportBusy(true, scriptOption.value !== 'original' && engineOptions.value === 'opencc');
     const { signal } = current.controller;
@@ -630,7 +630,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
           descriptionSource: bookInfo.descriptionSource,
           tags: bookInfo.tags,
           runChapterTask,
-          imageConcurrency: preferences.imageConcurrency,
+          imageConcurrency: probe?.config.imageConcurrency ?? preferences.imageConcurrency,
           signal, onHandoff, gate, counts, deliver: probe?.deliver, structure: probe?.structure, fontMode: probe?.config.font ?? preferences.fontMode
         });
       checkAbort(signal);
@@ -692,6 +692,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       if (readRange()?.start !== index + 1 || readRange()?.end !== index + entries.length) throw Error();
     },
     configure(config) {
+      dialog.toggleAttribute('data-reduced', config.animation === 'reduced');
       scriptOption.value = config.script;
       engineOptions.value = config.engine;
       idiomsOption.checked = config.idioms;
@@ -708,13 +709,14 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         result: dialog.open && !returnDownload.hidden && !task && progressArea.hasAttribute('data-expanded'),
         busy: !!task, cancel: !cancelDownload.hidden && !cancelDownload.disabled,
         progress: track.hasAttribute('aria-valuenow'), tip: tipMotion.hasAttribute('data-expanded'),
-        reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        reducedMotion: dialog.hasAttribute('data-reduced') || matchMedia('(prefers-reduced-motion: reduce)').matches,
         animations: tipMotion.getAnimations?.({ subtree: true }).length ?? 0 };
     },
     cancel() { cancelDownload.click(); },
     back() { returnDownload.click(); },
     close(owner) {
       if (automation !== owner) return;
+      dialog.removeAttribute('data-reduced');
       automation = undefined;
       previewRequest++;
       cancelCurrentTask();

@@ -1,4 +1,4 @@
-import { checkAbort, waitWithSignal } from './platform/abort.js';
+import { checkAbort } from './platform/abort.js';
 import { nativeBrotli } from './platform/brotli.js';
 import { inspectData } from './platform/data-cache.js';
 import { openccData, brotliData } from './platform/data-sources.js';
@@ -60,17 +60,9 @@ function unavailable(reason) {
 
 export async function runCheck(step, signal) {
   checkAbort(signal);
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  const timer = setTimeout(abort, 5000);
-  signal.addEventListener('abort', abort, { once: true });
-  try {
-    return { step, ...await waitWithSignal(run(step, controller.signal), controller.signal) };
-  } catch {
+  try { return { step, ...await run(step, signal) }; }
+  catch {
     checkAbort(signal);
-    return { step, status: 'error', reason: controller.signal.aborted ? 'timeout' : 'failed' };
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort', abort);
+    return { step, status: 'error', reason: 'failed' };
   }
 }

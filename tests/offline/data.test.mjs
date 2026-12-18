@@ -382,23 +382,27 @@ test('O47 Idle prefetch respects activity, visibility, retry across reload and a
 
 test('O48 Export diagnostics, offline debug plans and Worker decoding', async t => {
   const { checkDiagnostics, checkPrivate, checkPlans } = await import('./diagnostics.mjs');
-  await checkDiagnostics(t, browser);
-  const legacy = createRequire(import.meta.url)('brotli/dec/dictionary.bin.js');
-  assert.deepEqual(brotliDecompressSync(Buffer.from(legacy, 'base64')), await offlineBytes(brotliData));
-  await checkPrivate(t, browser);
-  const { page, requests } = await fixturePage(t, browser, { candidate: true });
-  await page.goto(origin + bookPath);
-  await page.locator('#more-settings').click();
-  await page.locator('[data-open=diagnostics]').click();
-  const native = await page.evaluate(async () => {
-    const { nativeBrotli, nativeDecode, sample } = await import('/__src/platform/brotli.js');
-    if (!await nativeBrotli()) return false;
-    try { await nativeDecode(sample, 9); } catch { return true; }
-    throw Error('Output limit not enforced');
-  });
-  await checkPlans(page, requests, native);
   const { checkProtocol } = await import('./debug.mjs');
-  await checkProtocol(t, browser);
+  // The navigation fixture advances its clock nine seconds. It uses its
+  // own browser context and can run alongside the ordinary download fixture.
+  await Promise.all([checkProtocol(t, browser), diagnostics()]);
+  async function diagnostics() {
+    await checkDiagnostics(t, browser);
+    const legacy = createRequire(import.meta.url)('brotli/dec/dictionary.bin.js');
+    assert.deepEqual(brotliDecompressSync(Buffer.from(legacy, 'base64')), await offlineBytes(brotliData));
+    await checkPrivate(t, browser);
+    const { page, requests } = await fixturePage(t, browser, { candidate: true });
+    await page.goto(origin + bookPath);
+    await page.locator('#more-settings').click();
+    await page.locator('[data-open=diagnostics]').click();
+    const native = await page.evaluate(async () => {
+      const { nativeBrotli, nativeDecode, sample } = await import('/__src/platform/brotli.js');
+      if (!await nativeBrotli()) return false;
+      try { await nativeDecode(sample, 9); } catch { return true; }
+      throw Error('Output limit not enforced');
+    });
+    await checkPlans(page, requests, native);
+  }
 });
 
 test('O49 Auto, override and site reading share the verified resource across fresh documents', async t => {

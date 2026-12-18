@@ -1,3 +1,4 @@
+import { compareVersions } from './version.js';
 import { readResponse, SAMPLE_TIMEOUT } from './platform/request.js';
 
 // Replaced at build time with the @version of the installable script.
@@ -6,19 +7,6 @@ const RELEASE_META_URL = 'https://update.sleazyfork.org/scripts/606727/ESJ-Helpe
 const UPDATE_CACHE_KEY = 'esj-helper-release-check';
 const UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1000;
 const UPDATE_RETRY_INTERVAL = 15 * 60 * 1000;
-
-function compareVersions(a, b) {
-  const parse = value => {
-    const match = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta)\.(\d+))?$/.exec(value);
-    if (!match) throw new Error('Invalid script version');
-    const stage = match[4] === 'alpha' ? 0 : match[4] === 'beta' ? 1 : 2;
-    return [Number(match[1]), Number(match[2]), Number(match[3]), stage, Number(match[5] ?? 0)];
-  };
-  const current = parse(a);
-  const latest = parse(b);
-  const index = current.findIndex((component, i) => component !== latest[i]);
-  return index === -1 ? 0 : Math.sign(current[index] - latest[index]);
-}
 
 function readUpdateCache() {
   try {

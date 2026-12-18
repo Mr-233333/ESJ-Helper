@@ -5,6 +5,7 @@ export function createDownloadMotion(dialog) {
   const options = dialog.querySelector('.esj-options');
   const row = dialog.querySelector('.esj-status-row');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const motionReduced = () => reduced.matches || !!dialog.closest('dialog[data-reduced]');
   const active = () => options.hasAttribute('data-expanded') ? options : row;
   let height, fade, detail;
   const layers = new Set();
@@ -50,7 +51,7 @@ export function createDownloadMotion(dialog) {
   }
 
   function begin(message) {
-    if (!dialog.open || document.hidden || reduced.matches || !body.animate) return () => {};
+    if (!dialog.open || document.hidden || motionReduced() || !body.animate) return () => {};
     const from = body.getBoundingClientRect().height;
     stopRegions();
     const previous = active();
@@ -88,7 +89,7 @@ export function createDownloadMotion(dialog) {
     for (const stop of regions.values()) stop();
   }
   function change(node, update, message) {
-    if (!dialog.open || document.hidden || reduced.matches || !node.animate || active() !== options || body.hasAttribute('data-moving')) {
+    if (!dialog.open || document.hidden || motionReduced() || !node.animate || active() !== options || body.hasAttribute('data-moving')) {
       update();
       return;
     }

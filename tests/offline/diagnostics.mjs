@@ -136,6 +136,8 @@ export async function checkDiagnostics(t, browser) {
   assert.equal(multi.conversion.protected, 1);
   assert.equal(multi.conversion.converted, 2);
   assert(['cached', 'memory'].includes(multi.dependencies.opencc.state));
+  assert(multi.summary.first && multi.summary.slowest);
+  assert.equal(multi.summary.recovered, multi.counts.recovered);
   assert.equal(multi.counts.failedImages, 1);
   assert.equal(multi.counts.failedChapters, 4);
   assert.equal(multi.counts.lockSkipped, 1);
@@ -315,11 +317,13 @@ export async function checkPlans(page, requests, native) {
   for (const invalid of [plans.invalid, plans.duplicate, { ...plans.cache, url: 'private' }, plan([]), plan([{ id: all[0] }]),
     'alert(1)', ' '.repeat(32769), JSON.stringify(plans.cache).replace('{', '{"schemaVersion":1,')]) {
     await choose(page, invalid);
-    await page.locator('[data-check-result]').filter({ hasText: /無效/ }).waitFor();
+    const hasText = invalid === plans.invalid || typeof invalid.steps?.[0] === 'object' ? /未知/ :
+      typeof invalid === 'string' && invalid.length > 32768 ? /超限/ : /無效/;
+    await page.locator('[data-check-result]').filter({ hasText }).waitFor();
     assert(!await diagnostic.isVisible());
   }
   await choose(page, plans.all);
-  await diagnostic.locator('button').first().click();
+  await diagnostic.locator('form button').first().click();
   assert.deepEqual(await page.evaluate(() => effects), { reads: 0, writes: 0, workers: 0 });
   assert.equal((await runPlan(page, 'conversion'))[0].status, 'skipped');
   assert.equal((await runPlan(page, 'cache'))[0].cache.cc, 'missing');
@@ -345,9 +349,6 @@ export async function checkPlans(page, requests, native) {
   assert.equal([...requests].filter(([key]) => key.includes('pythonhosted') || key.includes('jsdelivr')).reduce((n, [, count]) => n + count, 0), 2);
   assert.deepEqual(await page.evaluate(() => [effects.writes, fixtureImageRequests.length]), [0, 0]);
   await page.evaluate(() => {
-    // A pending Worker reaches its independent step deadline before pause.
-    const timer = window.setTimeout;
-    window.setTimeout = (fn, ms, ...args) => timer(fn, ms === 5000 ? 700 : ms, ...args);
     window.Worker = class { postMessage() {} terminate() { window.stopped = true; } };
   });
   await choose(page, plan(['check.font','inspect.cache']));

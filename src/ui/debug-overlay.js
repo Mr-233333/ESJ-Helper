@@ -53,9 +53,9 @@ export function debugOverlay(controller, total, text) {
   const get = selector => root.querySelector(selector);
   const dialog = get('dialog'), pause = get('[data-pause]'), stop = get('[data-stop]');
   const caption = get('button span'), status = get('header');
-  let requested = false, release, fade, slide, completed = 0, current;
+  let requested = false, waiting, release, notify, fade, slide, completed = 0, current;
   function translate() {
-    status.textContent = text(release ? 'paused' : requested ? 'pausing' : 'active');
+    status.textContent = text(requested ? 'paused' : 'active');
     caption.textContent = text(release ? 'continue' : 'pause');
     stop.textContent = text('stop');
     get('footer span').textContent = text('locked');
@@ -79,17 +79,22 @@ export function debugOverlay(controller, total, text) {
   }
   pause.onclick = () => {
     if (release) {
+      notify?.(false);
       release();
       release = undefined;
       requested = false;
       change(false);
     } else {
       requested = true;
-      status.textContent = text('pausing');
-      pause.disabled = true;
+      waiting = new Promise(resolve => { release = resolve; });
+      notify?.(true);
+      change(true);
     }
   };
-  stop.onclick = () => controller.abort('cancelled');
+  stop.onclick = () => {
+    pause.disabled = stop.disabled = true;
+    controller.abort('cancelled');
+  };
   dialog.oncancel = event => { event.preventDefault(); if (!requested) pause.click(); };
   const block = event => {
     if (event.type === 'keydown' && ['Tab','Enter',' ','Escape'].includes(event.key)) return;
@@ -102,7 +107,8 @@ export function debugOverlay(controller, total, text) {
   return {
     translate,
     pausing: () => requested,
-    pause: () => new Promise(resolve => { release = resolve; change(true); }),
+    pause: () => waiting,
+    onPause(fn) { notify = fn; },
     update(done, op) {
       completed = done;
       current = op;

@@ -1,8 +1,8 @@
 import { userscriptStorage } from '../platform/userscript-storage.js';
 import { activeSiteEncoding, chooseSiteEncoding } from '../site/language.js';
 import { collectChapters } from '../site/catalog.js';
-import { settingsHash } from '../ui/settings-navigation.js';
-import { compile } from './protocol.js';
+import { sleep } from '../platform/request.js';
+import { compile, limits } from './protocol.js';
 import { panel } from './session.js';
 import { SCRIPT_VERSION } from '../updates.js';
 
@@ -11,7 +11,7 @@ const setting = 'esj-helper-debug-enabled';
 const privateState = userscriptStorage(key);
 const preference = userscriptStorage(setting);
 const latest = userscriptStorage('esj-helper-debug-report');
-const hash = settingsHash + '-diagnostics';
+const recovery = userscriptStorage('esj-helper-debug-language');
 const encodings = { original: '0', simplified: '1', traditional: '2' };
 const random = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 const page = () => location.pathname + location.search;
@@ -54,7 +54,7 @@ export async function switchDebug(value) {
     if (!value) {
       memory = undefined;
       try { sessionStorage.removeItem(key); } catch { /* private state is authoritative */ }
-      await Promise.all([privateState?.write(''), latest?.write('')]);
+      await Promise.all([privateState?.write(''), latest?.write(''), recovery?.write('')]);
     }
   });
 }
@@ -112,22 +112,26 @@ export function languageTarget(state, value) {
   return to;
 }
 export function navigate(pending) {
-  if (pending.op === 'site.book') location.replace(pending.path + hash);
+  if (pending.op === 'site.book') location.replace(pending.path);
   else if (pending.op === 'site.reload') location.reload();
   else chooseSiteEncoding(pending.language);
 }
 
 // Save before dispatch. Pending operations have not advanced the cursor.
 // An ordinary checkpoint is never an authorization to start automatically.
-export async function checkpoint(state, safe, pending) {
+export async function checkpoint(state, safe, pending, late) {
   return locked(async () => {
     if (!await enabled()) throw Error();
     const existing = JSON.parse(await privateState.read() || 'null');
     if (existing && existing.nonce !== state.nonce && existing.expires > Date.now()) throw Error();
     state.nonce ??= random();
+    state.owner ??= state.nonce;
     if (!unlock && !await claim(state.nonce)) throw Error();
-    const ticket = JSON.stringify({ state, safe, pending, from: page(), origin: location.origin,
-      nonce: state.nonce, version: SCRIPT_VERSION, expires: pending ? Date.now() + 45000 : state.started + 240000 });
+    const { totalMs } = state.limits;
+    const navigationMs = pending && pending.op !== 'site.language' ? pending.ms : state.limits.navigationMs;
+    const expires = Math.min(state.started + totalMs, pending ? Date.now() + navigationMs + 30000 : Infinity);
+    const ticket = JSON.stringify({ state, safe, pending, late, from: page(), origin: location.origin,
+      nonce: state.nonce, version: SCRIPT_VERSION, expires });
     await privateState.write(ticket);
     if (await privateState.read() !== ticket) throw Error();
     sessionStorage.setItem(key, state.nonce);
@@ -155,34 +159,91 @@ export async function resume() {
   return locked(async () => {
     const ticket = JSON.parse(await privateState.read() || 'null');
     if (ticket?.nonce !== nonce || ticket.origin !== location.origin) return;
-    const { state, pending, from, expires, version } = ticket;
+    const { state, pending, late, from, expires, version } = ticket;
     if (!state || state.nonce !== nonce || !await claim(nonce)) return;
     release();
     const plan = compile(state.raw);
     plan.recovery = true;
+    const { totalMs, maxRequests } = state.limits = plan.budget;
     const step = plan.steps[state.next];
     const path = pending?.op === 'site.book' ? target(step?.args.id) : from;
     const nav = performance.getEntriesByType('navigation')[0]?.type;
-    const language = pending?.finish || step?.args.value === 'restore' ? state.original : encodings[step?.args.value];
+    const navigationMs = pending && pending.op !== 'site.language' ? step?.ms : plan.budget.navigationMs;
+    const language = step?.args.value === 'restore' ? state.original : encodings[step?.args.value];
+    const delayed = !pending && late && ticket.safe && nav === 'reload' &&
+      late.language === state.applied && late.until >= Date.now() &&
+      plan.steps[late.index]?.op === 'site.language' && step?.readOnly;
     let issue;
     if (version !== SCRIPT_VERSION || Date.now() >= expires || state.started > Date.now() ||
-        Date.now() - state.started >= 240000 || state.next !== state.report.results.length ||
-        state.report.requests > 96 || !state.report.results.every((r, i) => r.step === plan.steps[i]?.op) ||
+        Date.now() - state.started >= totalMs || state.next !== state.report.results.length ||
+        state.report.requests > maxRequests || !state.report.results.every((r, i) => r.step === plan.steps[i]?.op) ||
         !Number.isInteger(state.next) || state.next > plan.steps.length ||
-        path !== page() || location.hash !== hash || (pending && (!detailId() || pending.path !== path ||
-        expires > Date.now() + 45000 || pending.index !== state.next ||
-        (pending.finish ? pending.op !== 'site.language' : step?.op !== pending.op) ||
+        path !== page() || (pending && (!detailId() || pending.path !== path ||
+        expires > Date.now() + navigationMs + 30000 || pending.index !== state.next ||
+        step?.op !== pending.op || step.ms !== pending.ms ||
         (pending.op === 'site.language' && (!language || pending.language !== language)) ||
         (pending.op === 'site.book' ? nav !== 'navigate' : nav !== 'reload')))) {
       issue = 'navigation';
     } else if ((pending?.language || state.applied) && activeSiteEncoding() !== (pending?.language || state.applied)) {
       issue = 'languageError';
     } else if (!pending && (!ticket.safe || nav !== 'reload')) issue = 'interrupted';
-    else if (!pending?.finish) issue = pageIssue(plan, pending ? state.next + 1 : state.next);
+    else issue = pageIssue(plan, pending ? state.next + 1 : state.next);
     await privateState.write('');
     if (await privateState.read()) throw Error();
     sessionStorage.removeItem(key);
     delete state.nonce;
-    return { state, plan, pending, issue, ask: !pending };
+    return { state, plan, pending, issue, ask: !pending && !delayed, delayed: !!delayed };
   });
+}
+
+// This record cannot dispatch a plan. A restoring marker is written before
+// clicking, so a reload can verify the result but cannot click a second time.
+export async function markLanguage(state, applied) {
+  const restoring = applied === state.original;
+  const marker = JSON.stringify({ origin: location.origin, owner: state.owner, original: state.original,
+    applied: restoring ? state.applied : applied, restoring });
+  await recovery.write(marker);
+  if (await recovery.read() !== marker) throw Error();
+}
+
+export async function reconcileLanguage(state, returning = false) {
+  if (!recovery) return;
+  const record = JSON.parse(await recovery.read() || 'null');
+  if (!record || record.origin !== location.origin || (state && state.owner !== record.owner)) return;
+  if (!state) {
+    const ticket = JSON.parse(await privateState.read() || 'null');
+    if (ticket?.state?.owner === record.owner) {
+      if (navigator.locks?.request) {
+        if (!await claim(ticket.nonce)) return;
+        release();
+      } else if (ticket.expires > Date.now()) return;
+      // An abandoned session may restore the language, never execute steps.
+      if (await privateState.read() !== JSON.stringify(ticket)) return;
+      await privateState.write('');
+    }
+  }
+  const active = activeSiteEncoding();
+  if (!['0','1','2'].includes(active)) return { status: 'failed', returning: record.returning };
+  let status;
+  if (active === record.original) status = 'restored';
+  else if (active !== record.applied) status = 'userChanged';
+  else if (record.restoring) status = 'failed';
+  else {
+    const next = JSON.stringify({ ...record, restoring: true, returning, prompt: state?.raw?.onFinish === 'prompt' });
+    await recovery.write(next);
+    if (await recovery.read() !== next) return { status: 'failed' };
+    try {
+      if (activeSiteEncoding() !== record.applied) status = 'userChanged';
+      else {
+        chooseSiteEncoding(record.original);
+        const end = Date.now() + (state?.limits?.languageMs ?? limits.languageMs[0]);
+        while (activeSiteEncoding() !== record.original && Date.now() < end) await sleep(40);
+        await sleep(1000);
+        status = activeSiteEncoding() === record.original ? 'restored' : 'failed';
+      }
+    } catch { status = 'failed'; }
+  }
+  const current = JSON.parse(await recovery.read() || 'null');
+  if (current?.owner === record.owner) await recovery.write('');
+  return { status, returning: record.returning, prompt: record.prompt };
 }

@@ -156,6 +156,30 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-warning h2 { font-size: 20px; font-weight:600; margin: 0; text-align: center; }
     #${settingsPageId} .esj-warning p { text-indent:0; text-align:left; font-size:15px; line-height:inherit; margin:0 0 12px; }
     #${settingsPageId} .esj-warning li { list-style: disc; }
+    #${settingsPageId} [data-warning=debug][open] {
+      display:flex; flex-direction:column; max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px); overflow:hidden;
+    }
+    #${settingsPageId} [data-warning=debug] .card-body { display:flex; flex-direction:column; min-height:0; }
+    #${settingsPageId} [data-warning=debug] form { flex:none; }
+    #${settingsPageId} [data-author] {
+      border-radius:10px; padding:10px 12px; background:#f2f4f5; margin-bottom:12px;
+      text-align:left; font-style:normal; white-space:normal; overflow-wrap:anywhere;
+      max-height:24vh; overflow:auto; flex-shrink:1;
+    }
+    #${settingsPageId} [data-author] strong { font-weight:600; }
+    #${settingsPageId} [data-author] :is(small,[data-version]) { opacity:.75; font-size:13px; }
+    #${settingsPageId} [data-fold] { color:inherit; font:inherit; font-weight:600; cursor:pointer; text-align:left; padding:0; background:none; border:0; }
+    #${settingsPageId} [data-fold]::after { content:"▸"; float:right; }
+    #${settingsPageId} [data-fold][aria-expanded=true]::after { content:"▾"; }
+    #${settingsPageId} #esj-interfaces { overflow-y:auto; overscroll-behavior:contain; margin:4px 0 0; padding-left:20px; min-height:0; }
+    #${settingsPageId} #esj-interfaces [data-high], #${settingsPageId} #esj-interfaces [data-high] code { font-weight:700; }
+    #${settingsPageId} [data-fold][aria-expanded=false] + ul > :not([data-high]) { display:none; }
+    @media (prefers-color-scheme:dark) { #${settingsPageId} [data-author] { background:#ffffff16; } }
+    @media (max-height:430px) {
+      #${settingsPageId} [data-warning=debug] :is(.card-header,.card-body) { padding:6px 12px; }
+      #${settingsPageId} [data-warning=debug] :is(form,p,[data-author]) { margin:4px 0; }
+      #${settingsPageId} [data-warning=debug] { line-height:1.3; }
+    }
     .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
     .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
   `;

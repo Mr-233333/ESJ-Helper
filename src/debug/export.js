@@ -48,6 +48,7 @@ export function startExport(mode, args, entries, config, book, inspect) {
         const data = end(result, counts);
         run.result = result;
         run.observed = { mode, format, result, font: config.font, script: config.script, engine: config.engine,
+          animation: config.animation ?? 'system', summary: data.summary, elapsedMs: data.elapsedMs,
           idioms: config.idioms, bytes: run.blob?.size || 0, progress, regressed: !!run.regressed, ui: tip,
           binding: data.binding, counts: data.counts, dependencies: data.dependencies, cover: data.cover,
           concurrency: data.concurrency, timings: data.timings, stageMs: data.stageMs, activity: data.activity,
@@ -64,7 +65,7 @@ async function direct(run, book) {
   const { entries, format, config, controller, deliver } = run;
   const { signal } = controller;
   const counts = { optimized: 0, kept: 0, fontSkipped: 0, invalid: 0 };
-  const runChapterTask = createTaskPool(() => 1);
+  const runChapterTask = createTaskPool(() => config.chapterConcurrency ?? 1);
   const progress = (done, total, stage = 'chapterProgress') => {
     trace(signal, 'stage', stage);
     run.progress(done, total, stage);
@@ -78,7 +79,7 @@ async function direct(run, book) {
     const info = { ...book, title: convert ? convert(book.title) : book.title,
       language: config.script === 'original' ? 'zh' : config.script === 'simplified' ? 'zh-Hans' : 'zh-Hant' };
     const options = { signal, counts, deliver, structure: run.structure, runChapterTask, fontMode: config.font,
-      imageConcurrency: 1, contentsLanguage: info.language, embedContents: true, tags: book.tags };
+      imageConcurrency: config.imageConcurrency ?? 1, contentsLanguage: info.language, embedContents: true, tags: book.tags };
     const outcome = format === 'txt'
       ? await exportTxt(entries, info, entries.length, 0, convert, progress, runChapterTask, options)
       : await exportEpub(entries, info, convert, progress, options);

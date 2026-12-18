@@ -59,6 +59,7 @@ export function createDownloadTips(row, readLocale) {
   const measure = row.querySelector('.esj-tip-measure');
   const star = row.querySelector('svg');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const motionReduced = () => reducedMotion.matches || !!row.closest('dialog[data-reduced]');
   const canShimmer = CSS.supports('background-clip', 'text') || CSS.supports('-webkit-background-clip', 'text');
   const effects = new Set();
   let index;
@@ -122,13 +123,13 @@ export function createDownloadTips(row, readLocale) {
 
   function scheduleRotation() {
     clearTimeout(timeout);
-    if (showing && !document.hidden && (reducedMotion.matches || !canShimmer)) timeout = setTimeout(rotate, 6000);
+    if (showing && !document.hidden && (motionReduced() || !canShimmer)) timeout = setTimeout(rotate, 6000);
   }
 
   async function rotate() {
     if (!showing || document.hidden || rotation) return;
     const next = choose();
-    if (reducedMotion.matches || !label.animate) {
+    if (motionReduced() || !label.animate) {
       placeStar(showMessage(next));
       scheduleRotation();
       return;
@@ -187,7 +188,7 @@ export function createDownloadTips(row, readLocale) {
 
   function syncMotion() {
     cycles = 0;
-    row.toggleAttribute('data-animating', showing && !document.hidden && !reducedMotion.matches);
+    row.toggleAttribute('data-animating', showing && !document.hidden && !motionReduced());
     if (showing && !document.hidden) render();
     else {
       cancelRotation();

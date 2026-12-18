@@ -1,9 +1,9 @@
 import { diagnosticState, observeDiagnostics, refreshDiagnostics, switchDiagnostics } from '../diagnostic-store.js';
 import { parsePlan } from '../debug/protocol.js';
-import { enabled, lastDebug, switchDebug, preflight, resume, complete } from '../debug/navigation.js';
+import { enabled, lastDebug, switchDebug, preflight, resume, complete, reconcileLanguage } from '../debug/navigation.js';
 import { debugOverlay } from './debug-overlay.js';
 import { whenSiteReady } from '../site/startup.js';
-import { execute, interrupted } from '../debug/runner.js';
+import { execute, interrupted, recordRestore } from '../debug/runner.js';
 import { inspectCache } from '../debug-plan.js';
 import { saveDiagnostic } from '../platform/download.js';
 import { settingsHash } from './settings-navigation.js';
@@ -44,8 +44,8 @@ const labels = {
     'ESJ Helper 仅允许调用预设接口，不执行外部代码，不自动上传调试报告。请核实脚本用途，自行承担运行第三方脚本的风险。'],
   'artifact.structure': ['比較章首結構','比较章首结构'], structure: ['讀取章首節點特徵與清理原因','读取章首节点特征和清理原因'],
   'panel.wait': ['等待面板狀態','等待面板状态'], 'wait.delay': ['短暫等待','短暂等待'],
-  active: ['調試執行中','调试运行中'], pause: ['暫停調試','暂停调试'], pausing: ['正在暫停…','正在暂停…'],
-  paused: ['調試已暫停','调试已暂停'], continue: ['繼續調試','继续调试'], stop: ['終止調試','终止调试'],
+  active: ['調試執行中','调试运行中'], pause: ['結束調試','结束调试'],
+  paused: ['等待確認','等待确认'], continue: ['繼續調試','继续调试'], stop: ['確認結束','确认结束'],
   progress: ['調試進度','调试进度'], locked: ['頁面互動已鎖定','页面交互已锁定'],
   skipped: ['跳過','跳过'], error: ['失敗','失败'], interrupted: ['調試中斷，請先儲存部分報告','调试中断，请先保存部分报告'],
   recover: ['頁面意外重新整理，是否從已記錄的安全步驟繼續？','页面意外刷新，是否从已记录的安全步骤继续？'],
@@ -57,9 +57,14 @@ const labels = {
   navigation: ['跳轉或續跑驗證失敗，請確認頁面及網站語言','跳转或续跑校验失败，请确认页面及网站语言'],
   languageError: ['切換或還原未確認，請手動核對網站語言','切换或还原未确认，请手动核对网站语言'],
   missingTarget: ['目錄中未找到目標範圍','目录中未找到目标范围'], assertion: ['斷言未通過','断言未通过'],
-  offline: ['本次只在本機執行所列的內建檢查，不執行外部程式碼，不連網，也不會修改快取。',
-    '本次只在本机运行所列的内置检查，不执行外部代码，不联网，也不会修改缓存。'],
-  checks: ['本次檢查項目', '本次检查项目'], invalid: ['調試檔案無效', '调试文件无效'], running: ['檢查中', '检查中'],
+  offline: ['僅在本機執行內建檢查。','仅在本机运行内置检查。'],
+  source: ['腳本作者提供','脚本作者提供'], interfaces: ['可能呼叫的介面','可能调用的接口'],
+  effects: ['請確認調試腳本來源可信。執行期間可能存取站內資源、調整相關設定並產生網路流量。',
+    '请确认调试脚本来源可信。运行期间可能访问站内资源、调整相关设置并产生网络流量。'],
+  minimum: ['最低版本','最低版本'], invalid: ['調試檔案格式無效','调试文件格式无效'],
+  oldVersion: ['ESJ Helper 版本過低，請先更新','ESJ Helper 版本过低，请先更新'],
+  unknownOp: ['未知的調試介面','未知的调试接口'], bounds: ['調試參數超出範圍','调试参数越界'],
+  limit: ['調試預算超限','调试预算超限'],
   'inspect.cache': ['唯讀快取', '只读缓存'], 'check.conversion': ['短句轉換', '短句转换'],
   'inspect.chapter': ['章節類型', '章节类型'], 'check.font': ['字型 Worker 與 Brotli', '字体 Worker 与 Brotli'],
   'inspect.catalog': ['檢視目錄', '查看目录'], 'select.chapter': ['選擇章節', '选择章节'],
@@ -71,9 +76,6 @@ const labels = {
   'site.book': ['切換作品', '切换作品'], 'site.language': ['切換網站語言', '切换网站语言'], 'site.reload': ['重新整理', '刷新页面'],
   result: ['匯出調試報告', '导出调试报告'], empty: ['等待執行調試腳本', '等待运行调试脚本'],
   download: ['下載調試報告', '下载调试报告'], ask: ['調試結束，現在下載報告？', '调试结束，现在下载报告？'],
-  network: ['可能連網讀取章節、圖片和相依資源', '可能联网读取章节、图片和依赖资源'],
-  settings: ['臨時調整匯出選項', '临时调整导出选项'], language: ['切換網站語言，結束時嘗試還原', '切换网站语言，结束时尝试恢复'],
-  book: ['前往同站其他作品', '前往同站其他作品'], reload: ['重新整理後繼續', '刷新后继续'],
   saveFiles: ['另存包含作品內容的測試檔案', '另存包含作品内容的测试文件'],
   pass: ['通過', '通过'], observed: ['已觀察', '已观察'], partial: ['部分完成', '部分完成'], na: ['不適用', '不适用'],
   failedRun: ['調試失敗', '调试失败'], budget: ['已達請求上限', '已达请求上限'], timeout: ['已逾時', '已超时'],
@@ -104,7 +106,8 @@ export function mountTools(page, main, showRoute) {
     `<button class="esj-setting-row" type="button" data-open="${name}">
       ${caption(name, label(name + 'Hint'))}<span aria-hidden="true">›</span></button>`).join('')}
     <a class="esj-setting-row" data-open="feedback" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"
-      href="https://github.com/Mr-233333/ESJ-Helper/issues">${caption('feedback', label('feedbackHint'))}<span aria-hidden="true">›</span></a></div>`);
+      href="https://github.com/Mr-233333/ESJ-Helper/issues">${caption('feedback', label('feedbackHint'))}<svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 4H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-5M11 2h7v7M18 2l-9 9"/></svg></a></div>`);
   const tools = document.createElement('div');
   tools.className = main.className;
   tools.hidden = true;
@@ -124,7 +127,11 @@ export function mountTools(page, main, showRoute) {
     ${back}</div>
     ${warning('record', `<p>${label('start')}</p><p><b>${label('privacy')}</b>${label('share')}</p><p>${label('retention')}</p>`, 'yes')}
     ${warning('enable', `<p>${label('intro')}</p><p><b>${label('trust')}</b>${label('risk')}</p>`, 'yes')}
-    ${warning('debug', `<p data-effects></p><ul></ul>`, 'execute')}
+    ${warning('debug', `<section data-author hidden>
+      <small>${label('source')}</small><div><strong></strong> <span data-version></span></div>
+      <div data-description></div><small data-min></small></section>
+      <p data-effects></p><button data-fold type="button" aria-controls="esj-interfaces"></button>
+      <ul id="esj-interfaces"></ul>`, 'execute')}
     ${warning('recover', `<p>${label('recover')}</p>`, 'continue')}
     ${warning('finish', `<p>${label('ask')}</p>`, 'download')}`;
   page.append(tools);
@@ -200,6 +207,13 @@ export function mountTools(page, main, showRoute) {
   }
   const debug = find('[data-warning=debug]');
   const file = find('input[type=file]');
+  const list = find('#esj-interfaces');
+  const fold = find('[data-fold]');
+  function expand(open) {
+    fold.setAttribute('aria-expanded', String(open));
+    list.scrollTop = 0;
+  }
+  fold.onclick = () => expand(fold.getAttribute('aria-expanded') !== 'true');
   const status = find('[data-check-result]');
   const output = find('[data-debug-save]');
   const on = find('[data-enable]');
@@ -219,16 +233,25 @@ export function mountTools(page, main, showRoute) {
   let selection, inputPlan, results, message, overlay, running, active = false;
   function render() {
     const plan = inputPlan?.plan;
-    const names = new Set(plan?.steps.map(step => step.op));
-    find('[data-warning=debug] ul').replaceChildren(...[...names].map(op => {
-      const li = document.createElement('li');
-      const code = document.createElement('code');
-      code.textContent = op;
-      li.append(text(op) + ' · ', code);
-      return li;
-    }));
-    find('[data-effects]').textContent = plan?.flags.length ?
-      plan.flags.map(key => text(key === 'save' ? 'saveFiles' : key)).join('，') + '。' : text('offline');
+    if (plan && !inputPlan.state) {
+      const info = inputPlan.raw;
+      const block = find('[data-author]');
+      block.hidden = !(info.name || info.description || info.version || info.minHelperVersion);
+      block.querySelector('strong').textContent = info.name ?? '';
+      find('[data-version]').textContent = info.version ?? '';
+      find('[data-description]').textContent = info.description ?? '';
+      find('[data-min]').textContent = info.minHelperVersion ? text('minimum') + ' ' + info.minHelperVersion : '';
+      find('[data-effects]').textContent = text(plan.flags.includes('network') ? 'effects' : 'offline');
+      fold.textContent = text('interfaces') + '（' + plan.impacts.length + '）';
+      list.replaceChildren(...plan.impacts.map(([op, level]) => {
+        const li = document.createElement('li');
+        const code = document.createElement('code');
+        code.textContent = op;
+        li.toggleAttribute('data-high', level === 2);
+        li.append(text(op === 'export.start' && level === 2 ? 'saveFiles' : op) + ' · ', code);
+        return li;
+      }));
+    }
     status.textContent = message ? text(message) : text('empty');
     if (!message && results) {
       const { counts, result, reason } = results;
@@ -236,7 +259,7 @@ export function mountTools(page, main, showRoute) {
       status.textContent = text(result === 'failed' ? 'failedRun' : result) + '\n' +
         ['pass','observed','skipped','error','na'].filter(key => counts[key]).map(key => text(key) + ' ' + counts[key]).join(' · ');
       const why = reason || bad?.reason;
-      if (reason && results.lastStep) status.append('\n' + results.lastStep);
+      if (reason && results.lastStep) status.append('\n' + results.lastStep + ' · ');
       if (why) {
         const detail = document.createElement('b');
         detail.textContent = (!reason && bad ? '#' + bad.index + ' ' + bad.step + ' · ' : '') + (labels[why] ? text(why) : why);
@@ -273,19 +296,32 @@ export function mountTools(page, main, showRoute) {
       if (issue) return reset(issue);
       inputPlan = parsed;
       render();
+      expand(true);
       debug.showModal();
-    } catch { if (!signal.aborted) reset('invalid'); }
+      if (list.scrollHeight > list.clientHeight + 1) expand(false);
+    } catch (error) {
+      if (!signal.aborted) reset(['oldVersion','unknownOp','bounds','limit'].includes(error.message) ? error.message : 'invalid');
+    }
   };
+  let internal = false, leaving = false;
+  function routeDebug(open) {
+    const url = location.pathname + location.search + (open ? settingsHash + '-diagnostics' : '');
+    history.replaceState(history.state, '', url);
+    internal = true;
+    try { showRoute(); } finally { internal = false; }
+  }
   async function start(parsed) {
-    if (!active || running || current !== 'diagnostics') return;
+    if (!active || running || (!parsed.state && current !== 'diagnostics')) return;
     running = selection = new AbortController();
     inputPlan = message = results = undefined;
     try {
+      routeDebug(false);
       overlay = debugOverlay(running, parsed.plan.steps.length, text);
       render();
       results = await execute(parsed, running, overlay);
     } catch { message = 'failedRun'; }
     finally {
+      if (!leaving) routeDebug(true);
       overlay?.close();
       overlay = running = selection = undefined;
       render();
@@ -335,10 +371,23 @@ export function mountTools(page, main, showRoute) {
     if (confirmed === finish && finish.open && event.submitter?.value === 'confirm') saveDebug();
     finish.close();
   };
-  recovery.oncancel = () => reset();
+  async function compensate(parsed) {
+    if (!parsed?.state) return;
+    const outcome = await reconcileLanguage(parsed.state, true);
+    if (outcome && results) {
+      recordRestore(results, outcome.status);
+      await complete(null, results);
+      render();
+    }
+  }
+  function endRecovery() {
+    void compensate(inputPlan).catch(() => reset('storage'));
+    reset();
+  }
+  recovery.oncancel = endRecovery;
   recovery.onsubmit = event => {
     event.preventDefault();
-    if (confirmed !== recovery || !recovery.open || !inputPlan || event.submitter?.value !== 'confirm') return reset();
+    if (confirmed !== recovery || !recovery.open || !inputPlan || event.submitter?.value !== 'confirm') return endRecovery();
     recovery.close();
     void start(inputPlan);
   };
@@ -353,19 +402,28 @@ export function mountTools(page, main, showRoute) {
       results = saved;
       if (!restore || !active) return;
       const parsed = await resume();
-      if (!parsed || running || selection) return;
-      if (current !== 'diagnostics') {
-        parsed.issue = 'navigation';
-        history.replaceState(history.state, '', settingsHash + '-diagnostics');
-        restoring = true;
-        try { showRoute(); } finally { restoring = false; }
-      }
-      if (parsed.issue || parsed.ask) {
+      if (running || selection) return;
+      if (!parsed) {
+        const outcome = await reconcileLanguage();
+        if (outcome?.returning) {
+          results = await lastDebug();
+          if (results) {
+            recordRestore(results, outcome.status);
+            await complete(null, results);
+          }
+          routeDebug(true);
+          if (results && outcome.prompt) finish.showModal();
+        }
+      } else if (parsed.issue || parsed.ask) {
         results = interrupted(parsed);
-        await complete(parsed.state, results);
+        try { await complete(parsed.state, results); } catch { results.reason = 'storage'; }
         if (parsed.ask && !parsed.issue) {
+          routeDebug(true);
           inputPlan = parsed;
           recovery.showModal();
+        } else {
+          await compensate(parsed);
+          if (!leaving) routeDebug(true);
         }
       } else await start(parsed);
     } catch { message = 'storage'; }
@@ -374,24 +432,28 @@ export function mountTools(page, main, showRoute) {
       render();
     }
   }
-  let initialized = false, restoring = false;
+  let initialized = false;
   whenSiteReady(() => { initialized = true; void load(true); });
   window.addEventListener('pagehide', () => {
+    leaving = true;
     current = undefined;
     reader?.abort();
     reset();
     prompt.close();
   });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) { leaving = false; showRoute(); }
+  });
   return (route, language) => {
     lang = Number(language === 'zh-Hans');
     if (current !== route) {
       reader?.abort();
-      reset();
+      if (!internal) reset();
       prompt.close();
       current = route;
       if (route === 'diagnostics') {
         void refreshDiagnostics();
-        if (initialized && !restoring) void load(false);
+        if (initialized && !internal) void load(false);
       }
       if (route === 'cache') {
         cache = undefined;

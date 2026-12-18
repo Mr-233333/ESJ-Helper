@@ -15,6 +15,10 @@
 
 ## 读懂 JSON
 
+`summary.first` 为首个异常或回退的阶段、原因与结果，普通缺字回退单独统计。`timeouts` 与 `retries` 按可辨认的历史重试和超时统计，图片分块数不计为重试。`recovered` 为已恢复事件数，`slowest` 取 `stageMs` 中累计最长的阶段。明细裁剪、未观测阶段可能使计数不完整。
+
+`capabilities` 包括私有存储接口、续跑基础条件、原生 Brotli、Worker、常亮、减少动画、Web Locks 等能力。接口存在不保证权限可用，未取得的结果可省略。调试报告另按实际计划标记续跑是否启用。
+
 先看 `result`、`counts` 和 `lastStage`，再在 `details` 中按 `slot` 或 `resource` 定位。序号从 1 开始，按这次任务的实际导出顺序计，和网络完成顺序无关。受限章只记录序号和分类。
 
 | 字段 | 含义 |

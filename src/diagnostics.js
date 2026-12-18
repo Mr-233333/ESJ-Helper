@@ -1,3 +1,5 @@
+import { userscriptStorage } from './platform/userscript-storage.js';
+import { nativeBrotli } from './platform/brotli.js';
 import { diagnosticState, observeDiagnostics, publishReport } from './diagnostic-store.js';
 
 let active;
@@ -35,15 +37,39 @@ const reasons = ['network', 'timeout', 'http', 'http403', 'http429', 'challenge'
 const counts = ['unlocked', 'lockSkipped', 'optimized', 'kept', 'fontSkipped', 'invalid'];
 const resource = id => typeof id === 'string' && /^(?:img|font|cover)\d{1,9}$/.test(id) ? id : undefined;
 
+export function capabilities() {
+  const privateStorage = !!userscriptStorage('esj-helper-debug-next');
+  let resume = false;
+  try { resume = privateStorage && !!sessionStorage && (!!navigator.locks?.request || !window.opener); } catch { /* denied */ }
+  return {
+    worker: typeof Worker === 'function', fontFace: typeof FontFace === 'function',
+    bitmap: typeof createImageBitmap === 'function', streams: typeof ReadableStream === 'function',
+    gmImage: typeof GM_xmlhttpRequest === 'function' || typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function',
+    privateStorage, resume,
+    webLocks: typeof navigator.locks?.request === 'function',
+    wakeLock: typeof navigator.wakeLock?.request === 'function',
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches
+  };
+}
+
+export function summary(details, stages) {
+  const first = details.find(d => d.code !== 'glyphFallback');
+  const slowest = Object.entries(stages).sort((a,b) => b[1] - a[1])[0];
+  return {
+    first: first && { stage:first.stage, code:first.code, outcome:first.outcome },
+    timeouts: details.reduce((n,d) => n + (d.history?.filter(c => c === 'TIMEOUT').length || Number(d.code === 'timeout')), 0),
+    retries: details.reduce((n,d) => n + (d.stage === 'chapter' || d.stage === 'dependency' ?
+      Math.max(0,(d.attempts ?? 1) - 1) : Number(!!d.retried)), 0),
+    recovered: details.filter(d => d.outcome === 'recovered').length,
+    slowest: slowest && { stage:slowest[0], ms:slowest[1] }
+  };
+}
+
 function recorder(signal, version, txt, range, preferences, automatic, selected, selectedEngine, idioms, manual) {
   const started = performance.now();
   const report = {
     schema: 1, version: /^\d+\.\d+\.\d+(?:-(?:alpha|beta)\.\d+)?$/.test(version) ? version : 'unknown', format: txt ? 'txt' : 'epub',
-    capabilities: {
-      worker: typeof Worker === 'function', fontFace: typeof FontFace === 'function',
-      bitmap: typeof createImageBitmap === 'function', streams: typeof ReadableStream === 'function',
-      gmImage: typeof GM_xmlhttpRequest === 'function' || typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function'
-    },
+    capabilities: capabilities(),
     range: { start: number(range.start), end: number(range.end) },
     concurrency: { chapters: number(preferences.chapterConcurrency), images: number(preferences.imageConcurrency), peakChapters: 0, peakImages: 0 },
     conversion: { mode: choice(preferences.exportMode, ['default', 'auto', 'override']), automatic: !!automatic,
@@ -58,6 +84,7 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
     handoff: 'notStarted', dropped: 0, details: []
   };
   const { details, conversion, activity } = report;
+  void nativeBrotli().then(value => { report.capabilities.brotli = value; }).catch(() => {});
   let stage, since = started, prior, held;
   const running = { peakChapters: 0, peakImages: 0 };
   function wakeTime() {
@@ -181,7 +208,7 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
         const code = b ? b.kind || 'decode' : c.first || (c.manager ? 'gm' : c.ranged ? 'range' : c.retryAt ? 'retry' : null);
         if (code) detail(cover ? 'cover' : 'image', code, b ? 'failed' : c.retryAt || c.first ? 'recovered' : 'fallback', {
           resource: resource(a), attempts: number(64 - c.requests), http: http(b?.status || c.http),
-          gm: !!c.manager, range: !!c.ranged,
+          retried: c.retryAt ? true : undefined, gm: !!c.manager, range: !!c.ranged,
           slots: d?.slots?.slice(0, 48).map(number), omitted: number(d?.omitted) || undefined, synopsis: !!d?.synopsis || undefined
         });
         break;
@@ -200,6 +227,8 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
         transition();
         for (const name of counts) report.counts[name] = number(b[name]);
         if (a === 'failed' && report.handoff !== 'threw') detail(report.lastStage, 'export', 'failed');
+        report.summary = summary(details,report.stageMs);
+        report.summary.recovered = report.counts.recovered;
         if (probes.has(signal)) return report;
         // Keep the terminal summary even if future schema additions grow.
         let json = JSON.stringify(report);

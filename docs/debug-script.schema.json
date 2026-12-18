@@ -61,6 +61,72 @@
             "prompt"
           ]
         },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "minHelperVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(?:-(?:alpha|beta)\\.\\d{1,9})?$"
+        },
+        "budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "totalMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1800000
+            },
+            "navigationMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90000
+            },
+            "panelMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60000
+            },
+            "languageMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30000
+            },
+            "exportMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300000
+            },
+            "checkMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30000
+            },
+            "maxRequests": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 512
+            }
+          },
+          "required": []
+        },
         "steps": {
           "type": "array",
           "minItems": 1,
@@ -77,7 +143,13 @@
                   "args": {
                     "type": "object",
                     "additionalProperties": false,
-                    "properties": {},
+                    "properties": {
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30000
+                      }
+                    },
                     "required": []
                   },
                   "group": {
@@ -89,6 +161,57 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "retry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -105,7 +228,13 @@
                   "args": {
                     "type": "object",
                     "additionalProperties": false,
-                    "properties": {},
+                    "properties": {
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30000
+                      }
+                    },
                     "required": []
                   },
                   "group": {
@@ -117,6 +246,57 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "retry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -133,7 +313,13 @@
                   "args": {
                     "type": "object",
                     "additionalProperties": false,
-                    "properties": {},
+                    "properties": {
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30000
+                      }
+                    },
                     "required": []
                   },
                   "group": {
@@ -145,6 +331,57 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "retry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -161,7 +398,13 @@
                   "args": {
                     "type": "object",
                     "additionalProperties": false,
-                    "properties": {},
+                    "properties": {
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30000
+                      }
+                    },
                     "required": []
                   },
                   "group": {
@@ -173,6 +416,57 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "retry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -189,7 +483,13 @@
                   "args": {
                     "type": "object",
                     "additionalProperties": false,
-                    "properties": {},
+                    "properties": {
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30000
+                      }
+                    },
                     "required": []
                   },
                   "group": {
@@ -202,6 +502,11 @@
                     "minimum": 1,
                     "maximum": 3
                   },
+                  "retry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
                   "assert": {
                     "oneOf": [
                       {
@@ -211,19 +516,42 @@
                           "field": {
                             "enum": [
                               "chapters",
-                              "extras"
+                              "extras",
+                              "durationMs",
+                              "requests"
                             ]
                           },
                           "eq": {
                             "type": "integer",
                             "minimum": 0,
-                            "maximum": 10000
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
                           }
                         },
                         "required": [
-                          "field",
-                          "eq"
-                        ]
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
                       }
                     ]
                   }
@@ -262,6 +590,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -290,7 +664,7 @@
                       "ms": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 8000
+                        "maximum": 60000
                       }
                     },
                     "required": [
@@ -306,6 +680,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -335,6 +755,57 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "retry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -351,7 +822,13 @@
                   "args": {
                     "type": "object",
                     "additionalProperties": false,
-                    "properties": {},
+                    "properties": {
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 60000
+                      }
+                    },
                     "required": []
                   },
                   "group": {
@@ -363,6 +840,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -402,6 +925,11 @@
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 3
+                      },
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30000
                       }
                     },
                     "required": [],
@@ -437,6 +965,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -460,6 +1034,11 @@
                           "catalog",
                           "selected"
                         ]
+                      },
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30000
                       }
                     },
                     "required": []
@@ -481,6 +1060,48 @@
                           "reuse",
                           "mapped"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
                       }
                     ]
                   }
@@ -522,6 +1143,26 @@
                           "keep",
                           "skip"
                         ]
+                      },
+                      "animation": {
+                        "enum": [
+                          "system",
+                          "reduced"
+                        ]
+                      },
+                      "chapterConcurrency": {
+                        "enum": [
+                          2,
+                          4,
+                          6
+                        ]
+                      },
+                      "imageConcurrency": {
+                        "enum": [
+                          1,
+                          3,
+                          4
+                        ]
                       }
                     },
                     "required": []
@@ -535,6 +1176,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -566,6 +1253,11 @@
                       },
                       "keep": {
                         "type": "boolean"
+                      },
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 300000
                       }
                     },
                     "required": [
@@ -581,6 +1273,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -607,6 +1345,11 @@
                           "packing",
                           "complete"
                         ]
+                      },
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 300000
                       }
                     },
                     "required": []
@@ -620,6 +1363,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -648,6 +1437,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -677,6 +1512,11 @@
                     "minimum": 1,
                     "maximum": 3
                   },
+                  "retry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
                   "assert": {
                     "oneOf": [
                       {
@@ -684,6 +1524,48 @@
                           "ready",
                           "result"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
                       }
                     ]
                   }
@@ -714,6 +1596,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -742,6 +1670,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -771,6 +1745,11 @@
                     "minimum": 1,
                     "maximum": 3
                   },
+                  "retry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
                   "assert": {
                     "oneOf": [
                       {
@@ -786,19 +1765,42 @@
                         "properties": {
                           "field": {
                             "enum": [
-                              "fonts"
+                              "fonts",
+                              "durationMs",
+                              "requests"
                             ]
                           },
                           "eq": {
                             "type": "integer",
                             "minimum": 0,
-                            "maximum": 10000
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
                           }
                         },
                         "required": [
-                          "field",
-                          "eq"
-                        ]
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
                       }
                     ]
                   }
@@ -830,6 +1832,11 @@
                     "minimum": 1,
                     "maximum": 3
                   },
+                  "retry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
                   "assert": {
                     "oneOf": [
                       {
@@ -838,6 +1845,48 @@
                           "sameTitle",
                           "sameFonts"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
                       }
                     ]
                   }
@@ -860,6 +1909,11 @@
                       "id": {
                         "type": "string",
                         "pattern": "^[1-9][0-9]{0,11}$"
+                      },
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 90000
                       }
                     },
                     "required": [
@@ -875,6 +1929,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -900,6 +2000,11 @@
                           "traditional",
                           "restore"
                         ]
+                      },
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30000
                       }
                     },
                     "required": [
@@ -915,6 +2020,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -932,7 +2083,13 @@
                   "args": {
                     "type": "object",
                     "additionalProperties": false,
-                    "properties": {},
+                    "properties": {
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 90000
+                      }
+                    },
                     "required": []
                   },
                   "group": {
@@ -944,6 +2101,52 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "durationMs",
+                              "requests"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "gte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          },
+                          "lte": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1800000
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "minProperties": 2,
+                        "maxProperties": 2
+                      }
+                    ]
                   }
                 },
                 "required": [

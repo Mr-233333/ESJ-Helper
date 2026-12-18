@@ -1,7 +1,8 @@
-import { checks } from './protocol.js';
+import { capabilities, summary } from '../diagnostics.js';
+import { checks, comparisons } from './protocol.js';
 import { runCheck } from '../debug-plan.js';
 import { budget, charge, panel } from './session.js';
-import { checkpoint, complete, detailId, languageTarget, navigate } from './navigation.js';
+import { checkpoint, complete, detailId, languageTarget, navigate, markLanguage, reconcileLanguage } from './navigation.js';
 import { activeSiteEncoding } from '../site/language.js';
 import { collectChapters, readOriginalDetail } from '../site/catalog.js';
 import { createTaskPool } from '../platform/task-pool.js';
@@ -17,12 +18,69 @@ const skip = reason => result('skipped', reason);
 const fail = (reason, data) => result('error', reason, data);
 const observe = data => result('observed', undefined, data);
 
+export function recordRestore(report, status) {
+  report.languageRestore = status;
+  report.restored = status === 'restored';
+  if (status === 'failed') {
+    report.reason = 'languageError';
+    if (report.result === 'pass' || report.result === 'observed') report.result = 'failed';
+  }
+}
+
+function matches(test, value, durationMs, requests) {
+  if (typeof test === 'string') return value.data?.[test] === true;
+  const actual = test.field === 'durationMs' ? durationMs : test.field === 'requests' ? requests : value.data?.[test.field];
+  const op = comparisons.find(key => key in test);
+  const n = test[op];
+  return Number.isFinite(actual) && ({ eq: actual === n, gt: actual > n, gte: actual >= n, lt: actual < n, lte: actual <= n })[op];
+}
+
 export function summarize(report, stopped) {
   const counts = { pass: 0, observed: 0, na: 0, skipped: 0, error: 0 };
   for (const row of report.results) counts[row.status]++;
   report.counts = counts;
   report.result = stopped || (counts.error ? 'failed' : counts.skipped ? 'partial' :
     counts.pass ? 'pass' : counts.observed ? 'observed' : 'na');
+  report.groups = {};
+  report.repeats = {};
+  const stages = {};
+  let retries = 0, timeouts = 0, recovered = 0;
+  for (const row of report.results) {
+    const { group, series, durationMs, status, data } = row;
+    if (group) {
+      const g = report.groups[group] ??= { durationMs:0, pass:0, observed:0, na:0, skipped:0, error:0 };
+      g[status]++;
+      g.durationMs += durationMs;
+    }
+    if (series && row.reason !== 'stopped') {
+      const r = report.repeats[series] ??= { count:0, minMs:Infinity, maxMs:0, sum:0, pass:0, observed:0 };
+      r.count++;
+      r.minMs = Math.min(durationMs, r.minMs);
+      r.maxMs = Math.max(durationMs, r.maxMs);
+      r.sum += durationMs;
+      if (status === 'pass' || status === 'observed') r[status]++;
+    }
+    for (const [key, ms] of Object.entries(data?.stageMs ?? {})) stages[key] = (stages[key] || 0) + ms;
+    retries += (row.retries || 0) + (data?.summary?.retries || 0);
+    timeouts += (row.timeouts || 0) + (data?.summary?.timeouts || 0);
+    recovered += Number(!!row.recovered) + (data?.summary?.recovered || 0);
+  }
+  for (const g of Object.values(report.groups)) {
+    g.result = g.error ? 'failed' : g.skipped ? 'partial' : g.pass ? 'pass' : g.observed ? 'observed' : 'na';
+  }
+  for (const r of Object.values(report.repeats)) {
+    r.averageMs = Math.round(r.sum / r.count);
+    r.passRate = r.pass / r.count;
+    delete r.sum;
+  }
+  const bad = report.results.find(r => r.firstError || r.data?.summary?.first ||
+    r.status === 'error' || (r.status === 'skipped' && r.reason !== 'stopped'));
+  report.summary = { ...summary([],stages), retries, timeouts, recovered,
+    first: bad ? { index: bad.index, step: bad.step, reason: bad.firstError || bad.data?.summary?.first?.code || bad.reason }
+      : report.interruption };
+  if (report.interruption?.reason === 'timeout') report.summary.timeouts++;
+  report.budget.usedMs = report.elapsedMs;
+  report.budget.usedRequests = report.requests;
   return report;
 }
 
@@ -46,7 +104,7 @@ function trim(report) {
   }
 }
 
-async function until(ready, signal, ms = 8000) {
+async function until(ready, signal, ms) {
   const start = performance.now();
   while (!ready()) {
     if (performance.now() - start >= ms) throw Error('timeout');
@@ -60,42 +118,54 @@ function locate(chapters, args) {
   return find(args.id) || (args.fallback && find(args.fallback));
 }
 
-export function interrupted({ state, issue }) {
+export function interrupted({ state, issue, plan }) {
   const report = { ...state.report, lastStep: state.lastStep };
   report.reason = issue || 'interrupted';
   report.completed = state.next;
   report.elapsedMs = Math.max(0, Date.now() - state.started);
-  return summarize(report, issue ? 'failed' : 'cancelled');
+  report.budget ??= { ...plan.budget };
+  report.unexecuted = plan.steps.length - state.next;
+  summarize(report, 'interrupted');
+  trim(report);
+  return report;
 }
 
-export async function execute({ raw, plan, state, pending }, controller, ui) {
+export async function execute({ raw, plan, state, pending, delayed }, controller, ui) {
   const { signal } = controller;
   state ??= { raw, started: Date.now(), next: 0, original: activeSiteEncoding(),
     report: { schemaVersion: 2, version: SCRIPT_VERSION, requests: 0, dropped: 0, results: [] } };
   const { report } = state;
-  const elapsed = () => Math.max(0, Date.now() - state.started);
-  const owner = { signal, report, abort: reason => controller.abort(reason) };
+  const limits = state.limits = plan.budget;
+  report.budget ??= { ...limits };
+  report.capabilities ??= { ...capabilities(), resume: !!plan.recovery };
+  if (delayed) report.delayedReload = true;
+  let paused, late;
+  const elapsed = () => Math.max(0, (paused ?? Date.now()) - state.started);
+  const owner = { signal, report, maxRequests: limits.maxRequests, abort: reason => controller.abort(reason) };
   let timer, leaving = false;
   let opened = false, task, config = state.config ?? defaults, selected, catalog, book, previous, artifact;
-  let stopped = state.stopped;
+  let stopped;
   const arm = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => owner.abort('timeout'), Math.max(0, 240000 - elapsed()));
+    timer = setTimeout(() => owner.abort('timeout'), Math.max(0, limits.totalMs - elapsed()));
   };
-  async function gate() {
-    checkAbort(signal);
-    if (!ui.pausing()) return;
-    clearTimeout(timer);
-    const paused = Date.now();
-    try { await waitWithSignal(ui.pause(), signal); }
-    finally {
+  ui.onPause(idle => {
+    if (idle) { clearTimeout(timer); paused = Date.now(); }
+    else {
       state.started += Math.max(0, Date.now() - paused);
+      paused = undefined;
       arm();
     }
+  });
+  async function gate() {
+    checkAbort(signal);
+    if (ui.pausing()) await waitWithSignal(ui.pause(), signal);
+    if (elapsed() >= limits.totalMs) owner.abort('timeout');
+    checkAbort(signal);
   }
   arm();
   const pool = createTaskPool(() => 3);
-  async function directory() {
+  async function directory(signal) {
     if (catalog) return catalog;
     const original = await readOriginalDetail(signal);
     checkAbort(signal);
@@ -108,16 +178,19 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
     // Do not renumber a directory by removing an untrusted entry.
     return catalog = { ...entries, valid };
   }
-  async function finish(cancel) {
+  async function finish(cancel, signal) {
     const run = task;
     if (!run) return skip('noTask');
     if (cancel && !run.result) {
       if (run.mode === 'interactive') panel.cancel();
       else run.controller.abort();
     }
-    await waitWithSignal(run.done, signal);
+    await waitWithSignal(Promise.race([run.done, run.deadline]), signal);
+    if (run.timedOut && !run.result) return fail('timeout', await cancelTask());
+    checkAbort(signal);
     task = undefined;
     const data = run.observed;
+    if (run.timedOut) return fail('timeout', data);
     if (!data) return fail('export');
     report.dropped += data.dropped;
     if (cancel) return run.result === 'cancelled' ? pass(data, 'expectedCancel') : fail('tooLate', data);
@@ -126,6 +199,8 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
     }
     if (run.result === 'failed' || run.result === 'cancelled' || data.counts.failedChapters) return fail('export', data);
     try {
+      await waitWithSignal(gate(), signal);
+      checkAbort(signal);
       artifact = await analyze(run, collectChapters().chapters, signal);
       data.artifact = artifact.flags;
       if (!artifact.flags.title || data.regressed) return fail('mismatch', data);
@@ -133,7 +208,7 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
     } catch { return fail('artifact', data); }
   }
 
-  async function action({ op, args, structure }) {
+  async function action({ op, args, structure, ms }, signal) {
     if (op === 'wait.delay') {
       await sleep(args.ms, signal);
       return pass();
@@ -142,7 +217,7 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
     if (!detailId() && op !== 'site.book') return skip('page');
     switch (op) {
       case 'inspect.catalog': {
-        const { chapters, extras } = await directory();
+        const { chapters, extras } = await directory(signal);
         return observe({ chapters: chapters.length, extras: extras.length });
       }
       case 'panel.open':
@@ -150,11 +225,11 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
         panel.open(owner);
         opened = true;
         selected = undefined;
-        await until(panel.ready, signal);
+        await until(panel.ready, signal, ms);
         return pass(panel.observe());
       case 'select.chapter': {
         selected = undefined;
-        const { chapters, valid } = await directory();
+        const { chapters, valid } = await directory(signal);
         const entry = locate(chapters, args);
         if (!entry || !valid(entry)) return skip('missingTarget');
         const index = chapters.indexOf(entry);
@@ -166,7 +241,7 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
         return pass({ count, fallback: !!args.fallback && entry.url.endsWith('/' + args.fallback + '.html') });
       }
       case 'sample.language': {
-        const directoryInfo = await directory();
+        const directoryInfo = await directory(signal);
         const entries = args.scope === 'selected' ? selected ?? [] : directoryInfo.chapters.filter(directoryInfo.valid);
         if (!entries[0]) return skip('missingTarget');
         const stats = {};
@@ -188,17 +263,27 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
           panel.configure(config);
         }
         task = startExport(mode, args, selected, config, book, structure);
+        const run = task;
+        run.deadline = new Promise(resolve => {
+          const timer = setTimeout(() => {
+            run.timedOut = true;
+            run.controller.abort();
+            resolve();
+          }, ms);
+          run.done.then(() => clearTimeout(timer));
+        });
         return pass({ mode, format: args.format });
       }
       case 'export.wait':
-        if (!args.stage || args.stage === 'complete') return finish(false);
+        if (!args.stage || args.stage === 'complete') return finish(false, signal);
         if (!task) return skip('noTask');
-        await until(() => task.stages.has(args.stage) || task.result, signal, 60000);
+        await until(() => task.stages.has(args.stage) || task.result || task.timedOut, signal, ms);
+        if (task.timedOut) return finish(false, signal);
         return task.stages.has(args.stage) ? pass({ stage: args.stage }) : fail('stage');
-      case 'export.cancel': return finish(true);
+      case 'export.cancel': return finish(true, signal);
       case 'panel.wait':
         if (!opened) return skip('panel');
-        await until(() => args.state === 'ready' ? panel.ready() : panel.observe()[args.state], signal, args.ms);
+        await until(() => args.state === 'ready' ? panel.ready() : panel.observe()[args.state], signal, ms);
         return pass(panel.observe());
       case 'panel.observe': return opened ? observe(panel.observe()) : skip('panel');
       case 'panel.return':
@@ -220,14 +305,13 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
       case 'site.book':
       case 'site.reload':
         catalog = previous = artifact = selected = undefined;
-        return move(op, args);
+        return move(op, args, ms);
     }
     throw Error();
   }
 
-  async function move(op, args, finish = false) {
-    const from = location.pathname + location.search;
-    const path = op === 'site.book' ? '/detail/' + args.id + '.html' : from;
+  async function move(op, args, ms) {
+    const path = op === 'site.book' ? '/detail/' + args.id + '.html' : location.pathname + location.search;
     if (op === 'site.book' && args.id === detailId()) return pass(undefined, 'alreadyThere');
     if (op === 'site.reload' && pending?.op === 'site.language' && pending.index + 1 === state.next) {
       return pass(undefined, 'alreadyReloaded');
@@ -238,38 +322,67 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
       if (language === activeSiteEncoding()) return pass(undefined, 'alreadyThere');
     }
     if (!plan.recovery) throw Error();
-    if (!finish) charge();
-    const intent = { op, path, language, finish, index: state.next, start: elapsed() };
+    charge();
+    const intent = { op, path, language, index: state.next, start: elapsed(), ms };
     await checkpoint(state, false, intent);
-    if (!finish) {
-      checkAbort(signal);
-      if (ui.pausing()) {
-        await checkpoint(state, false);
-        await gate();
-        await checkpoint(state, false, intent);
-        checkAbort(signal);
-      }
-    }
+    if (language) await markLanguage(state, language);
+    await gate();
     if (language && languageTarget(state, args.value) !== language) throw Error();
     navigate(intent);
     if (!language) {
-      await until(() => leaving, signal);
+      await until(() => leaving, signal, ms);
       return pass();
     }
-    // Native controls can either replace the document or update in place.
-    // Keep the verification ticket alive while the native handler settles.
-    const guard = finish ? undefined : signal;
-    await until(() => leaving || activeSiteEncoding() === language, guard, 3000);
-    await sleep(300, guard);
-    if (!leaving && activeSiteEncoding() !== language) throw Error();
+    // Native handlers can update the button immediately, then reload later.
+    const untilMs = Date.now() + ms;
+    await until(() => leaving || activeSiteEncoding() === language, signal, ms);
+    await sleep(Math.max(0, Math.min(1000, untilMs - Date.now())), signal);
+    if (activeSiteEncoding() !== language) throw Error();
     state.applied = language;
+    late = { language, index: state.next, until: untilMs };
     return pass();
   }
 
+  async function attempt(step) {
+    const { op, ms } = step;
+    if (!ms || op.startsWith('site.') || op === 'export.start') return action(step, signal);
+    const local = new AbortController();
+    const abort = () => local.abort();
+    signal.addEventListener('abort', abort, { once:true });
+    const timeout = setTimeout(abort, ms);
+    try {
+      return await waitWithSignal(action(step, local.signal), local.signal);
+    } catch (error) {
+      checkAbort(signal);
+      if (local.signal.aborted) return fail('timeout');
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', abort);
+    }
+  }
+
+  async function cancelTask() {
+    if (!task) return;
+    const run = task;
+    run.controller.abort();
+    await Promise.race([run.done, sleep(1000)]);
+    if (!run.result) owner.abort('isolation');
+    task = undefined;
+    return run.observed;
+  }
+
   function append(op, start, value) {
-    const group = plan.steps[state.next].group;
-    report.results.push({ step: op, group, index: ++state.next, atMs: start, durationMs: Math.max(0, elapsed() - start), ...value });
+    const { group, series, assert } = plan.steps[state.next];
+    const durationMs = Math.max(0, elapsed() - start);
+    if (assert && ['pass','observed'].includes(value.status)) {
+      const ok = matches(assert, value, durationMs, value.requests);
+      value.status = ok ? 'pass' : 'error';
+      value.reason = ok ? 'asserted' : 'assertion';
+    }
+    report.results.push({ step: op, group, series, index: ++state.next, atMs: start, durationMs, ...value });
     trim(report);
+    return value;
   }
   const hide = () => { leaving = true; controller.abort('cancelled'); };
   window.addEventListener('pagehide', hide);
@@ -281,11 +394,11 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
     }
     if (pending) {
       if (pending.language) state.applied = pending.language;
-      if (pending.finish) report.restored = true;
-      else append(pending.op, pending.start, pass(undefined, 'verified'));
+      const verified = append(pending.op, pending.start, { ...pass(undefined, 'verified'), requests:1 });
+      if (verified.status === 'error' && plan.onError === 'stop') stopped = 'failed';
     }
     if (!state.original) state.original = activeSiteEncoding();
-    while (!pending?.finish && state.next < plan.steps.length) {
+    while (!stopped && state.next < plan.steps.length) {
       const step = plan.steps[state.next];
       state.lastStep = step.op;
       ui.update(state.next, step.op);
@@ -294,64 +407,83 @@ export async function execute({ raw, plan, state, pending }, controller, ui) {
       if (plan.recovery && (!task || collecting)) {
         // Never replay a submit, a file handoff or an operation relying on
         // a live panel, selection or in-memory artifact after a surprise reload.
+        if (!step.readOnly || Date.now() > late?.until) late = undefined;
         const safe = !opened && !task && !selected && !artifact &&
-          (checks.includes(step.op) || step.op === 'wait.delay' || step.op === 'export.configure');
-        await waitWithSignal(checkpoint(state, safe), signal);
+          (step.readOnly || step.op === 'wait.delay');
+        await waitWithSignal(checkpoint(state, safe, undefined, late), signal);
       }
       await gate();
       checkAbort(signal);
       const start = elapsed();
-      let value;
-      try {
-        value = await waitWithSignal(action(step), signal);
-        checkAbort(signal);
-        if (step.assert && ['pass','observed'].includes(value.status)) {
-          const test = step.assert;
-          const ok = typeof test === 'string' ? value.data?.[test] === true : value.data?.[test.field] === test.eq;
-          value = ok ? pass(value.data, 'asserted') : fail('assertion', value.data);
+      const before = report.requests;
+      let value, retries = 0, firstError, timeouts = 0;
+      for (;;) {
+        try {
+          value = await waitWithSignal(attempt(step), signal);
+          checkAbort(signal);
+        } catch (error) {
+          checkAbort(signal);
+          value = fail(error?.message === 'timeout' ? 'timeout' : step.op === 'site.language' ? 'languageError' :
+            step.op.startsWith('site.') ? 'navigation' : 'action');
         }
-      } catch (error) {
-        checkAbort(signal);
-        value = fail(step.op === 'site.language' ? 'languageError' : step.op.startsWith('site.') ? 'navigation' :
-          error?.message === 'timeout' ? 'timeout' : 'action');
-      }
-      append(step.op, start, value);
-      ui.update(state.next, step.op);
-      if (step.op === 'panel.open' && value.status !== 'pass') break;
-      if (['error', 'skipped'].includes(value.status) && (plan.onError === 'stop' || step.op.startsWith('site.'))) break;
-      if (ui.pausing() && state.next < plan.steps.length) {
-        if (plan.recovery) await checkpoint(state, false);
+        if (value.reason === 'timeout') timeouts++;
+        if (value.status !== 'error' || retries >= step.retry) break;
+        firstError ??= value.reason;
         await gate();
+        retries++;
       }
+      if (value.reason === 'timeout') {
+        value.stage = step.args.stage || step.op;
+        if (task) value.data = await cancelTask();
+        if (step.op === 'panel.open' && opened) { panel.close(owner); opened = false; }
+      }
+      await gate();
+      const requests = report.requests - before;
+      if (retries) Object.assign(value, { retries, firstError, recovered: ['observed','pass'].includes(value.status) });
+      if (timeouts) value.timeouts = timeouts;
+      if (value.cache) report.capabilities.brotli = value.cache.native;
+      if (step.op === 'check.font' && ['native','dictionary'].includes(value.reason)) report.capabilities.brotli = value.reason === 'native';
+      value = append(step.op, start, { ...value, requests });
+      ui.update(state.next, step.op);
+      if (['error','skipped'].includes(value.status) && (plan.onError === 'stop' || (step.op.startsWith('site.') && value.reason !== 'assertion'))) break;
     }
   } catch {
-    stopped = signal.aborted ? (signal.reason === 'timeout' || signal.reason === 'budget' ? signal.reason : 'cancelled') : 'failed';
+    if (signal.aborted && state.next < plan.steps.length) {
+      report.interruption = { step: state.lastStep, index: state.next + 1,
+        reason: ['timeout','budget','isolation'].includes(signal.reason) ? signal.reason : 'cancelled' };
+    }
+    stopped = !signal.aborted || signal.reason === 'isolation' ? 'failed' :
+      signal.reason === 'timeout' || signal.reason === 'budget' ? signal.reason : 'cancelled';
     if (!signal.aborted) report.reason ??= 'storage';
   } finally {
     clearTimeout(timer);
+    ui.onPause(undefined);
     if (task) {
-      task.controller.abort();
-      await Promise.race([task.done, sleep(500)]);
+      const cancelled = await cancelTask();
+      if (report.interruption && cancelled) report.interruption.stage = Object.keys(cancelled.progress).pop();
     }
     if (opened) panel.close(owner);
     if (plan.flags.includes('network')) budget();
-    if (!leaving && state.applied && !pending?.finish) {
-      state.stopped = stopped;
-      try {
-        if (state.applied !== state.original) await move('site.language', { value: 'restore' }, true);
-        report.restored = activeSiteEncoding() === state.original;
-      } catch { report.restored = false; }
-    }
     window.removeEventListener('pagehide', hide);
   }
   if (leaving) return;
   report.lastStep = state.lastStep;
   report.completed = state.next;
+  report.unexecuted = plan.steps.length - state.next;
   while (state.next < plan.steps.length) append(plan.steps[state.next].op, elapsed(), skip('stopped'));
   report.elapsedMs = elapsed();
-  if (report.restored === false) { stopped = 'failed'; report.reason = 'languageError'; }
   summarize(report, stopped);
   trim(report);
-  try { await complete(state, report); } catch { report.reason = 'storage'; }
+  try {
+    await complete(state, report);
+  } catch { report.reason = 'storage'; }
+  if (state.owner && plan.flags.includes('language')) {
+    try {
+      const outcome = await reconcileLanguage(state, true);
+      if (outcome) recordRestore(report, outcome.status);
+      else report.languageRestore = 'unchanged';
+    } catch { recordRestore(report, 'failed'); }
+    try { await complete(null, report); } catch { report.reason ??= 'storage'; }
+  }
   return report;
 }

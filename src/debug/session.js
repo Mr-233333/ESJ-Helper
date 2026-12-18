@@ -6,7 +6,7 @@ let meter;
 export function budget(value) { meter = value; }
 export function charge() {
   if (!meter) return;
-  if (meter.signal.aborted || meter.report.requests >= 96) {
+  if (meter.signal.aborted || meter.report.requests >= meter.maxRequests) {
     meter.abort('budget');
     throw Error();
   }
