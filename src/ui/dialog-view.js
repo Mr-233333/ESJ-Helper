@@ -48,8 +48,13 @@ export function createDialogView(actions) {
       h2 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 650; }
       #esj-dialog-title:focus { outline: none; }
       button, input, select { font: inherit; }
-      .esj-debug-stop { margin-left:auto; padding:5px 8px; color:inherit; background:none; border:1px solid currentColor;
-        font-size:13px; border-radius:8px; cursor:pointer; white-space:nowrap; }
+      dialog[data-probe] {
+        z-index:2147483646; pointer-events:none; inset:64px 0 208px;
+        max-height:calc(100% - 280px); max-height:calc(100dvh - 280px);
+      }
+      @media (max-height:480px) {
+        dialog[data-probe] { inset:38px 0 148px; max-height:calc(100% - 190px); }
+      }
       .esj-close {
         position: relative; display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 36px;
         padding: 0; border: 1px solid #d6d6d6; border-radius: 9px;

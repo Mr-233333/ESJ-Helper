@@ -322,7 +322,9 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     showBookDetails(snapshot?.book ?? getBookInfo(), !originalPending);
     fields.disabled = true;
     setStatus(total ? (originalPending ? () => text('loadingOriginal') : undefined) : () => text('noChapters'), !total);
-    dialog.showModal();
+    dialog.toggleAttribute('data-probe', !!automation);
+    if (automation) dialog.show();
+    else dialog.showModal();
     if (root.activeElement !== dialogTitle) dialogTitle.focus({ preventScroll: true });
     if (!total) return;
     const original = originalPending ? readOriginalDetail(opening.signal).catch(() => null) : null;
@@ -594,7 +596,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       setProgress(0, 0, 'preparing');
       const script = scriptOption.value;
       const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? 'txt' : 'epub');
-      if (probe && (selection.length !== 1 || selection[0].url !== probe.entry.url ||
+      if (probe && (selection.length !== probe.entries.length || selection.some((ch, i) => ch.url !== probe.entries[i].url) ||
           script !== probe.config.script || engineOptions.value !== probe.config.engine ||
           idiomsOption.checked !== probe.config.idioms)) throw Error();
       trace(signal, 'selection', range, chapterCount, extraCount, script, engineOptions.value, idiomsOption.checked);
@@ -629,7 +631,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
           tags: bookInfo.tags,
           runChapterTask,
           imageConcurrency: preferences.imageConcurrency,
-          signal, onHandoff, gate, counts, deliver: probe?.deliver, fontMode: probe?.config.font ?? preferences.fontMode
+          signal, onHandoff, gate, counts, deliver: probe?.deliver, structure: probe?.structure, fontMode: probe?.config.font ?? preferences.fontMode
         });
       checkAbort(signal);
       finishMotion = beginMotion();
@@ -674,29 +676,20 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
 
   // The driver can only operate the already mounted controls. A probe is
   // consumed by one synchronous submit, never by a later user download.
-  const stop = document.createElement('button');
-  stop.type = 'button';
-  stop.className = 'esj-debug-stop';
-  stop.hidden = true;
-  stop.onclick = () => automation?.abort('cancelled');
-  close.before(stop);
-  dialog.addEventListener('cancel', () => automation?.abort('cancelled'));
-  close.addEventListener('click', () => automation?.abort('cancelled'));
   connectPanel({
     open(owner) {
       if (dialog.open || task) throw Error();
       automation = owner;
-      stop.textContent = locale === 'zh-Hans' ? '停止调试' : '停止調試';
-      stop.hidden = false;
       trigger.click();
     },
     ready: () => dialog.open && !fields.disabled && !originalPending && !originalBlocked && !task,
-    select(entry) {
-      const index = catalog.chapters.findIndex(ch => ch.url === entry.url);
-      if (index < 0 || (catalog.chapters.length === 1 && catalog.extras.length)) throw Error();
-      from.value = to.value = String(index + 1);
+    select(entries) {
+      const index = catalog.chapters.findIndex(ch => ch.url === entries[0].url);
+      if (index < 0 || (catalog.chapters.length === entries.length && catalog.extras.length)) throw Error();
+      from.value = String(index + 1);
+      to.value = String(index + entries.length);
       to.dispatchEvent(new Event('input', { bubbles: true }));
-      if (readRange()?.start !== index + 1 || readRange()?.end !== index + 1) throw Error();
+      if (readRange()?.start !== index + 1 || readRange()?.end !== index + entries.length) throw Error();
     },
     configure(config) {
       scriptOption.value = config.script;
@@ -723,7 +716,6 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     close(owner) {
       if (automation !== owner) return;
       automation = undefined;
-      stop.hidden = true;
       previewRequest++;
       cancelCurrentTask();
       session?.abort();

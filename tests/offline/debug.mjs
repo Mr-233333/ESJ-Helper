@@ -6,11 +6,12 @@ import { fixturePage, origin, settingsHash } from './browser-fixtures.mjs';
 import { shapes } from './fixtures/shapes.mjs';
 
 const plan = { type, schemaVersion: 2, onError: 'continue', onFinish: 'prompt', steps: [
-  { op: 'inspect.catalog' }, { op: 'panel.open' }, { op: 'panel.observe', assert: 'ready' },
+  { op: 'site.book', args: { id: '9001' } },
+  { op: 'inspect.catalog', assert: { field: 'chapters', eq: 3 } }, { op: 'panel.open' }, { op: 'panel.observe', assert: 'ready' },
   { op: 'select.chapter', args: { id: '70001' } }, { op: 'export.configure', args: { font: 'keep' } },
   { op: 'export.start', args: { format: 'epub' } }, { op: 'export.wait', args: { stage: 'preparing' } },
   { op: 'export.cancel' }, { op: 'panel.return' }, { op: 'export.start', args: { format: 'epub' } },
-  { op: 'export.wait' }, { op: 'artifact.inspect', assert: 'bound' }, { op: 'panel.close' },
+  { op: 'export.wait' }, { op: 'artifact.structure' }, { op: 'artifact.inspect', assert: 'bound' }, { op: 'panel.close' },
   { op: 'export.start', args: { mode: 'direct', format: 'epub' } }, { op: 'export.wait' },
   { op: 'artifact.compare', assert: 'sameBody' }, { op: 'site.book', args: { id: '9002' } },
   { op: 'sample.language', repeat: 2 }, { op: 'site.language', args: { value: 'simplified' } },
@@ -26,9 +27,13 @@ export async function checkProtocol(t, browser) {
   const compiled = compile(raw);
   const ops = [...new Set(compiled.steps.map(item => item.op))];
   assert.deepEqual(JSON.parse(await readFile('docs/debug-script.schema.json')), schema);
-  if (source) assert.deepEqual(ops.toSorted(), Object.keys(registry).sort());
+  const full = source?.endsWith('debug-full.json');
+  if (full) assert.deepEqual(ops.toSorted(), Object.keys(registry).sort());
   for (const step of [{ op: 'constructor' }, { op: 'inspect.cache', args: { url: '/' } },
     { op: 'select.chapter', args: { id: '01' } }, { op: 'export.start', args: { format: 'txt' } },
+    { op: 'wait.delay', args: { ms: 2001 } }, { op: 'panel.wait', args: { state: 'busy' } },
+    { op: 'select.chapter', args: { position: 1, count: 4 } }, { op: 'artifact.structure' },
+    { op: 'inspect.catalog', assert: { field: 'fonts', eq: 0 } }, { op: 'check.font', group: 97 },
     { op: 'check.font', assert: 'title' }, { op: 'check.font', repeat: 4 }]) {
     assert.throws(() => compile({ ...plan, steps: [{ op: 'inspect.cache' }, step] }));
   }
@@ -44,12 +49,13 @@ export async function checkProtocol(t, browser) {
     assert(examples.length >= 4);
   }
   const start = process.env.ESJ_DEBUG_START || '9001';
-  const other = raw.steps.find(item => item.op === 'site.book').args.id;
+  const other = raw.steps.findLast(item => item.op === 'site.book')?.args.id || '9002';
   const ids = raw.steps.filter(item => item.op === 'select.chapter' && item.args.id).map(item => item.args.id);
-  const [a, b = '70002', c = '70003', d = '70004'] = ids;
+  const [a = '70001', b = '70002', c = '70003', d = '70004'] = ids;
   const detail = await readFile(new URL('fixtures/detail.html', import.meta.url), 'utf8');
   const face = '<style>@font-face{font-family:"EncryptedFont";src:url("data:font/ttf;base64,' + shapes.ttf +
     '")}.forum-content{font-family:"EncryptedFont",sans-serif}</style>';
+  let prefix = '';
   const gm = new Map();
   const { page } = await fixturePage(t, browser, {
     candidate: true,
@@ -64,6 +70,7 @@ export async function checkProtocol(t, browser) {
         for (const node of document.querySelectorAll('.trans')) node.onclick = () => {
           localStorage.fixtureLanguage = node.dataset.encode;
           apply(node.dataset.encode);
+          if (!window.inPlace) location.reload();
         };
         apply(localStorage.fixtureLanguage || '0');
       });
@@ -72,15 +79,16 @@ export async function checkProtocol(t, browser) {
       if (url.origin !== origin) return;
       const match = /^\/detail\/(\d+)\.html$/.exec(url.pathname);
       let body;
-      if (match && [start, other].includes(match[1])) {
+      if (url.pathname === '/shelf') body = detail;
+      else if (match && [start, other].includes(match[1])) {
         const entries = match[1] === start ? [a, b, c] : [d, '70005', '70006', '70007'];
         const links = entries.map(id => '<a href="/forum/' + match[1] + '/' + id + '.html">' +
           (id === '70007' ? '漫畫與藝術' : '雲圖測試') + '</a>').join('');
         body = detail.replace(/<div id="chapterList">[\s\S]*?<\/div>/, '<div id="chapterList">' + links + '</div>');
       } else if (url.pathname.startsWith('/forum/')) {
         const id = url.pathname.split('/').pop().split('.')[0];
-        const mapped = [a,b,d].includes(id);
-        body = (mapped ? face : '') + '<div class="forum-content"><p>' +
+        const mapped = (ids.length ? [a,b,d] : [b]).includes(id);
+        body = (mapped ? face : '') + '<div class="forum-content">' + prefix + '<p>' +
           (mapped ? '雲远' : '雲圖測試軟體與歸橋'.repeat(10)) + '</p></div>';
       } else return;
       await route.fulfill({ contentType: 'text/html;charset=utf-8', body });
@@ -92,18 +100,23 @@ export async function checkProtocol(t, browser) {
   await page.setViewportSize({ width: 320, height: 700 });
   const downloads = [];
   page.on('download', file => downloads.push(file.suggestedFilename()));
-  await page.goto(origin + '/detail/' + start + '.html' + settingsHash + '-diagnostics');
+  const startPath = source ? '/detail/' + start + '.html' : '/shelf';
+  await page.goto(origin + startPath + settingsHash + '-diagnostics');
+  await page.locator('[data-enable]').click();
+  await page.locator('[data-warning=enable] [value=confirm]').click();
+  await page.locator('[data-enable]:checked').waitFor();
   if (source) await page.evaluate(async () => {
     const { brotliData } = await import('/__src/platform/data-sources.js');
     const { getData } = await import('/__src/platform/data-cache.js');
     await getData(brotliData);
   });
   const input = page.locator('input[type=file]').last();
-  const prompt = page.locator('[data-warning=debug]');
-  for (const text of examples) {
-    await input.setInputFiles({ name: 'example.json', mimeType: 'application/json', buffer: Buffer.from(text) });
-    await prompt.locator('button').first().click();
+  if (!source) {
+    await input.setInputFiles({ name: 'page.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...plan, steps: [{ op: 'inspect.catalog' }] })) });
+    await page.locator('[data-check-result]').filter({ hasText: /HTTPS/ }).waitFor();
   }
+  const prompt = page.locator('[data-warning=debug]');
   await input.setInputFiles(source || { name: 'test.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(raw)) });
   await prompt.waitFor();
   assert.deepEqual(await prompt.locator('code').allTextContents(), ops);
@@ -111,7 +124,10 @@ export async function checkProtocol(t, browser) {
   assert.equal(gm.get('esj-helper-debug-next'), undefined);
   await prompt.locator('[value=confirm]').click();
   const done = page.locator('[data-warning=finish]');
-  await done.waitFor({ timeout: 14000 });
+  await done.waitFor({ timeout: 16000 }).catch(async error => {
+    console.log(await page.locator('[data-check-result]').textContent(), await page.locator('#esj-debug-overlay').allTextContents());
+    throw error;
+  });
   assert.deepEqual(downloads, []);
   await done.locator('button').first().click();
   const event = page.waitForEvent('download');
@@ -124,7 +140,13 @@ export async function checkProtocol(t, browser) {
   assert.doesNotMatch(bytes.toString(), /https?:|\.html|base64|雲圖|藝術|漫画|測試書|cookie|password=/i);
   assert.equal(report.result, 'pass', JSON.stringify(report.results.filter(row => ['skipped','error'].includes(row.status))
     .map(row => [row.index, row.step, row.reason])));
+  if (source && !full) {
+    if (ops.includes('artifact.structure')) assert(report.results.find(r => r.step === 'artifact.structure').data.xhtml);
+    else assert(report.results.some(item => item.reason === 'expectedCancel'));
+    return;
+  }
   assert.equal(report.results.some(item => item.reason === 'expectedCancel'), true);
+  assert(report.results.some(item => item.reason === 'alreadyReloaded'));
   assert(report.results.some(item => item.data?.artifact?.bound));
   assert(report.results.some(item => item.data?.artifact?.pageChanged && item.data.artifact.title));
   assert(report.results.some(item => item.data?.reuse));
@@ -132,6 +154,10 @@ export async function checkProtocol(t, browser) {
   assert.equal(gm.get('esj-helper-debug-next'), '');
   assert.equal(gm.has('esj-helper-last-report'), false);
   if (source) return;
+  for (const text of examples) {
+    await input.setInputFiles({ name: 'example.json', mimeType: 'application/json', buffer: Buffer.from(text) });
+    await prompt.locator('button').first().click();
+  }
   async function manual(steps) {
     const json = JSON.stringify({ type, schemaVersion: 2, mode: 'direct', steps });
     await page.locator('#esj-helper-settings-page input[type=file]').setInputFiles({
@@ -142,6 +168,10 @@ export async function checkProtocol(t, browser) {
     await page.locator('[data-debug-save]').click();
     return JSON.parse(await readFile(await (await event).path()));
   }
+  assert.equal(await page.locator('[data-enable]').isChecked(), true);
+  assert.equal(report.results.filter(r => r.step === 'export.start').length, 4);
+  assert.equal(report.results.filter(r => r.reason === 'verified').length, 4);
+  assert(!report.results.find(r => r.step === 'export.wait')?.data?.structure);
   const sample = { op: 'inspect.cache', repeat: 3 };
   const na = { op: 'inspect.chapter' };
   assert.equal((await manual([sample, sample, sample, na])).result, 'pass');
@@ -154,4 +184,73 @@ export async function checkProtocol(t, browser) {
   const keep = await manual([{ op: 'select.chapter', args: { id: '99999', fallback: '70007' } }, ...direct]);
   assert(keep.results[0].data.fallback && keep.results[2].data.artifact.saveAttempted);
   assert.equal(downloads.filter(name => name.endsWith('.txt')).length, 1);
+
+  await page.evaluate(() => { window.inPlace = true; });
+  const language = await manual([{ op: 'site.language', args: { value: 'traditional' } }]);
+  assert.equal(language.restored, true);
+  assert.equal(gm.get('esj-helper-debug-next'), '');
+  const structure = [];
+  for (const head of ['<p>　<br></p>', '<p class="fixture-secret" style="margin:7px"></p>', '<hr>', '<span><hr></span>']) {
+    prefix = head;
+    const output = await manual([{ op: 'select.chapter', args: { position: 2, count: 2 } },
+      { op: 'export.start', args: { format: 'epub' } }, { op: 'export.wait' },
+      { op: 'artifact.structure', group: 5 }, { op: 'artifact.inspect', assert: { field: 'fonts', eq: 0 } }]);
+    assert.equal(output.result, 'pass');
+    assert.equal(output.results[2].data.counts.chapters, 2);
+    assert.equal(output.results[3].group, 5);
+    assert.doesNotMatch(JSON.stringify(output), /fixture-secret|7px|雲圖|70005|https?:|<p|class=|style=/);
+    structure.push(output.results[3].data);
+  }
+  const [plain, marked, rule, span] = structure;
+  assert.deepEqual([plain.source.empty,plain.source.spaces,plain.source.br,plain.clean.empty,plain.xhtml.empty], [1,1,1,0,0]);
+  assert.equal(plain.origin.empty, 'source');
+  assert.deepEqual([marked.stop,marked.clean.empty,marked.xhtml.spacing,marked.origin.empty], ['attributes',1,1,'retained']);
+  assert.deepEqual([rule.stop,rule.xhtml.hr,rule.origin.hr], ['hr',1,'retained']);
+  assert.deepEqual([span.source.hr,span.clean.separator,span.xhtml.border,span.origin.separator], [1,1,1,'cleaned']);
+  prefix = '';
+  async function launch(steps) {
+    await input.setInputFiles({ name: 'pause.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ type, schemaVersion: 2, steps })) });
+    await prompt.locator('[value=confirm]').click();
+  }
+  const delay = { op:'wait.delay', args:{ ms:400 } };
+  await page.setViewportSize({ width: 540, height: 324 });
+  await page.emulateMedia({ reducedMotion:'reduce', colorScheme:'dark' });
+  await launch([{ op:'panel.open' }, delay, { op:'panel.wait', args:{ state:'ready' } }, { op:'panel.close' }]);
+  const pause = page.locator('[data-pause]');
+  await page.locator('dialog[data-probe][open]').waitFor();
+  assert(await page.locator('#esj-helper-settings-page').isHidden());
+  await pause.click();
+  await page.locator('[data-stop]:enabled').waitFor();
+  const count = page.locator('#esj-debug-overlay [data-count]');
+  const frozen = await count.innerText();
+  assert.match(frozen, /[12] \/ 4/);
+  await page.waitForTimeout(450);
+  assert.equal(await count.innerText(), frozen);
+  assert(await page.locator('dialog[data-probe][open]').isVisible());
+  await pause.click();
+  await page.locator('[data-debug-save]:enabled').waitFor();
+  assert.equal(JSON.parse(gm.get('esj-helper-debug-report')).result, 'pass');
+  assert.equal(await page.locator('#esj-debug-overlay').count(), 0);
+  await launch([na, { op:'wait.delay', args:{ ms:1000 } }, na]);
+  await page.locator('[data-count]').filter({ hasText: /1 \/ 3/ }).waitFor();
+  await page.reload();
+  const recover = page.locator('[data-warning=recover]');
+  await recover.waitFor();
+  assert.equal(JSON.parse(gm.get('esj-helper-debug-report')).completed, 1);
+  assert.equal(await pause.count(), 0);
+  await recover.locator('[value=confirm]').click();
+  await page.locator('[data-debug-save]:enabled').waitFor();
+  assert.equal(JSON.parse(gm.get('esj-helper-debug-report')).completed, 3);
+  await launch([{ op:'panel.open' }, delay, { op:'panel.close' }]);
+  await page.locator('[data-count]').filter({ hasText: /1 \/ 3/ }).waitFor();
+  await page.reload();
+  await page.locator('[data-debug-save]:enabled').waitFor();
+  assert.equal(JSON.parse(gm.get('esj-helper-debug-report')).reason, 'interrupted');
+  assert.equal(await pause.count(), 0);
+  await page.locator('[data-enable]').click();
+  await page.locator('[data-enable]:enabled:not(:checked)').waitFor();
+  assert.equal(gm.get('esj-helper-debug-report'), '');
+  assert.equal(gm.get('esj-helper-debug-next'), '');
+  assert(await page.locator('[data-import]').isDisabled());
 }

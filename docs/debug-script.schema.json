@@ -80,6 +80,11 @@
                     "properties": {},
                     "required": []
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
@@ -102,6 +107,11 @@
                     "additionalProperties": false,
                     "properties": {},
                     "required": []
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
                   },
                   "repeat": {
                     "type": "integer",
@@ -126,6 +136,11 @@
                     "properties": {},
                     "required": []
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
@@ -148,6 +163,11 @@
                     "additionalProperties": false,
                     "properties": {},
                     "required": []
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
                   },
                   "repeat": {
                     "type": "integer",
@@ -172,6 +192,145 @@
                     "properties": {},
                     "required": []
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
+                  "repeat": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  },
+                  "assert": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "chapters",
+                              "extras"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000
+                          }
+                        },
+                        "required": [
+                          "field",
+                          "eq"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "op"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "op": {
+                    "const": "wait.delay"
+                  },
+                  "args": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2000
+                      }
+                    },
+                    "required": [
+                      "ms"
+                    ]
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
+                  "repeat": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  }
+                },
+                "required": [
+                  "op",
+                  "args"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "op": {
+                    "const": "panel.wait"
+                  },
+                  "args": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "state": {
+                        "enum": [
+                          "ready",
+                          "busy",
+                          "result"
+                        ]
+                      },
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 8000
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
+                  "repeat": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  }
+                },
+                "required": [
+                  "op",
+                  "args"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "op": {
+                    "const": "artifact.structure"
+                  },
+                  "args": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {},
+                    "required": []
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
@@ -194,6 +353,11 @@
                     "additionalProperties": false,
                     "properties": {},
                     "required": []
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
                   },
                   "repeat": {
                     "type": "integer",
@@ -233,6 +397,11 @@
                         "enum": [
                           "comicArt"
                         ]
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3
                       }
                     },
                     "required": [],
@@ -258,6 +427,11 @@
                         "id"
                       ]
                     }
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
                   },
                   "repeat": {
                     "type": "integer",
@@ -290,15 +464,24 @@
                     },
                     "required": []
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
                   },
                   "assert": {
-                    "enum": [
-                      "reuse",
-                      "mapped"
+                    "oneOf": [
+                      {
+                        "enum": [
+                          "reuse",
+                          "mapped"
+                        ]
+                      }
                     ]
                   }
                 },
@@ -343,6 +526,11 @@
                     },
                     "required": []
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
@@ -384,6 +572,11 @@
                       "format"
                     ]
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
@@ -418,6 +611,11 @@
                     },
                     "required": []
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
@@ -440,6 +638,11 @@
                     "additionalProperties": false,
                     "properties": {},
                     "required": []
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
                   },
                   "repeat": {
                     "type": "integer",
@@ -464,15 +667,24 @@
                     "properties": {},
                     "required": []
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
                   },
                   "assert": {
-                    "enum": [
-                      "ready",
-                      "result"
+                    "oneOf": [
+                      {
+                        "enum": [
+                          "ready",
+                          "result"
+                        ]
+                      }
                     ]
                   }
                 },
@@ -492,6 +704,11 @@
                     "additionalProperties": false,
                     "properties": {},
                     "required": []
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
                   },
                   "repeat": {
                     "type": "integer",
@@ -516,6 +733,11 @@
                     "properties": {},
                     "required": []
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
@@ -539,16 +761,45 @@
                     "properties": {},
                     "required": []
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
                   },
                   "assert": {
-                    "enum": [
-                      "title",
-                      "bound",
-                      "normal"
+                    "oneOf": [
+                      {
+                        "enum": [
+                          "title",
+                          "bound",
+                          "normal"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "fonts"
+                            ]
+                          },
+                          "eq": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000
+                          }
+                        },
+                        "required": [
+                          "field",
+                          "eq"
+                        ]
+                      }
                     ]
                   }
                 },
@@ -569,16 +820,25 @@
                     "properties": {},
                     "required": []
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
                   },
                   "assert": {
-                    "enum": [
-                      "sameBody",
-                      "sameTitle",
-                      "sameFonts"
+                    "oneOf": [
+                      {
+                        "enum": [
+                          "sameBody",
+                          "sameTitle",
+                          "sameFonts"
+                        ]
+                      }
                     ]
                   }
                 },
@@ -605,6 +865,11 @@
                     "required": [
                       "id"
                     ]
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
                   },
                   "repeat": {
                     "type": "integer",
@@ -641,6 +906,11 @@
                       "value"
                     ]
                   },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
+                  },
                   "repeat": {
                     "type": "integer",
                     "minimum": 1,
@@ -664,6 +934,11 @@
                     "additionalProperties": false,
                     "properties": {},
                     "required": []
+                  },
+                  "group": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 96
                   },
                   "repeat": {
                     "type": "integer",

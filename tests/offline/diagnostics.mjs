@@ -118,6 +118,7 @@ export async function checkDiagnostics(t, browser) {
   assert.equal(normal.counts.chapters, 1);
   assert.equal(normal.details.length, 0);
   assert.match(await page.locator('[data-tool-label=saveHint]').innerText(), /TXT · 1 章 · 報告僅本頁有效/);
+  await enableDebug(page);
   await runPlan(page, 'chapter');
   assert.deepEqual(await report('success'), normal);
   await page.setViewportSize({ width: 360, height: 700 });
@@ -190,7 +191,7 @@ export async function checkDiagnostics(t, browser) {
     for (const el of document.querySelectorAll('.trans')) el.classList.toggle('active', el.dataset.encode === '1');
   });
   await toggle.click();
-  assert.match(await warn.innerText(), /启用后，ESJ Helper/);
+  assert.match(await warn.innerText(), /ESJ Helper 将记录导出时的运行环境/);
   await warn.locator('[value=confirm]').click();
   await page.locator('[data-tool-label=scope]').filter({ hasText: /僅本頁有效|仅本页有效/ }).waitFor();
   await bookView();
@@ -251,6 +252,12 @@ const plans = {
   invalid: plan([all[0], 'unknown']), duplicate: plan([all[1], all[1]])
 };
 
+async function enableDebug(page) {
+  assert(await page.locator('[data-import]').isDisabled());
+  await page.locator('[data-enable]').click();
+  await page.locator('[data-warning=enable] [value=confirm]').click();
+  await page.locator('[data-enable]:checked').waitFor();
+}
 async function choose(page, value) {
   await page.locator('#esj-helper-settings-page input[type=file]').setInputFiles({
     name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(typeof value === 'string' ? value : JSON.stringify(value))
@@ -275,6 +282,8 @@ async function runPlan(page, key) {
 export async function checkPlans(page, requests, native) {
   const out = process.env.ESJ_DIAGNOSTIC_SAMPLES;
   if (out) for (const [key, value] of Object.entries(plans)) await writeFile(join(out, 'plan-' + key + '.json'), JSON.stringify(value));
+  await enableDebug(page);
+  assert(!await page.locator('[data-record]').isChecked());
   const feedback = page.locator('a[data-open=feedback]');
   assert.equal(await feedback.getAttribute('href'), 'https://github.com/Mr-233333/ESJ-Helper/issues');
   assert.equal(await feedback.getAttribute('referrerpolicy'), 'no-referrer');
@@ -336,10 +345,14 @@ export async function checkPlans(page, requests, native) {
   assert.equal([...requests].filter(([key]) => key.includes('pythonhosted') || key.includes('jsdelivr')).reduce((n, [, count]) => n + count, 0), 2);
   assert.deepEqual(await page.evaluate(() => [effects.writes, fixtureImageRequests.length]), [0, 0]);
   await page.evaluate(() => {
+    // A pending Worker reaches its independent step deadline before pause.
+    const timer = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => timer(fn, ms === 5000 ? 700 : ms, ...args);
     window.Worker = class { postMessage() {} terminate() { window.stopped = true; } };
   });
-  await choose(page, plans.font);
+  await choose(page, plan(['check.font','inspect.cache']));
   await diagnostic.locator('[value=confirm]').click();
+  await page.locator('[data-pause]').click();
   await page.locator('[data-stop]').click();
   assert(await page.evaluate(() => window.stopped));
   await page.locator('[data-check-result]').filter({ hasText: /已取消/ }).waitFor();

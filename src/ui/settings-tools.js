@@ -1,7 +1,9 @@
 import { diagnosticState, observeDiagnostics, refreshDiagnostics, switchDiagnostics } from '../diagnostic-store.js';
 import { parsePlan } from '../debug/protocol.js';
-import { resume } from '../debug/navigation.js';
-import { execute } from '../debug/runner.js';
+import { enabled, lastDebug, switchDebug, preflight, resume, complete } from '../debug/navigation.js';
+import { debugOverlay } from './debug-overlay.js';
+import { whenSiteReady } from '../site/startup.js';
+import { execute, interrupted } from '../debug/runner.js';
 import { inspectCache } from '../debug-plan.js';
 import { saveDiagnostic } from '../platform/download.js';
 import { settingsHash } from './settings-navigation.js';
@@ -28,17 +30,39 @@ const labels = {
   debug: ['調試', '调试'], import: ['匯入', '导入'],
   file: ['匯入調試腳本', '导入调试脚本'], fileHint: ['按檔案指定的項目執行內建檢查', '按文件指定的项目运行内置检查'],
   warn: ['警告', '警告'], cancel: ['取消', '取消'], yes: ['確認啟用', '确认启用'], execute: ['確認執行', '确认运行'],
-  start: ['啟用後，ESJ Helper 會記錄匯出耗時、章節序號及異常資訊。', '启用后，ESJ Helper 会记录导出耗时、章节序号及异常信息。'],
-  privacy: ['報告不含書名、正文、密碼或登入憑證，不會自動上傳。', '报告不含书名、正文、密码或登录凭据，不会自动上传。'],
-  retention: ['本機只保留最近一份報告，24 小時後失效。關閉診斷會清除記錄。', '本机只保留最近一份报告，24 小时后失效。关闭诊断会清除记录。'],
+  start: ['ESJ Helper 將記錄匯出時的執行環境、章節序號、處理耗時及異常資訊。報告不含書名、正文、密碼或登入憑證，不會自動上傳。',
+    'ESJ Helper 将记录导出时的运行环境、章节序号、处理耗时及异常信息。报告不含书名、正文、密码或登录凭据，不会自动上传。'],
+  privacy: ['診斷報告可能間接反映您的閱讀記錄。', '诊断报告可能间接反映您的阅读记录。'],
+  share: ['分享前請核查報告內容並確認接收方可信。自行披露報告產生的風險由您承擔。', '分享前请核查报告内容并确认接收方可信。自行披露报告产生的风险由您承担。'],
+  retention: ['本機僅保留最近一份報告，24 小時後失效。關閉診斷將清除相關記錄。', '本机仅保留最近一份报告，24 小时后失效。关闭诊断将清除相关记录。'],
   transient: ['本頁只保留最近一份報告。重新整理、離開書頁或關閉診斷會清空記錄。', '本页只保留最近一份报告。刷新、离开书页或关闭诊断会清空记录。'],
-  trust: ['請確認檔案來源可信，並核對下方列出的檢查項目。', '请确认文件来源可信，并核对下方列出的检查项目。'],
+  enable: ['啟用調試','启用调试'], debugHint: ['關閉後清除報告與待續任務','关闭后清除报告和待恢复任务'],
+  intro: ['調試功能僅供故障排查及功能測試使用。經您確認，ESJ Helper 可按腳本自動存取站內頁面、讀取章節、切換設定並試匯出檔案，可能產生額外流量和裝置資源消耗。',
+    '调试功能仅供故障排查及功能测试使用。经您确认，ESJ Helper 可按脚本自动访问站内页面、读取章节、切换设置并试导文件，可能产生额外流量和设备资源消耗。'],
+  trust: ['請勿執行來源不明或未經核實的調試腳本。','请勿运行来源不明或未经核实的调试脚本。'],
+  risk: ['ESJ Helper 僅允許呼叫預設介面，不執行外部程式碼，不自動上傳調試報告。請核實腳本用途，自行承擔執行第三方腳本的風險。',
+    'ESJ Helper 仅允许调用预设接口，不执行外部代码，不自动上传调试报告。请核实脚本用途，自行承担运行第三方脚本的风险。'],
+  'artifact.structure': ['比較章首結構','比较章首结构'], structure: ['讀取章首節點特徵與清理原因','读取章首节点特征和清理原因'],
+  'panel.wait': ['等待面板狀態','等待面板状态'], 'wait.delay': ['短暫等待','短暂等待'],
+  active: ['調試執行中','调试运行中'], pause: ['暫停調試','暂停调试'], pausing: ['正在暫停…','正在暂停…'],
+  paused: ['調試已暫停','调试已暂停'], continue: ['繼續調試','继续调试'], stop: ['終止調試','终止调试'],
+  progress: ['調試進度','调试进度'], locked: ['頁面互動已鎖定','页面交互已锁定'],
+  skipped: ['跳過','跳过'], error: ['失敗','失败'], interrupted: ['調試中斷，請先儲存部分報告','调试中断，请先保存部分报告'],
+  recover: ['頁面意外重新整理，是否從已記錄的安全步驟繼續？','页面意外刷新，是否从已记录的安全步骤继续？'],
+  page: ['請在 HTTPS 作品詳情頁執行或指定起始作品','请在 HTTPS 作品详情页运行或指定起始作品'],
+  catalog: ['找不到可用目錄，請確認登入並等待目錄載入','找不到可用目录，请确认登录并等待目录加载'],
+  panel: ['下載面板未就緒，請等待頁面載入','下载面板未就绪，请等待页面加载'],
+  dialog: ['請使用支援原生對話框的瀏覽器','请使用支持原生对话框的浏览器'],
+  storage: ['請檢查腳本管理器私有儲存與分頁儲存權限，並關閉其他調試任務','请检查脚本管理器私有存储和标签页存储权限，并关闭其他调试任务'],
+  navigation: ['跳轉或續跑驗證失敗，請確認頁面及網站語言','跳转或续跑校验失败，请确认页面及网站语言'],
+  languageError: ['切換或還原未確認，請手動核對網站語言','切换或还原未确认，请手动核对网站语言'],
+  missingTarget: ['目錄中未找到目標範圍','目录中未找到目标范围'], assertion: ['斷言未通過','断言未通过'],
   offline: ['本次只在本機執行所列的內建檢查，不執行外部程式碼，不連網，也不會修改快取。',
     '本次只在本机运行所列的内置检查，不执行外部代码，不联网，也不会修改缓存。'],
   checks: ['本次檢查項目', '本次检查项目'], invalid: ['調試檔案無效', '调试文件无效'], running: ['檢查中', '检查中'],
   'inspect.cache': ['唯讀快取', '只读缓存'], 'check.conversion': ['短句轉換', '短句转换'],
   'inspect.chapter': ['章節類型', '章节类型'], 'check.font': ['字型 Worker 與 Brotli', '字体 Worker 与 Brotli'],
-  'inspect.catalog': ['檢視目錄', '查看目录'], 'select.chapter': ['選擇單章', '选择单章'],
+  'inspect.catalog': ['檢視目錄', '查看目录'], 'select.chapter': ['選擇章節', '选择章节'],
   'sample.language': ['原文抽樣', '原文抽样'], 'export.configure': ['設定轉換和字型', '设置转换和字体'],
   'export.start': ['啟動匯出', '启动导出'], 'export.wait': ['等待匯出', '等待导出'], 'export.cancel': ['取消匯出', '取消导出'],
   'panel.open': ['開啟下載面板', '打开下载面板'], 'panel.observe': ['觀察面板', '观察面板'],
@@ -93,12 +117,15 @@ export function mountTools(page, main, showRoute) {
       `<label class="esj-setting-row">${caption('toggle', label('scope'))}<input class="esj-setting-switch" type="checkbox" role="switch" data-record></label>
       ${button('retryOff', 'data-retry-off hidden')}` +
       row('save', label('saveHint'), button('export', 'data-report disabled')))}
-    ${card('debug', row('file', label('fileHint'), button('import', 'data-import') + button('cancel', 'data-stop hidden')) +
+    ${card('debug', `<label class="esj-setting-row">${caption('enable', label('debugHint'))}<input class="esj-setting-switch" type="checkbox" role="switch" data-enable disabled></label>` +
+      row('file', label('fileHint'), button('import', 'data-import disabled')) +
       row('result', '<span data-check-result role="status"></span>', button('export', 'data-debug-save disabled')))}
     <input type="file" hidden accept=".json,application/json">
     ${back}</div>
-    ${warning('record', ['start','privacy','retention'].map(key => '<p>' + label(key) + '</p>').join(''), 'yes')}
-    ${warning('debug', `<p>${label('trust')}</p><p data-effects></p><strong>${label('checks')}</strong><ul></ul>`, 'execute')}
+    ${warning('record', `<p>${label('start')}</p><p><b>${label('privacy')}</b>${label('share')}</p><p>${label('retention')}</p>`, 'yes')}
+    ${warning('enable', `<p>${label('intro')}</p><p><b>${label('trust')}</b>${label('risk')}</p>`, 'yes')}
+    ${warning('debug', `<p data-effects></p><ul></ul>`, 'execute')}
+    ${warning('recover', `<p>${label('recover')}</p>`, 'continue')}
     ${warning('finish', `<p>${label('ask')}</p>`, 'download')}`;
   page.append(tools);
   const find = selector => tools.querySelector(selector);
@@ -116,7 +143,8 @@ export function mountTools(page, main, showRoute) {
     toggle.disabled = !!state.revokeError;
     find('[data-tool-label=scope]').textContent = state.revokeError ? text(state.revokeError) : text('scope') + (state.local ? ' · ' + text('local') : '');
     find('[data-tool-label=retention]').textContent = text(state.memory ? 'transient' : 'retention');
-    save.disabled = !state.latest;
+    save.disabled = !state.enabled || !state.latest;
+    save.closest('.esj-setting-row').classList.toggle('esj-muted', !state.enabled);
     let hint = text(state.enabled ? 'waiting' : 'saveHint');
     if (state.latest) {
       const { format, result, counts, cover } = JSON.parse(state.latest);
@@ -174,7 +202,12 @@ export function mountTools(page, main, showRoute) {
   const file = find('input[type=file]');
   const status = find('[data-check-result]');
   const output = find('[data-debug-save]');
-  const stop = find('[data-stop]');
+  const on = find('[data-enable]');
+  const enable = find('[data-warning=enable]');
+  const recovery = find('[data-warning=recover]');
+  recovery.querySelector('h2 span').dataset.toolLabel = 'debug';
+  recovery.querySelector('button span').dataset.toolLabel = 'stop';
+  debug.querySelector('h2 span').dataset.toolLabel = 'execute';
   const choose = find('[data-import]');
   const finish = find('[data-warning=finish]');
   finish.querySelector('h2 span').dataset.toolLabel = 'result';
@@ -183,7 +216,7 @@ export function mountTools(page, main, showRoute) {
     try { saveDiagnostic(JSON.stringify(results), 'debug'); }
     catch { status.textContent = text('retry'); }
   };
-  let selection, inputPlan, results, message, progress, running;
+  let selection, inputPlan, results, message, overlay, running, active = false;
   function render() {
     const plan = inputPlan?.plan;
     const names = new Set(plan?.steps.map(step => step.op));
@@ -196,59 +229,94 @@ export function mountTools(page, main, showRoute) {
     }));
     find('[data-effects]').textContent = plan?.flags.length ?
       plan.flags.map(key => text(key === 'save' ? 'saveFiles' : key)).join('，') + '。' : text('offline');
-    status.textContent = running ? text('running') + ' · ' + progress :
-      message ? text(message) : results ? text(results.result === 'failed' ? 'failedRun' : results.result) +
-        ' · ' + results.counts.pass + ' ' + text('pass') + ' / ' + results.results.length : text('empty');
-    choose.hidden = !!running;
-    stop.hidden = !running;
-    output.disabled = !results || !!running;
+    status.textContent = message ? text(message) : text('empty');
+    if (!message && results) {
+      const { counts, result, reason } = results;
+      const bad = results.results.find(row => ['error','skipped'].includes(row.status) && row.reason !== 'stopped');
+      status.textContent = text(result === 'failed' ? 'failedRun' : result) + '\n' +
+        ['pass','observed','skipped','error','na'].filter(key => counts[key]).map(key => text(key) + ' ' + counts[key]).join(' · ');
+      const why = reason || bad?.reason;
+      if (reason && results.lastStep) status.append('\n' + results.lastStep);
+      if (why) {
+        const detail = document.createElement('b');
+        detail.textContent = (!reason && bad ? '#' + bad.index + ' ' + bad.step + ' · ' : '') + (labels[why] ? text(why) : why);
+        status.append('\n', detail);
+      }
+    }
+    on.checked = active;
+    choose.disabled = !active || !!running;
+    file.disabled = choose.disabled;
+    output.disabled = !active || !results || !!running;
+    for (const item of [choose,output]) item.closest('.esj-setting-row').classList.toggle('esj-muted', !active);
+    overlay?.translate();
   }
   function reset(note) {
     selection?.abort('cancelled');
     selection = inputPlan = undefined;
     message = note;
     file.value = '';
-    if (debug.open) debug.close();
+    for (const item of [debug,enable,recovery]) if (item.open) item.close();
     if (finish.open) finish.close();
     render();
   }
-  choose.onclick = () => { if (!running) { reset(); file.click(); } };
+  choose.onclick = () => { if (!choose.disabled) { reset(); file.click(); } };
   file.onchange = async () => {
     const input = file.files[0];
-    if (running) return;
+    if (running || !active) return;
     reset();
     if (!input || current !== 'diagnostics') return;
     const { signal } = selection = new AbortController();
     try {
       const parsed = await parsePlan(input);
+      const issue = await preflight(parsed);
       if (signal.aborted) return;
+      if (issue) return reset(issue);
       inputPlan = parsed;
       render();
       debug.showModal();
     } catch { if (!signal.aborted) reset('invalid'); }
   };
   async function start(parsed) {
-    if (running || current !== 'diagnostics') return;
+    if (!active || running || current !== 'diagnostics') return;
     running = selection = new AbortController();
     inputPlan = message = results = undefined;
-    progress = '';
-    render();
     try {
-      results = await execute(parsed, running, (index, total) => {
-        progress = index + '/' + total;
-        render();
-      });
+      overlay = debugOverlay(running, parsed.plan.steps.length, text);
+      render();
+      results = await execute(parsed, running, overlay);
     } catch { message = 'failedRun'; }
     finally {
-      running = selection = undefined;
+      overlay?.close();
+      overlay = running = selection = undefined;
       render();
+      if (current === 'diagnostics') (results ? output : choose).focus({ preventScroll:true });
     }
     if (results && parsed.plan.onFinish === 'prompt' && current === 'diagnostics') finish.showModal();
   }
-  debug.oncancel = () => reset();
-  stop.onclick = () => running?.abort('cancelled');
+  async function setActive(value) {
+    on.disabled = true;
+    reset();
+    try {
+      await switchDebug(value);
+      active = value;
+      if (!active) results = undefined;
+    } catch { message = 'storage'; }
+    on.disabled = false;
+    render();
+  }
+  on.onchange = () => {
+    on.checked = active;
+    if (!active) enable.showModal();
+    else void setActive(false);
+  };
   let confirmed;
-  for (const dialog of [debug, finish]) {
+  enable.onsubmit = event => {
+    event.preventDefault();
+    if (confirmed === enable && enable.open && event.submitter?.value === 'confirm') void setActive(true);
+    enable.close();
+  };
+  debug.oncancel = () => reset();
+  for (const dialog of [enable, debug, recovery, finish]) {
     dialog.querySelector('[value=confirm]').addEventListener('click', event => {
       if (!event.isTrusted) return event.preventDefault();
       confirmed = dialog;
@@ -267,9 +335,47 @@ export function mountTools(page, main, showRoute) {
     if (confirmed === finish && finish.open && event.submitter?.value === 'confirm') saveDebug();
     finish.close();
   };
-  void resume().then(parsed => {
-    if (parsed && !selection && !running) return start(parsed);
-  }).catch(() => {});
+  recovery.oncancel = () => reset();
+  recovery.onsubmit = event => {
+    event.preventDefault();
+    if (confirmed !== recovery || !recovery.open || !inputPlan || event.submitter?.value !== 'confirm') return reset();
+    recovery.close();
+    void start(inputPlan);
+  };
+  async function load(restore) {
+    if (running || selection) return;
+    on.disabled = true;
+    try {
+      const allowed = await enabled();
+      const saved = allowed && (!restore || current === 'diagnostics') ? await lastDebug() : undefined;
+      if (running || selection) return;
+      active = allowed;
+      results = saved;
+      if (!restore || !active) return;
+      const parsed = await resume();
+      if (!parsed || running || selection) return;
+      if (current !== 'diagnostics') {
+        parsed.issue = 'navigation';
+        history.replaceState(history.state, '', settingsHash + '-diagnostics');
+        restoring = true;
+        try { showRoute(); } finally { restoring = false; }
+      }
+      if (parsed.issue || parsed.ask) {
+        results = interrupted(parsed);
+        await complete(parsed.state, results);
+        if (parsed.ask && !parsed.issue) {
+          inputPlan = parsed;
+          recovery.showModal();
+        }
+      } else await start(parsed);
+    } catch { message = 'storage'; }
+    finally {
+      on.disabled = false;
+      render();
+    }
+  }
+  let initialized = false, restoring = false;
+  whenSiteReady(() => { initialized = true; void load(true); });
   window.addEventListener('pagehide', () => {
     current = undefined;
     reader?.abort();
@@ -283,7 +389,10 @@ export function mountTools(page, main, showRoute) {
       reset();
       prompt.close();
       current = route;
-      if (route === 'diagnostics') void refreshDiagnostics();
+      if (route === 'diagnostics') {
+        void refreshDiagnostics();
+        if (initialized && !restoring) void load(false);
+      }
       if (route === 'cache') {
         cache = undefined;
         const { signal } = reader = new AbortController();

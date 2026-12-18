@@ -27,7 +27,7 @@ function resolveImages({ html, images, css }, imageAssets) {
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, deliver = downloadFile, counts = {}, fontMode = 'optimize'
+  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, structure, deliver = downloadFile, counts = {}, fontMode = 'optimize'
 }) {
   const fonts = chapterFonts(fontMode, signal, counts);
   const runImageTask = createTaskPool(() => imageConcurrency);
@@ -55,9 +55,11 @@ export async function exportEpub(chapters, book, convert, setProgress, {
       const title = convert ? convert(ch.title) : ch.title;
       try {
         const chapter = await fetchChapter(ch, signal, gate, index + 1);
+        const probe = index === 0 ? structure : undefined;
+        probe?.('source', chapter);
         const prepared = await measure(signal, 'fontPrepare', () => fonts.prepare(chapter, convert, index + 1));
         parsing = true;
-        const parsed = parseChapterContent(chapter, imgCounter, imgMap, prepared.convert, Boolean(prepared.css));
+        const parsed = parseChapterContent(chapter, imgCounter, imgMap, prepared.convert, Boolean(prepared.css), probe);
         parsed.images.forEach(im => { im.slot = index + 1; allImages.push(im); });
         trace(signal, 'chapter', !('convert' in prepared) ? 'protected' : prepared.convert ? 'converted' : 'original');
         return { title, ...parsed, css: prepared.css };

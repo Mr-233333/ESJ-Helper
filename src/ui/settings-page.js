@@ -9,11 +9,11 @@ const settingsPageId = 'esj-helper-settings-page';
 const settingsOpen = 'esj-helper-settings-open';
 const settingsRouteStyleId = 'esj-helper-settings-route-style';
 const settingsRouteStyles = `
-    :root.${settingsOpen} body > .offcanvas-wrapper > :not(#${settingsPageId}),
-    :root.${settingsOpen} body > .navbar > .customizer,
-    :root.${settingsOpen} body > .navbar > .customizer-backdrop,
-    :root.${settingsOpen} body > .scroll-to-top-btn,
-    :root.${settingsOpen} body > .scroll-to-end-btn { display: none !important; }
+    :root.${settingsOpen}:not(.esj-debug-running) body > .offcanvas-wrapper > :not(#${settingsPageId}),
+    :root.${settingsOpen}:not(.esj-debug-running) body > .navbar > .customizer,
+    :root.${settingsOpen}:not(.esj-debug-running) body > .navbar > .customizer-backdrop,
+    :root.${settingsOpen}:not(.esj-debug-running) body > .scroll-to-top-btn,
+    :root.${settingsOpen}:not(.esj-debug-running) body > .scroll-to-end-btn { display: none !important; }
 `;
 
 const isSettings = () => location.hash === settingsHash || !!toolRoute();
@@ -137,8 +137,24 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-warning li { overflow-wrap: anywhere; }
     #${settingsPageId} [data-check-result] { overflow-wrap: anywhere; }
     #${settingsPageId} .esj-warning { box-sizing: border-box; width: min(420px, calc(100% - 38px)); font-size: 15px; line-height: 1.6; }
-    #${settingsPageId} .esj-warning h2 { font-size: 20px; margin: 0; text-align: center; }
-    #${settingsPageId} .esj-warning p { text-indent: 2em; font-size: 15px; line-height: inherit; margin: 0 0 1em; }
+    :root.esj-debug-running, :root.esj-debug-running body { overflow:hidden !important; overscroll-behavior:none; }
+    :root.esj-debug-running #${settingsPageId} { display:none !important; }
+    #${settingsPageId} [data-view=diagnostics] label.esj-setting-row { padding-bottom:12px; border-bottom:1px solid #88998d52; }
+    #${settingsPageId} .esj-muted { opacity:.52; filter:grayscale(1); }
+    #${settingsPageId} :is([data-warning=record],[data-warning=enable]) :is(h2,b),
+    #${settingsPageId} [data-check-result] b { color:#bc343b; }
+    #${settingsPageId} .esj-warning :is(b,strong) { font-weight:700; }
+    #${settingsPageId} .esj-warning { overflow:auto; overscroll-behavior:contain; max-height:calc(100dvh - 32px); }
+    #${settingsPageId} .esj-warning li { margin:4px 0; }
+    #${settingsPageId} .esj-warning [value=confirm] { background:#b6313b; color:white; border-color:#b6313b; }
+    @media (prefers-color-scheme:dark) {
+      #${settingsPageId} .esj-warning[open] { background:#252b28; color:#f4f7f5; }
+      #${settingsPageId} .esj-warning[open] :is(.card-header,.card-body,h2,p) { background:none; color:inherit; }
+      #${settingsPageId} .esj-warning[open] code { color:#98c6a9; }
+      #${settingsPageId} :is([data-warning=record],[data-warning=enable])[open] :is(h2,b) { color:#ff9395; }
+    }
+    #${settingsPageId} .esj-warning h2 { font-size: 20px; font-weight:600; margin: 0; text-align: center; }
+    #${settingsPageId} .esj-warning p { text-indent:0; text-align:left; font-size:15px; line-height:inherit; margin:0 0 12px; }
     #${settingsPageId} .esj-warning li { list-style: disc; }
     .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
     .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
