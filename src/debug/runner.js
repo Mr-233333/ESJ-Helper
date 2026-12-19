@@ -118,9 +118,10 @@ function locate(chapters, args) {
   return find(args.id) || (args.fallback && find(args.fallback));
 }
 
-export function interrupted({ state, issue, plan }) {
+export function interrupted({ state, issue, plan, pending }) {
   const report = { ...state.report, lastStep: state.lastStep };
   report.reason = issue || 'interrupted';
+  if (pending) report.pending = { index: state.next + 1, step: state.lastStep, stage: 'verification' };
   report.completed = state.next;
   report.elapsedMs = Math.max(0, Date.now() - state.started);
   report.budget ??= { ...plan.budget };
@@ -130,9 +131,9 @@ export function interrupted({ state, issue, plan }) {
   return report;
 }
 
-export async function execute({ raw, plan, state, pending, delayed }, controller, ui) {
+export async function execute({ raw, plan, state, pending, delayed, uiLanguage }, controller, ui) {
   const { signal } = controller;
-  state ??= { raw, started: Date.now(), next: 0, original: activeSiteEncoding(),
+  state ??= { raw, uiLanguage, started: Date.now(), next: 0, original: activeSiteEncoding(),
     report: { schemaVersion: 2, version: SCRIPT_VERSION, requests: 0, dropped: 0, results: [] } };
   const { report } = state;
   const limits = state.limits = plan.budget;
@@ -141,7 +142,7 @@ export async function execute({ raw, plan, state, pending, delayed }, controller
   if (delayed) report.delayedReload = true;
   let paused, late;
   const elapsed = () => Math.max(0, (paused ?? Date.now()) - state.started);
-  const owner = { signal, report, maxRequests: limits.maxRequests, abort: reason => controller.abort(reason) };
+  const owner = { signal, report, language: state.uiLanguage, maxRequests: limits.maxRequests, abort: reason => controller.abort(reason) };
   let timer, leaving = false;
   let opened = false, task, config = state.config ?? defaults, selected, catalog, book, previous, artifact;
   let stopped;
@@ -310,6 +311,14 @@ export async function execute({ raw, plan, state, pending, delayed }, controller
     throw Error();
   }
 
+  // Only report fields cross into the exportable record. Never copy the
+  // navigation intent, manager ticket or the plan to this snapshot.
+  function progress(stage) {
+    const snapshot = interrupted({ state, plan });
+    snapshot.pending = { index: state.next + 1, step: state.lastStep, stage };
+    return snapshot;
+  }
+
   async function move(op, args, ms) {
     const path = op === 'site.book' ? '/detail/' + args.id + '.html' : location.pathname + location.search;
     if (op === 'site.book' && args.id === detailId()) return pass(undefined, 'alreadyThere');
@@ -324,7 +333,7 @@ export async function execute({ raw, plan, state, pending, delayed }, controller
     if (!plan.recovery) throw Error();
     charge();
     const intent = { op, path, language, index: state.next, start: elapsed(), ms };
-    await checkpoint(state, false, intent);
+    await checkpoint(state, false, intent, undefined, progress('navigation'));
     if (language) await markLanguage(state, language);
     await gate();
     if (language && languageTarget(state, args.value) !== language) throw Error();
@@ -410,7 +419,8 @@ export async function execute({ raw, plan, state, pending, delayed }, controller
         if (!step.readOnly || Date.now() > late?.until) late = undefined;
         const safe = !opened && !task && !selected && !artifact &&
           (step.readOnly || step.op === 'wait.delay');
-        await waitWithSignal(checkpoint(state, safe, undefined, late), signal);
+        const resumed = pending && state.next === pending.index + 1;
+        await waitWithSignal(checkpoint(state, safe, undefined, late, resumed ? progress('resumed') : undefined), signal);
       }
       await gate();
       checkAbort(signal);

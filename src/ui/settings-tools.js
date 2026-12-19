@@ -1,8 +1,7 @@
 import { diagnosticState, observeDiagnostics, refreshDiagnostics, switchDiagnostics } from '../diagnostic-store.js';
 import { parsePlan } from '../debug/protocol.js';
-import { enabled, lastDebug, switchDebug, preflight, resume, complete, reconcileLanguage } from '../debug/navigation.js';
+import { enabled, lastDebug, switchDebug, detailId, preflight, resume, complete, reconcileLanguage } from '../debug/navigation.js';
 import { debugOverlay } from './debug-overlay.js';
-import { whenSiteReady } from '../site/startup.js';
 import { execute, interrupted, recordRestore } from '../debug/runner.js';
 import { inspectCache } from '../debug-plan.js';
 import { saveDiagnostic } from '../platform/download.js';
@@ -14,15 +13,15 @@ const labels = {
   feedback: ['回饋問題', '反馈问题'], feedbackHint: ['前往 GitHub 提交問題', '前往 GitHub 提交问题'],
   resources: ['快取資源', '缓存资源'], operations: ['快取操作', '缓存操作'],
   cc: ['OpenCC 詞庫', 'OpenCC 词库'], c2: ['簡轉繁詞表', '简转繁词表'], br: ['Brotli 字典', 'Brotli 字典'],
-  ccHint: ['用於簡繁和慣用語轉換', '用于简繁和惯用语转换'], c2Hint: ['加快簡轉繁引擎啟動', '加快简转繁引擎启动'],
-  brHint: ['用於解碼混淆章節的字型', '用于解码混淆章节的字体'],
-  site: ['本站簡繁字表', '本站简繁字表'], siteHint: ['用於預設轉換和原文語言偵測', '用于默认转换和原文语言检测'],
+  ccHint: ['用於簡繁及慣用語轉換', '用于简繁及惯用语转换'], c2Hint: ['用於加速簡轉繁轉換', '用于加速简转繁转换'],
+  brHint: ['用於解碼混淆字型', '用于解码混淆字体'],
+  site: ['本站簡繁字表', '本站简繁字表'], siteHint: ['用於站內轉換及語言偵測', '用于站内转换及语言检测'],
   clear: ['清除快取', '清除缓存'], noClear: ['目前無需清除快取', '当前无需清除缓存'],
-  memory: ['記憶體可用', '内存可用'], hit: ['已快取', '已缓存'], missing: ['未快取', '未缓存'],
+  hit: ['已快取', '已缓存'], missing: ['未快取', '未缓存'],
   corrupt: ['損壞', '损坏'], expired: ['過期', '过期'], denied: ['權限受限', '权限受限'], unknown: ['無法確認', '无法确认'],
-  native: ['原生解碼可用', '原生解码可用'], fallback: ['原生解碼不可用', '原生解码不可用'],
+  unnecessary: ['無需快取', '无需缓存'],
   back: ['返回設定', '返回设置'], record: ['診斷', '诊断'], toggle: ['啟用診斷', '启用诊断'],
-  scope: ['記錄匯出耗時和異常', '记录导出耗时和异常'], local: ['僅本頁有效', '仅本页有效'],
+  scope: ['記錄匯出過程與異常', '记录导出过程与异常'], erase: ['關閉後清除診斷記錄','关闭后清除诊断记录'], local: ['僅本頁有效', '仅本页有效'],
   save: ['匯出診斷報告', '导出诊断报告'], saveHint: ['啟用診斷後可產生報告', '启用诊断后可生成报告'],
   waiting: ['等待下一次匯出', '等待下一次导出'], temporary: ['報告僅本頁有效', '报告仅本页有效'],
   cancelled: ['已取消', '已取消'], failure: ['匯出失敗', '导出失败'], lost: ['缺失', '缺失'],
@@ -57,11 +56,13 @@ const labels = {
   navigation: ['跳轉或續跑驗證失敗，請確認頁面及網站語言','跳转或续跑校验失败，请确认页面及网站语言'],
   languageError: ['切換或還原未確認，請手動核對網站語言','切换或还原未确认，请手动核对网站语言'],
   missingTarget: ['目錄中未找到目標範圍','目录中未找到目标范围'], assertion: ['斷言未通過','断言未通过'],
-  offline: ['僅在本機執行內建檢查。','仅在本机运行内置检查。'],
-  source: ['腳本作者提供','脚本作者提供'], interfaces: ['可能呼叫的介面','可能调用的接口'],
-  effects: ['請確認調試腳本來源可信。執行期間可能存取站內資源、調整相關設定並產生網路流量。',
-    '请确认调试脚本来源可信。运行期间可能访问站内资源、调整相关设置并产生网络流量。'],
-  minimum: ['最低版本','最低版本'], invalid: ['調試檔案格式無效','调试文件格式无效'],
+  inProgress: ['尚未確認其他調試任務是否完成','尚未确认其他调试任务是否完成'],
+  unlinked: ['無法確認分頁歸屬，請在原任務結束或逾時後重新匯入','无法确认标签页归属，请在原任务结束或超时后重新导入'],
+  description: ['作者說明','作者说明'], interfaces: ['呼叫介面','调用接口'],
+  expand: ['展開','展开'], collapse: ['收起','收起'],
+  authorNotice: ['腳本名稱與說明由作者提供，ESJ Helper 無法保證其真實性。','脚本名称与说明由作者提供，ESJ Helper 无法保证其真实性。'],
+  verify: ['請核對下方介面，僅執行來源可信且用途明確的腳本。','请核对下方接口，仅运行来源可信且用途明确的脚本。'],
+  invalid: ['調試檔案格式無效','调试文件格式无效'],
   oldVersion: ['ESJ Helper 版本過低，請先更新','ESJ Helper 版本过低，请先更新'],
   unknownOp: ['未知的調試介面','未知的调试接口'], bounds: ['調試參數超出範圍','调试参数越界'],
   limit: ['調試預算超限','调试预算超限'],
@@ -79,7 +80,7 @@ const labels = {
   saveFiles: ['另存包含作品內容的測試檔案', '另存包含作品内容的测试文件'],
   pass: ['通過', '通过'], observed: ['已觀察', '已观察'], partial: ['部分完成', '部分完成'], na: ['不適用', '不适用'],
   failedRun: ['調試失敗', '调试失败'], budget: ['已達請求上限', '已达请求上限'], timeout: ['已逾時', '已超时'],
-  revoking: ['正在關閉診斷', '正在关闭诊断'], revoke: ['未能儲存關閉狀態', '未能保存关闭状态'], cleanup: ['舊報告未能清除', '旧报告未能清除'],
+  revoke: ['未能儲存關閉狀態', '未能保存关闭状态'], cleanup: ['舊報告未能清除', '旧报告未能清除'],
   retryOff: ['重試關閉', '重试关闭'], missingCover: ['缺少封面', '缺少封面'], illustrations: ['張插圖', '张插图']
 };
 
@@ -100,7 +101,7 @@ export function toolRoute() {
   return ['cache', 'diagnostics'].find(name => location.hash === settingsHash + '-' + name);
 }
 
-export function mountTools(page, main, showRoute) {
+export function mountTools(page, main, showRoute, siteReady) {
   const menu = main.querySelector('#esj-updates-heading').parentElement.nextElementSibling;
   menu.insertAdjacentHTML('afterbegin', `<div class="esj-tool-rows esj-more">${['cache', 'diagnostics'].map(name =>
     `<button class="esj-setting-row" type="button" data-open="${name}">
@@ -127,11 +128,14 @@ export function mountTools(page, main, showRoute) {
     ${back}</div>
     ${warning('record', `<p>${label('start')}</p><p><b>${label('privacy')}</b>${label('share')}</p><p>${label('retention')}</p>`, 'yes')}
     ${warning('enable', `<p>${label('intro')}</p><p><b>${label('trust')}</b>${label('risk')}</p>`, 'yes')}
-    ${warning('debug', `<section data-author hidden>
-      <small>${label('source')}</small><div><strong></strong> <span data-version></span></div>
-      <div data-description></div><small data-min></small></section>
-      <p data-effects></p><button data-fold type="button" aria-controls="esj-interfaces"></button>
-      <ul id="esj-interfaces"></ul>`, 'execute')}
+    ${warning('debug', `<div class="esj-plan">
+      <div data-author hidden>
+        <div><strong></strong> <small data-version></small></div>
+        <div data-description><small>${label('description')}</small><div></div></div>
+      </div>
+      <p><b>${label('authorNotice')}</b></p><p>${label('verify')}</p>
+      <button data-fold type="button" aria-controls="esj-interfaces"><span></span><span></span></button>
+      <ul id="esj-interfaces"></ul></div>`, 'execute')}
     ${warning('recover', `<p>${label('recover')}</p>`, 'continue')}
     ${warning('finish', `<p>${label('ask')}</p>`, 'download')}`;
   page.append(tools);
@@ -139,16 +143,19 @@ export function mountTools(page, main, showRoute) {
   const toggle = find('[data-record]');
   const save = find('[data-report]');
   const prompt = find('[data-warning=record]');
-  let lang = 0, current, cache, reader;
+  let lang = 0, current, cache, reader, runLanguage;
   const text = key => labels[key]?.[lang] ?? labels.unknown[lang];
   const retryOff = find('[data-retry-off]');
   retryOff.onclick = () => { void switchDiagnostics(false); };
   function refresh() {
     const state = diagnosticState();
     toggle.checked = state.enabled;
-    retryOff.hidden = !state.revokeError || state.revokeError === 'revoking';
+    const error = state.revokeError === 'revoking' ? undefined : state.revokeError;
+    retryOff.hidden = !error;
     toggle.disabled = !!state.revokeError;
-    find('[data-tool-label=scope]').textContent = state.revokeError ? text(state.revokeError) : text('scope') + (state.local ? ' · ' + text('local') : '');
+    const scope = find('[data-tool-label=scope]');
+    scope.toggleAttribute('data-error', !!error);
+    scope.textContent = error ? text(error) : text(state.enabled ? 'erase' : 'scope') + (state.local ? ' · ' + text('local') : '');
     find('[data-tool-label=retention]').textContent = text(state.memory ? 'transient' : 'retention');
     save.disabled = !state.enabled || !state.latest;
     save.closest('.esj-setting-row').classList.toggle('esj-muted', !state.enabled);
@@ -195,14 +202,10 @@ export function mountTools(page, main, showRoute) {
   function showCache() {
     for (const node of tools.querySelectorAll('[data-cache]')) {
       const id = node.dataset.cache;
-      const prefix = id === 'br' && cache ? text(cache.native ? 'native' : 'fallback') + ' · 字典' : '';
-      const value = text(cache?.[id] ?? 'unknown');
-      if (!prefix) node.textContent = value;
-      else {
-        const dictionary = document.createElement('span');
-        dictionary.textContent = '字典' + value;
-        node.replaceChildren(prefix.slice(0, -2), dictionary);
-      }
+      const value = cache?.[id];
+      node.textContent = text(value === 'memory' ? 'hit' :
+        id === 'br' && value === 'missing' && cache.native ? 'unnecessary' : value);
+      node.toggleAttribute('data-ready', !!cache);
     }
   }
   const debug = find('[data-warning=debug]');
@@ -211,6 +214,8 @@ export function mountTools(page, main, showRoute) {
   const fold = find('[data-fold]');
   function expand(open) {
     fold.setAttribute('aria-expanded', String(open));
+    fold.lastElementChild.textContent = text(open ? 'collapse' : 'expand');
+    list.hidden = !open;
     list.scrollTop = 0;
   }
   fold.onclick = () => expand(fold.getAttribute('aria-expanded') !== 'true');
@@ -236,13 +241,15 @@ export function mountTools(page, main, showRoute) {
     if (plan && !inputPlan.state) {
       const info = inputPlan.raw;
       const block = find('[data-author]');
-      block.hidden = !(info.name || info.description || info.version || info.minHelperVersion);
+      block.hidden = !(info.name || info.description || info.version);
       block.querySelector('strong').textContent = info.name ?? '';
+      block.querySelector('strong').hidden = !info.name;
       find('[data-version]').textContent = info.version ?? '';
-      find('[data-description]').textContent = info.description ?? '';
-      find('[data-min]').textContent = info.minHelperVersion ? text('minimum') + ' ' + info.minHelperVersion : '';
-      find('[data-effects]').textContent = text(plan.flags.includes('network') ? 'effects' : 'offline');
-      fold.textContent = text('interfaces') + '（' + plan.impacts.length + '）';
+      find('[data-version]').hidden = !info.version;
+      find('[data-description]').hidden = !info.description;
+      find('[data-description] div').textContent = info.description ?? '';
+      fold.firstElementChild.textContent = text('interfaces') + '（' + plan.impacts.length + '）';
+      fold.lastElementChild.textContent = text(list.hidden ? 'expand' : 'collapse');
       list.replaceChildren(...plan.impacts.map(([op, level]) => {
         const li = document.createElement('li');
         const code = document.createElement('code');
@@ -252,6 +259,7 @@ export function mountTools(page, main, showRoute) {
         return li;
       }));
     }
+    status.toggleAttribute('data-error', !!message);
     status.textContent = message ? text(message) : text('empty');
     if (!message && results) {
       const { counts, result, reason } = results;
@@ -259,7 +267,10 @@ export function mountTools(page, main, showRoute) {
       status.textContent = text(result === 'failed' ? 'failedRun' : result) + '\n' +
         ['pass','observed','skipped','error','na'].filter(key => counts[key]).map(key => text(key) + ' ' + counts[key]).join(' · ');
       const why = reason || bad?.reason;
-      if (reason && results.lastStep) status.append('\n' + results.lastStep + ' · ');
+      if (results.pending) {
+        const { index, step } = results.pending;
+        status.textContent = '#' + index + ' ' + step;
+      } else if (reason && results.lastStep) status.append('\n' + results.lastStep);
       if (why) {
         const detail = document.createElement('b');
         detail.textContent = (!reason && bad ? '#' + bad.index + ' ' + bad.step + ' · ' : '') + (labels[why] ? text(why) : why);
@@ -267,7 +278,7 @@ export function mountTools(page, main, showRoute) {
       }
     }
     on.checked = active;
-    choose.disabled = !active || !!running;
+    choose.disabled = !active || !!running || on.disabled;
     file.disabled = choose.disabled;
     output.disabled = !active || !results || !!running;
     for (const item of [choose,output]) item.closest('.esj-setting-row').classList.toggle('esj-muted', !active);
@@ -285,7 +296,7 @@ export function mountTools(page, main, showRoute) {
   choose.onclick = () => { if (!choose.disabled) { reset(); file.click(); } };
   file.onchange = async () => {
     const input = file.files[0];
-    if (running || !active) return;
+    if (running || !active || on.disabled) return;
     reset();
     if (!input || current !== 'diagnostics') return;
     const { signal } = selection = new AbortController();
@@ -296,9 +307,9 @@ export function mountTools(page, main, showRoute) {
       if (issue) return reset(issue);
       inputPlan = parsed;
       render();
-      expand(true);
+      expand(false);
       debug.showModal();
-      if (list.scrollHeight > list.clientHeight + 1) expand(false);
+      find('.esj-plan').scrollTop = 0;
     } catch (error) {
       if (!signal.aborted) reset(['oldVersion','unknownOp','bounds','limit'].includes(error.message) ? error.message : 'invalid');
     }
@@ -311,23 +322,31 @@ export function mountTools(page, main, showRoute) {
     try { showRoute(); } finally { internal = false; }
   }
   async function start(parsed) {
-    if (!active || running || (!parsed.state && current !== 'diagnostics')) return;
+    if (leaving || !active || running || (!parsed.state && current !== 'diagnostics')) return;
+    runLanguage = parsed.state?.uiLanguage ?? (lang ? 'zh-Hans' : 'zh-Hant');
+    parsed.uiLanguage = runLanguage;
+    const first = parsed.plan.steps[0];
+    const jumping = !parsed.state && first.op === 'site.book' && first.args.id !== detailId();
+    const inert = document.body.inert;
     running = selection = new AbortController();
     inputPlan = message = results = undefined;
     try {
       routeDebug(false);
-      overlay = debugOverlay(running, parsed.plan.steps.length, text);
+      if (jumping) document.body.inert = true;
+      else overlay = debugOverlay(running, parsed.plan.steps.length, text);
       render();
-      results = await execute(parsed, running, overlay);
+      results = await execute(parsed, running, overlay ?? { onPause() {}, pausing: () => false, update() {} });
     } catch { message = 'failedRun'; }
     finally {
-      if (!leaving) routeDebug(true);
+      if (jumping) document.body.inert = inert;
       overlay?.close();
       overlay = running = selection = undefined;
+      if (!leaving) routeDebug(true);
+      runLanguage = undefined;
       render();
       if (current === 'diagnostics') (results ? output : choose).focus({ preventScroll:true });
     }
-    if (results && parsed.plan.onFinish === 'prompt' && current === 'diagnostics') finish.showModal();
+    if (!leaving && results && parsed.plan.onFinish === 'prompt' && current === 'diagnostics') finish.showModal();
   }
   async function setActive(value) {
     on.disabled = true;
@@ -396,17 +415,17 @@ export function mountTools(page, main, showRoute) {
     on.disabled = true;
     try {
       const allowed = await enabled();
-      const saved = allowed && (!restore || current === 'diagnostics') ? await lastDebug() : undefined;
+      const saved = allowed && !restore ? await lastDebug() : undefined;
       if (running || selection) return;
       active = allowed;
       results = saved;
       if (!restore || !active) return;
       const parsed = await resume();
-      if (running || selection) return;
+      if (leaving) return;
       if (!parsed) {
         const outcome = await reconcileLanguage();
+        if (current === 'diagnostics' || outcome?.returning) results = await lastDebug();
         if (outcome?.returning) {
-          results = await lastDebug();
           if (results) {
             recordRestore(results, outcome.status);
             await complete(null, results);
@@ -415,6 +434,7 @@ export function mountTools(page, main, showRoute) {
           if (results && outcome.prompt) finish.showModal();
         }
       } else if (parsed.issue || parsed.ask) {
+        runLanguage = parsed.state.uiLanguage;
         results = interrupted(parsed);
         try { await complete(parsed.state, results); } catch { results.reason = 'storage'; }
         if (parsed.ask && !parsed.issue) {
@@ -433,7 +453,12 @@ export function mountTools(page, main, showRoute) {
     }
   }
   let initialized = false;
-  whenSiteReady(() => { initialized = true; void load(true); });
+  siteReady.then(async () => {
+    const resetButton = main.querySelector('[data-reset-preferences]');
+    const red = resetButton && getComputedStyle(resetButton).backgroundColor;
+    if (red && red !== 'rgba(0, 0, 0, 0)') document.documentElement.style.setProperty('--esj-danger', red);
+    try { await load(true); } finally { initialized = true; runLanguage = undefined; }
+  });
   window.addEventListener('pagehide', () => {
     leaving = true;
     current = undefined;
@@ -445,7 +470,9 @@ export function mountTools(page, main, showRoute) {
     if (event.persisted) { leaving = false; showRoute(); }
   });
   return (route, language) => {
-    lang = Number(language === 'zh-Hans');
+    lang = Number((runLanguage ?? language) === 'zh-Hans');
+    if (runLanguage) tools.lang = runLanguage;
+    else tools.removeAttribute('lang');
     if (current !== route) {
       reader?.abort();
       if (!internal) reset();

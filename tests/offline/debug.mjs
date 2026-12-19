@@ -68,6 +68,7 @@ export async function checkProtocol(t, browser) {
     '")}.forum-content{font-family:"EncryptedFont",sans-serif}</style>';
   let prefix = '', slow = false, journey = false;
   const gm = new Map();
+  let resumed;
   const { page } = await fixturePage(t, browser, {
     candidate: true,
     init: () => {
@@ -130,11 +131,17 @@ export async function checkProtocol(t, browser) {
     });
   });
   await page.context().exposeFunction('readGM', key => gm.get(key) ?? null);
-  await page.context().exposeFunction('writeGM', (key, value) => { gm.set(key, value); });
+  await page.context().exposeFunction('writeGM', (key, value) => {
+    gm.set(key, value);
+    if (!resumed && key === 'esj-helper-debug-report' && value) {
+      const snapshot = JSON.parse(value);
+      if (snapshot.pending?.stage === 'resumed') resumed = snapshot;
+    }
+  });
   await page.setViewportSize({ width: 320, height: 700 });
   const downloads = [];
   page.on('download', file => downloads.push(file.suggestedFilename()));
-  const startPath = source ? '/detail/' + start + '.html' : '/shelf';
+  const startPath = source && !full ? '/detail/' + start + '.html' : '/shelf';
   await page.goto(origin + startPath + settingsHash + '-diagnostics');
   await page.locator('[data-enable]').click();
   await page.locator('[data-warning=enable] [value=confirm]').click();
@@ -156,13 +163,14 @@ export async function checkProtocol(t, browser) {
   assert.deepEqual(await prompt.locator('code').allTextContents(), compiled.impacts.map(([op]) => op));
   if (!source || full) {
     assert.equal(await prompt.locator('[data-fold]').getAttribute('aria-expanded'), 'false');
-    assert(await prompt.locator('[data-high]').first().isVisible());
+    assert(await prompt.locator('[data-high]').first().isHidden());
     if (!source) {
       assert.equal(await prompt.locator('[data-author] strong').textContent(), plan.name);
       assert.equal(await prompt.locator('[data-author] i').count(), 0);
       assert.deepEqual(await prompt.locator('[data-high] code').allTextContents(), ['site.book','site.language','site.reload']);
     }
     await prompt.locator('[data-fold]').click();
+    assert(await prompt.locator('[data-high]').first().isVisible());
     assert(await prompt.evaluate(el => {
       const action = el.querySelector('[value=confirm]').getBoundingClientRect();
       return action.bottom <= innerHeight && el.querySelector('ul').scrollHeight > el.querySelector('ul').clientHeight;
@@ -189,6 +197,12 @@ export async function checkProtocol(t, browser) {
   const report = JSON.parse(bytes);
   assert(!bytes.toString().includes('fixture-secret'));
   assert.equal(report.results.length, compiled.steps.length);
+  if (!source || full) {
+    assert.equal(report.results[0].reason, 'verified');
+    assert.equal(resumed.completed, 1);
+    assert.deepEqual(resumed.results, report.results.slice(0,1));
+    assert.equal(resumed.pending.index, 2);
+  }
   assert.equal(report.requests <= compiled.budget.maxRequests && bytes.length <= 524288, true);
   assert.doesNotMatch(bytes.toString(), /https?:|\.html|base64|雲圖|藝術|漫画|測試書|cookie|password=/i);
   assert.equal(report.result, 'pass', JSON.stringify(report.results.filter(row => ['skipped','error'].includes(row.status))
@@ -257,7 +271,11 @@ export async function checkProtocol(t, browser) {
   assert.equal(language.restored, true);
   assert.equal(gm.get('esj-helper-debug-next'), '');
   const structure = [];
-  for (const head of ['<p>　<br></p>', '<p class="fixture-secret" style="margin:7px"></p>', '<hr>', '<span><hr></span>']) {
+  for (const head of ['<p>　<br></p>',
+    '<p class="fixture-secret"><br style="line-height:1"></p><p style="margin:7px">　<br></p>',
+    '<hr><p class="fixture-secret"><br></p>', '<span><hr></span>',
+    '<p class="fixture-secret" style="margin:7px" id="fixture-secret" data-fixture-secret=""><br></p>',
+    '<p class="fixture-secret"><br><a id="fixture-secret"></a></p>']) {
     prefix = head;
     const output = await manual([{ op: 'select.chapter', args: { position: 2, count: 2 } },
       { op: 'export.start', args: { format: 'epub' } }, { op: 'export.wait' },
@@ -268,11 +286,15 @@ export async function checkProtocol(t, browser) {
     assert.doesNotMatch(JSON.stringify(output), /fixture-secret|7px|雲圖|70005|https?:|<p|class=|style=/);
     structure.push(output.results[3].data);
   }
-  const [plain, marked, rule, span] = structure;
+  const [plain, marked, rule, span, protectedNode, anchor] = structure;
   assert.deepEqual([plain.source.empty,plain.source.spaces,plain.source.br,plain.clean.empty,plain.xhtml.empty], [1,1,1,0,0]);
   assert.equal(plain.origin.empty, 'source');
-  assert.deepEqual([marked.stop,marked.clean.empty,marked.xhtml.spacing,marked.origin.empty], ['attributes',1,1,'retained']);
-  assert.deepEqual([rule.stop,rule.xhtml.hr,rule.origin.hr], ['hr',1,'retained']);
+  assert.deepEqual([marked.source.empty,marked.source.br,marked.source.attributes], [2,2,3]);
+  for (const phase of [marked.clean, marked.xhtml]) assert.deepEqual([phase.empty,phase.br,phase.attributes], [0,0,0]);
+  assert.deepEqual([protectedNode.stop,protectedNode.blockedAttributes,protectedNode.xhtml.empty,protectedNode.xhtml.spacing],
+    ['attributes',['class','style','id','other'],1,1]);
+  assert.deepEqual([anchor.blockedAttributes,anchor.xhtml.br,anchor.xhtml.attributes], [['id'],1,2]);
+  assert.deepEqual([rule.stop,rule.xhtml.hr,rule.origin.hr,rule.xhtml.empty], ['hr',1,'retained',1]);
   assert.deepEqual([span.source.hr,span.clean.separator,span.xhtml.border,span.origin.separator], [1,1,1,'cleaned']);
   prefix = '';
   async function launch(steps, options = {}) {
@@ -349,6 +371,25 @@ export async function checkProtocol(t, browser) {
   await page.locator('[data-debug-save]:enabled').waitFor();
   assert.equal(JSON.parse(gm.get('esj-helper-debug-report')).reason, 'interrupted');
   assert.equal(await pause.count(), 0);
+  // Lose only the tab association on arrival. A matching book cannot
+  // authorize execution or disposal of another tab's private ticket.
+  await page.context().addInitScript(() => sessionStorage.removeItem('esj-helper-debug-next'));
+  await launch([plan.steps[0], na]);
+  await page.waitForURL(origin + '/detail/' + start + '.html');
+  await page.locator('[data-enable]:enabled').waitFor({ state:'attached' });
+  assert.equal(await pause.count(), 0);
+  assert.equal(new URL(page.url()).hash, '');
+  const ticket = gm.get('esj-helper-debug-next');
+  assert.equal(JSON.parse(ticket).pending.index, 0);
+  await page.evaluate(hash => { location.hash = hash; }, settingsHash + '-diagnostics');
+  const partial = page.waitForEvent('download');
+  await page.locator('[data-debug-save]').click();
+  const json = await readFile(await (await partial).path(), 'utf8');
+  assert.doesNotMatch(json, /nonce|9001|https?:|\.html|raw|steps|fixture-secret/);
+  const snapshot = JSON.parse(json);
+  assert.deepEqual([snapshot.reason,snapshot.completed,snapshot.results], ['unlinked',0,[]]);
+  assert.deepEqual(snapshot.pending, { index:1, step:'site.book', stage:'navigation' });
+  assert.equal(gm.get('esj-helper-debug-next'), ticket);
   await page.locator('[data-enable]').click();
   await page.locator('[data-enable]:enabled:not(:checked)').waitFor();
   assert.equal(gm.get('esj-helper-debug-report'), '');

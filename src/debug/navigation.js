@@ -18,7 +18,7 @@ const page = () => location.pathname + location.search;
 const target = id => '/detail/' + id + '.html';
 const locked = fn => navigator.locks?.request ? navigator.locks.request(key, fn) : fn();
 let local = false, memory;
-let unlock;
+let unlock, away = false;
 // A new tab can inherit a copy of sessionStorage. While its owner document
 // still exists, a copy must not consume or invalidate that owner's ticket.
 function claim(nonce) {
@@ -34,7 +34,8 @@ function release() {
   unlock?.();
   unlock = undefined;
 }
-window.addEventListener('pagehide', release);
+window.addEventListener('pagehide', () => { away = true; release(); });
+window.addEventListener('pageshow', () => { away = false; });
 
 // The public fallback stores only a UI preference. Execution always requires
 // a fresh trusted click or a matching one-use ticket in manager storage.
@@ -59,7 +60,22 @@ export async function switchDebug(value) {
   });
 }
 export async function lastDebug() {
-  return latest ? JSON.parse(await latest.read() || 'null') : memory;
+  if (!latest) return memory;
+  const report = JSON.parse(await latest.read() || 'null');
+  // Only annotate the exported copy when the user opens diagnostics.
+  // A matching URL alone never proves ownership.
+  if (report?.pending && report.reason === 'interrupted') {
+    try {
+      const ticket = JSON.parse(await privateState.read() || 'null');
+      if (!ticket) report.reason = 'navigation';
+      else if (Date.now() >= ticket.expires) report.reason = 'timeout';
+      else if (ticket.origin === location.origin && ticket.pending?.path === page()) {
+        const locks = await navigator.locks?.query?.();
+        report.reason = locks?.held.some(lock => lock.name === key + ticket.nonce) ? 'inProgress' : 'unlinked';
+      } else report.reason = 'inProgress';
+    } catch { report.reason = 'storage'; }
+  }
+  return report;
 }
 export function detailId() {
   return location.protocol === 'https:' && /^\/detail\/([1-9]\d{0,11})\.html$/.exec(location.pathname)?.[1];
@@ -119,9 +135,9 @@ export function navigate(pending) {
 
 // Save before dispatch. Pending operations have not advanced the cursor.
 // An ordinary checkpoint is never an authorization to start automatically.
-export async function checkpoint(state, safe, pending, late) {
+export async function checkpoint(state, safe, pending, late, progress) {
   return locked(async () => {
-    if (!await enabled()) throw Error();
+    if (away || !await enabled()) throw Error();
     const existing = JSON.parse(await privateState.read() || 'null');
     if (existing && existing.nonce !== state.nonce && existing.expires > Date.now()) throw Error();
     state.nonce ??= random();
@@ -134,20 +150,47 @@ export async function checkpoint(state, safe, pending, late) {
       nonce: state.nonce, version: SCRIPT_VERSION, expires });
     await privateState.write(ticket);
     if (await privateState.read() !== ticket) throw Error();
+    if (progress) {
+      const json = JSON.stringify(progress);
+      await latest.write(json);
+      if (await latest.read() !== json) throw Error();
+    }
     sessionStorage.setItem(key, state.nonce);
     if (sessionStorage.getItem(key) !== state.nonce) throw Error();
   });
 }
 export async function complete(state, report) {
   if (!privateState) { memory = report; return; }
-  release();
-  await locked(async () => {
-    if (state?.nonce) {
+  try {
+    await locked(async () => {
       const ticket = JSON.parse(await privateState.read() || 'null');
-      if (ticket?.nonce === state.nonce) await privateState.write('');
-      if (sessionStorage.getItem(key) === state.nonce) sessionStorage.removeItem(key);
+      if (ticket && ticket.nonce !== state?.nonce && ticket.expires > Date.now()) return;
+      if (state?.nonce) {
+        if (ticket?.nonce === state.nonce) await privateState.write('');
+        if (sessionStorage.getItem(key) === state.nonce) sessionStorage.removeItem(key);
+      }
+      if (await enabled()) await latest.write(JSON.stringify(report));
+    });
+  } finally { release(); }
+}
+
+// Native ready can precede late catalog or panel mounts. Wait for the
+// actual prerequisites outside the lock, then revalidate the entire ticket.
+function waitForTargets(plan, index, expires) {
+  if (!pageIssue(plan, index)) return;
+  return new Promise(resolve => {
+    const observer = new MutationObserver(() => {
+      if (!pageIssue(plan, index)) finish();
+    });
+    const timer = setTimeout(finish, Math.min(plan.budget.panelMs, expires - Date.now()));
+    function finish() {
+      observer.disconnect();
+      clearTimeout(timer);
+      window.removeEventListener('pagehide', finish);
+      resolve();
     }
-    if (await enabled()) await latest.write(JSON.stringify(report));
+    window.addEventListener('pagehide', finish);
+    observer.observe(document.body, { childList:true, subtree:true, attributes:true, attributeFilter:['class','href'] });
   });
 }
 
@@ -156,13 +199,17 @@ export async function resume() {
   let nonce;
   try { nonce = sessionStorage.getItem(key); } catch { return; }
   if (!nonce || !await enabled()) return;
+  const original = await privateState.read();
+  const candidate = JSON.parse(original || 'null');
+  if (candidate?.nonce !== nonce || candidate.origin !== location.origin || candidate.state?.nonce !== nonce) return;
+  const plan = compile(candidate.state.raw);
+  if (candidate.pending?.path === page() && candidate.expires > Date.now()) {
+    await waitForTargets(plan, candidate.state.next + 1, candidate.expires);
+  }
   return locked(async () => {
-    const ticket = JSON.parse(await privateState.read() || 'null');
-    if (ticket?.nonce !== nonce || ticket.origin !== location.origin) return;
+    if (away || sessionStorage.getItem(key) !== nonce || !await enabled() || await privateState.read() !== original) return;
+    const ticket = candidate;
     const { state, pending, late, from, expires, version } = ticket;
-    if (!state || state.nonce !== nonce || !await claim(nonce)) return;
-    release();
-    const plan = compile(state.raw);
     plan.recovery = true;
     const { totalMs, maxRequests } = state.limits = plan.budget;
     const step = plan.steps[state.next];
@@ -174,7 +221,8 @@ export async function resume() {
       late.language === state.applied && late.until >= Date.now() &&
       plan.steps[late.index]?.op === 'site.language' && step?.readOnly;
     let issue;
-    if (version !== SCRIPT_VERSION || Date.now() >= expires || state.started > Date.now() ||
+    if (Date.now() >= expires) issue = 'timeout';
+    else if (version !== SCRIPT_VERSION || state.started > Date.now() ||
         Date.now() - state.started >= totalMs || state.next !== state.report.results.length ||
         state.report.requests > maxRequests || !state.report.results.every((r, i) => r.step === plan.steps[i]?.op) ||
         !Number.isInteger(state.next) || state.next > plan.steps.length ||
@@ -188,9 +236,13 @@ export async function resume() {
       issue = 'languageError';
     } else if (!pending && (!ticket.safe || nav !== 'reload')) issue = 'interrupted';
     else issue = pageIssue(plan, pending ? state.next + 1 : state.next);
-    await privateState.write('');
-    if (await privateState.read()) throw Error();
-    sessionStorage.removeItem(key);
+    if (away || !await claim(nonce)) return;
+    try {
+      if (away || sessionStorage.getItem(key) !== nonce) return;
+      await privateState.write('');
+      if (await privateState.read()) throw Error();
+      sessionStorage.removeItem(key);
+    } finally { release(); }
     delete state.nonce;
     return { state, plan, pending, issue, ask: !pending && !delayed, delayed: !!delayed };
   });
@@ -212,14 +264,11 @@ export async function reconcileLanguage(state, returning = false) {
   if (!record || record.origin !== location.origin || (state && state.owner !== record.owner)) return;
   if (!state) {
     const ticket = JSON.parse(await privateState.read() || 'null');
-    if (ticket?.state?.owner === record.owner) {
-      if (navigator.locks?.request) {
-        if (!await claim(ticket.nonce)) return;
-        release();
-      } else if (ticket.expires > Date.now()) return;
-      // An abandoned session may restore the language, never execute steps.
-      if (await privateState.read() !== JSON.stringify(ticket)) return;
-      await privateState.write('');
+    // Between pagehide and resume the owner lock can legitimately be
+    // free. A different tab may not retire the task or change its language.
+    if (ticket) {
+      if (ticket.expires > Date.now() || !await claim(ticket.nonce)) return;
+      release();
     }
   }
   const active = activeSiteEncoding();

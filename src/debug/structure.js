@@ -35,9 +35,14 @@ function prefix(root) {
 
 export function structureProbe() {
   const data = {};
-  return (stage, node, stop) => {
+  return (stage, node, stop, blocked) => {
     data[stage] = prefix(node);
     if (stage === 'clean') data.stop = stop;
+    if (blocked) {
+      const names = ['class','style','id'];
+      data.blockedAttributes = names.filter(name => blocked.hasAttribute(name));
+      if (blocked.attributes.length > data.blockedAttributes.length) data.blockedAttributes.push('other');
+    }
     if (stage !== 'xhtml') return;
     const { source, clean, xhtml } = data;
     if (!source || !clean) return;

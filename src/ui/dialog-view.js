@@ -222,6 +222,8 @@ export function createDialogView(actions) {
         .esj-tip[data-animating] .esj-tip-text { color: inherit; }
       }
       .esj-status[data-error] { color: #a43131; }
+      dialog[data-probe] :is(.esj-status[data-error],.esj-warning,[role=alert],[data-cancel-download]) { color:var(--esj-danger,#dc3545); }
+      dialog[data-probe] [data-cancel-download] { border-color:currentColor; }
       .esj-elapsed {
         margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums;
       }

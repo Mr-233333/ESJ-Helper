@@ -93,7 +93,8 @@ export async function checkDiagnostics(t, browser) {
   await menu.waitFor();
   await page.locator('[data-open=cache]').click();
   assert.equal(await page.locator('[data-cache]').count(), 4);
-  await page.waitForFunction(() => document.querySelector('[data-cache=br]').textContent.includes(' · 字典'));
+  await page.locator('[data-cache=br][data-ready]').waitFor();
+  assert.equal(await page.locator('[data-cache=br]').evaluate(node => node.scrollWidth <= node.clientWidth), true);
   assert(await page.locator('[data-view=cache] button:disabled').isDisabled());
   await page.locator('[data-view=cache] [data-back]').click();
   await menu.click();

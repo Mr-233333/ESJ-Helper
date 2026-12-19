@@ -7,7 +7,7 @@ export function debugOverlay(controller, total, text) {
   host.id = 'esj-debug-overlay';
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
-    dialog { --green:#4f755d; --red:#ad3538; --veil:255,255,255; --ink:#202a25;
+    dialog { --green:#4f755d; --veil:255,255,255; --ink:#202a25;
       border:0; padding:0; margin:0; inset:0; width:100%; max-width:none; height:100%; height:100dvh;
       max-height:none; box-sizing:border-box; position:fixed; overflow:hidden; color:var(--ink);
       font:15px/1.4 ${uiFontFamily}; touch-action:none; user-select:none; overscroll-behavior:none;
@@ -29,13 +29,14 @@ export function debugOverlay(controller, total, text) {
     button { position:absolute; width:min(43%,148px); height:100%; border:1px solid; border-radius:12px;
       background:rgba(var(--veil),.78); color:var(--green); font:inherit; cursor:pointer;
       transition:transform 280ms ease,opacity 180ms ease; }
+    button:focus-visible { outline:2px solid var(--green); outline-offset:3px; }
     button:disabled { cursor:default; }
     button span { transition:opacity 120ms ease; }
     [data-pause] { z-index:1; }
-    [data-stop] { color:var(--red); opacity:0; pointer-events:none; }
+    [data-stop] { color:var(--esj-danger,#dc3545); opacity:0; pointer-events:none; }
     [data-idle] [data-pause] { transform:translateX(calc(-50% - 6px)); }
     [data-idle] [data-stop] { transform:translateX(calc(50% + 6px)); opacity:1; transition-delay:60ms; pointer-events:auto; }
-    @media (prefers-color-scheme:dark) { dialog { --veil:0,0,0; --green:#98c6a9; --ink:#f3f7f4; --red:#ff9395; } }
+    @media (prefers-color-scheme:dark) { dialog { --veil:0,0,0; --green:#98c6a9; --ink:#f3f7f4; } }
     @media (max-height:480px) {
       dialog[open] { grid-template-rows:38px 1fr auto; }
       main { padding-bottom:6px; } aside { width:46px; height:46px; font-size:14px; }
@@ -43,11 +44,11 @@ export function debugOverlay(controller, total, text) {
     }
     @media (prefers-reduced-motion:reduce) { button,button span { transition:none; } header::before { animation:none; } }
   </style>
-  <dialog aria-labelledby="debug-state"><header id="debug-state" role="status"></header>
+  <dialog aria-labelledby="debug-state"><header id="debug-state" role="status" tabindex="-1" autofocus></header>
   <main><section><aside><svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="5">
     <circle cx="32" cy="32" r="28" opacity=".16"/><circle cx="32" cy="32" r="28" stroke-linecap="round" visibility="hidden"/>
   </svg><span></span></aside><div><div data-count></div><small></small></div></section>
-  <nav><button data-pause autofocus><span></span></button><button data-stop disabled></button></nav>
+  <nav><button data-pause><span></span></button><button data-stop disabled></button></nav>
   <footer><svg width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.3">
   <path d="M4.5 8V5a3.5 3.5 0 0 1 7 0v3"/><rect x="2" y="8" width="12" height="8.5" rx="2"/></svg><span></span></footer></main></dialog>`;
   const get = selector => root.querySelector(selector);
@@ -70,7 +71,7 @@ export function debugOverlay(controller, total, text) {
     const ready = () => {
       pause.disabled = false;
       stop.disabled = !idle;
-      pause.focus({ preventScroll: true });
+      status.focus({ preventScroll: true });
     };
     if (reduce) { translate(); ready(); return; }
     caption.style.opacity = '0';
@@ -102,7 +103,7 @@ export function debugOverlay(controller, total, text) {
   };
   for (const type of ['keydown','touchmove','wheel']) dialog.addEventListener(type, block, { passive:false });
   document.body.append(host);
-  try { dialog.showModal(); } catch (error) { host.remove(); throw error; }
+  try { dialog.showModal(); status.focus({ preventScroll: true }); } catch (error) { host.remove(); throw error; }
   document.documentElement.classList.add('esj-debug-running');
   return {
     translate,

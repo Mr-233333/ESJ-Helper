@@ -96,7 +96,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
   }
 
   function syncInterface() {
-    locale = readInterfaceLanguage();
+    locale = automation?.language ?? readInterfaceLanguage();
     if (triggerLabel.textContent !== text('download')) triggerLabel.textContent = text('download');
     trigger.lang = locale;
     if (dialog.lang === locale) return;
@@ -718,6 +718,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       if (automation !== owner) return;
       dialog.removeAttribute('data-reduced');
       automation = undefined;
+      syncInterface();
       previewRequest++;
       cancelCurrentTask();
       session?.abort();

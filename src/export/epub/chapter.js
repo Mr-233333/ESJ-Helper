@@ -36,9 +36,9 @@ export function chapterHtml(element, trimStart = false, mapped = false, probe) {
       rule.replaceWith(separator);
     }
   }
-  const stop = trimStart && trimChapterStart(element);
+  const start = trimStart && trimChapterStart(element);
   trimChapterEnd(element);
-  probe?.('clean', element, stop);
+  probe?.('clean', element, start?.reason, start?.blocked);
   const chapter = doc.createElement('div');
   chapter.className = 'chapter';
   if (mapped) {
@@ -79,7 +79,34 @@ function normalizeRuby(element) {
   }
 }
 
+// Check the whole blank paragraph before removing even its first break.
+// CSSOM alone drops invalid declarations, so fail closed on unknown input.
+function layoutOnly(node) {
+  for (const { name, value } of node.attributes) {
+    if (name === 'class') continue;
+    if (name === 'align' && /^(left|center|right|justify)$/i.test(value)) continue;
+    if (name !== 'style') return false;
+    for (const part of value.split(';')) {
+      if (!part.trim()) continue;
+      const property = part.split(':', 1)[0].trim().toLowerCase();
+      if (!/^(?:(?:margin|padding)(?:-top|-bottom|-left|-right)?|text-align|text-indent|line-height|font-size|font-family|font-weight|font-style|color|white-space|letter-spacing|word-spacing)$/.test(property) ||
+          !node.style.getPropertyValue(property)) return false;
+    }
+  }
+  return true;
+}
+
+function paragraphBlocker(node) {
+  if (node.nodeType === Node.TEXT_NODE) return /[^\s\u200b]/.test(node.data) ? node : null;
+  if (node.nodeType !== Node.ELEMENT_NODE || !node.matches('p,br,' + chapterStartInline) || !layoutOnly(node)) return node;
+  for (const child of node.childNodes) {
+    const blocker = paragraphBlocker(child);
+    if (blocker) return blocker;
+  }
+}
+
 function trimChapterStart(container) {
+  let blocked;
   let reason = 'end';
   const pendingSpaces = [];
 
@@ -101,8 +128,23 @@ function trimChapterStart(container) {
         pendingSpaces.push(node);
         continue;
       }
+      if (node.localName === 'p') {
+        const blocker = paragraphBlocker(node);
+        if (!blocker) {
+          clearSpaces();
+          node.remove();
+          continue;
+        }
+        if (blocker.hasAttributes?.()) blocked = blocker;
+        else if (node.hasAttributes()) blocked = node;
+        if (blocked || blocker.nodeType !== Node.TEXT_NODE) {
+          reason = blocked ? 'attributes' : 'element';
+          return false;
+        }
+      }
       if (node.nodeType !== Node.ELEMENT_NODE || node.attributes.length) {
-        reason = node.nodeType === Node.ELEMENT_NODE ? 'attributes' : 'other';
+        if (node.nodeType === Node.ELEMENT_NODE) blocked = node;
+        reason = blocked ? 'attributes' : 'other';
         return false;
       }
       const block = node.matches(chapterStartBlocks);
@@ -125,7 +167,7 @@ function trimChapterStart(container) {
   }
 
   if (visit(container)) clearSpaces();
-  return reason;
+  return { reason, blocked };
 }
 
 // 从章末向前清理空行，遇到正文、图片或分隔线就停止。
