@@ -57,8 +57,12 @@ const labels = {
   languageError: ['切換或還原未確認，請手動核對網站語言','切换或还原未确认，请手动核对网站语言'],
   missingTarget: ['目錄中未找到目標範圍','目录中未找到目标范围'], assertion: ['斷言未通過','断言未通过'],
   inProgress: ['尚未確認其他調試任務是否完成','尚未确认其他调试任务是否完成'],
+  unobserved: ['尚未觀察到目標頁初始化','尚未观察到目标页初始化'],
+  lockBusy: ['續跑鎖被佔用','续跑锁被占用'],
+  originMismatch: ['跳轉後網站來源不符','跳转后网站来源不符'],
+  pathMismatch: ['跳轉後頁面路徑不符','跳转后页面路径不符'],
   unlinked: ['無法確認分頁歸屬，請在原任務結束或逾時後重新匯入','无法确认标签页归属，请在原任务结束或超时后重新导入'],
-  description: ['作者說明','作者说明'], interfaces: ['呼叫介面','调用接口'],
+  interfaces: ['呼叫介面','调用接口'],
   expand: ['展開','展开'], collapse: ['收起','收起'],
   authorNotice: ['腳本名稱與說明由作者提供，ESJ Helper 無法保證其真實性。','脚本名称与说明由作者提供，ESJ Helper 无法保证其真实性。'],
   verify: ['請核對下方介面，僅執行來源可信且用途明確的腳本。','请核对下方接口，仅运行来源可信且用途明确的脚本。'],
@@ -131,7 +135,7 @@ export function mountTools(page, main, showRoute, siteReady) {
     ${warning('debug', `<div class="esj-plan">
       <div data-author hidden>
         <div><strong></strong> <small data-version></small></div>
-        <div data-description><small>${label('description')}</small><div></div></div>
+        <div data-description></div>
       </div>
       <p><b>${label('authorNotice')}</b></p><p>${label('verify')}</p>
       <button data-fold type="button" aria-controls="esj-interfaces"><span></span><span></span></button>
@@ -230,12 +234,22 @@ export function mountTools(page, main, showRoute, siteReady) {
   const choose = find('[data-import]');
   const finish = find('[data-warning=finish]');
   finish.querySelector('h2 span').dataset.toolLabel = 'result';
-  const saveDebug = () => {
-    if (!results) return;
-    try { saveDiagnostic(JSON.stringify(results), 'debug'); }
-    catch { status.textContent = text('retry'); }
+  const saveDebug = async () => {
+    const shown = results;
+    if (!shown || !active || running) return;
+    try {
+      if (shown.pending) {
+        const updated = await lastDebug(shown);
+        if (results !== shown || running || !active || leaving || current !== 'diagnostics') return;
+        results = updated;
+        message = undefined;
+        render();
+      }
+      saveDiagnostic(JSON.stringify(results), 'debug');
+    } catch { status.textContent = text('retry'); }
   };
   let selection, inputPlan, results, message, overlay, running, active = false;
+  let resuming, busy = false;
   function render() {
     const plan = inputPlan?.plan;
     if (plan && !inputPlan.state) {
@@ -247,7 +261,7 @@ export function mountTools(page, main, showRoute, siteReady) {
       find('[data-version]').textContent = info.version ?? '';
       find('[data-version]').hidden = !info.version;
       find('[data-description]').hidden = !info.description;
-      find('[data-description] div').textContent = info.description ?? '';
+      find('[data-description]').textContent = info.description ?? '';
       fold.firstElementChild.textContent = text('interfaces') + '（' + plan.impacts.length + '）';
       fold.lastElementChild.textContent = text(list.hidden ? 'expand' : 'collapse');
       list.replaceChildren(...plan.impacts.map(([op, level]) => {
@@ -278,7 +292,7 @@ export function mountTools(page, main, showRoute, siteReady) {
       }
     }
     on.checked = active;
-    choose.disabled = !active || !!running || on.disabled;
+    choose.disabled = !active || !!running || !!resuming || on.disabled;
     file.disabled = choose.disabled;
     output.disabled = !active || !results || !!running;
     for (const item of [choose,output]) item.closest('.esj-setting-row').classList.toggle('esj-muted', !active);
@@ -296,7 +310,7 @@ export function mountTools(page, main, showRoute, siteReady) {
   choose.onclick = () => { if (!choose.disabled) { reset(); file.click(); } };
   file.onchange = async () => {
     const input = file.files[0];
-    if (running || !active || on.disabled) return;
+    if (running || resuming || !active || on.disabled) return;
     reset();
     if (!input || current !== 'diagnostics') return;
     const { signal } = selection = new AbortController();
@@ -349,6 +363,7 @@ export function mountTools(page, main, showRoute, siteReady) {
     if (!leaving && results && parsed.plan.onFinish === 'prompt' && current === 'diagnostics') finish.showModal();
   }
   async function setActive(value) {
+    if (!value) resuming?.abort('cancelled');
     on.disabled = true;
     reset();
     try {
@@ -410,6 +425,16 @@ export function mountTools(page, main, showRoute, siteReady) {
     recovery.close();
     void start(inputPlan);
   };
+  async function showWaiting() {
+    const controller = resuming;
+    if (current !== 'diagnostics' || !controller || !busy) return;
+    try {
+      const saved = await lastDebug(results);
+      if (resuming !== controller || controller.signal.aborted || running) return;
+      results = saved;
+      render();
+    } catch { status.textContent = text('storage'); }
+  }
   async function load(restore) {
     if (running || selection) return;
     on.disabled = true;
@@ -420,11 +445,19 @@ export function mountTools(page, main, showRoute, siteReady) {
       active = allowed;
       results = saved;
       if (!restore || !active) return;
-      const parsed = await resume();
-      if (leaving) return;
+      const controller = new AbortController();
+      resuming = controller;
+      const parsed = await resume(controller, () => {
+        busy = true;
+        on.disabled = false;
+        void showWaiting();
+      });
+      busy = false;
+      resuming = undefined;
+      if (leaving || controller.signal.reason === 'cancelled') return;
       if (!parsed) {
         const outcome = await reconcileLanguage();
-        if (current === 'diagnostics' || outcome?.returning) results = await lastDebug();
+        if (current === 'diagnostics' || outcome?.returning) results = await lastDebug(results);
         if (outcome?.returning) {
           if (results) {
             recordRestore(results, outcome.status);
@@ -448,19 +481,23 @@ export function mountTools(page, main, showRoute, siteReady) {
       } else await start(parsed);
     } catch { message = 'storage'; }
     finally {
+      busy = false;
+      resuming = undefined;
       on.disabled = false;
       render();
     }
   }
   let initialized = false;
   siteReady.then(async () => {
+    const startup = load(true);
     const resetButton = main.querySelector('[data-reset-preferences]');
     const red = resetButton && getComputedStyle(resetButton).backgroundColor;
-    if (red && red !== 'rgba(0, 0, 0, 0)') document.documentElement.style.setProperty('--esj-danger', red);
-    try { await load(true); } finally { initialized = true; runLanguage = undefined; }
+    if (red && red !== 'rgba(0, 0, 0, 0)') page.style.setProperty('--esj-danger', red);
+    try { await startup; } finally { initialized = true; runLanguage = undefined; }
   });
   window.addEventListener('pagehide', () => {
     leaving = true;
+    resuming?.abort('cancelled');
     current = undefined;
     reader?.abort();
     reset();
@@ -480,7 +517,8 @@ export function mountTools(page, main, showRoute, siteReady) {
       current = route;
       if (route === 'diagnostics') {
         void refreshDiagnostics();
-        if (initialized && !internal) void load(false);
+        if (busy) void showWaiting();
+        else if (initialized && !internal) void load(false);
       }
       if (route === 'cache') {
         cache = undefined;

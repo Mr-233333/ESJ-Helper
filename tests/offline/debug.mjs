@@ -23,6 +23,7 @@ const plan = { type, name: 'fixture-secret: <i>demo</i>', version: 'v1', descrip
 ] };
 
 export async function checkProtocol(t, browser) {
+  if (!process.env.ESJ_DEBUG_FULL) await checkHandoff(t, browser);
   const source = process.env.ESJ_DEBUG_FULL;
   const raw = source ? JSON.parse(await readFile(source, 'utf8')) : plan;
   const compiled = compile(raw);
@@ -388,11 +389,97 @@ export async function checkProtocol(t, browser) {
   assert.doesNotMatch(json, /nonce|9001|https?:|\.html|raw|steps|fixture-secret/);
   const snapshot = JSON.parse(json);
   assert.deepEqual([snapshot.reason,snapshot.completed,snapshot.results], ['unlinked',0,[]]);
-  assert.deepEqual(snapshot.pending, { index:1, step:'site.book', stage:'navigation' });
+  assert.deepEqual(snapshot.pending, { index:1, step:'site.book', stage:'initializing' });
   assert.equal(gm.get('esj-helper-debug-next'), ticket);
   await page.locator('[data-enable]').click();
   await page.locator('[data-enable]:enabled:not(:checked)').waitFor();
   assert.equal(gm.get('esj-helper-debug-report'), '');
   assert.equal(gm.get('esj-helper-debug-next'), '');
   assert(await page.locator('[data-import]').isDisabled());
+}
+
+// Use the browser's real per-ticket lock. Release only after a denied
+// acquisition, so even a slow CI machine exercises the contention path.
+export async function checkHandoff(t, browser) {
+  const key = 'esj-helper-debug-next';
+  const latest = 'esj-helper-debug-report';
+  const gm = new Map([['esj-helper-debug-enabled', true]]);
+  let second = 0;
+  const { page } = await fixturePage(t, browser, {
+    candidate: true,
+    init: () => {
+      window.GM = { getValue:key => window.readGM(key), setValue:(key, value) => window.writeGM(key, value) };
+      const key = 'esj-helper-debug-next';
+      const nonce = sessionStorage.getItem(key);
+      if (!nonce || location.pathname !== '/detail/9001.html') return;
+      const request = navigator.locks.request.bind(navigator.locks);
+      let release;
+      request(key + nonce, () => new Promise(done => { release = done; }));
+      window.denials = 0;
+      navigator.locks.request = (name, ...args) => {
+        if (name !== key + nonce) return request(name, ...args);
+        const run = args.pop();
+        return request(name, ...args, lock => {
+          if (!lock) {
+            window.denials++;
+            if (sessionStorage.fixtureHold === 'short') release();
+          }
+          return run(lock);
+        });
+      };
+    }
+  });
+  await page.context().exposeFunction('readGM', key => gm.get(key) ?? null);
+  await page.context().exposeFunction('writeGM', (name, value) => {
+    if (name === key && value && JSON.parse(value).state.next === 1) second++;
+    gm.set(name, value);
+  });
+  async function launch(hold) {
+    await page.goto(origin + '/forum/9001/101.html' + settingsHash + '-diagnostics');
+    await page.locator('[data-import]:enabled').waitFor();
+    await page.evaluate(value => { sessionStorage.fixtureHold = value; }, hold);
+    await page.locator('input[type=file]').last().setInputFiles({
+      name:'handoff.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify({
+        type, schemaVersion:2, steps:[plan.steps[0], { op:'inspect.cache' }]
+      }))
+    });
+    await page.locator('[data-warning=debug] [value=confirm]').click();
+    await page.waitForURL(url => url.pathname === '/detail/9001.html');
+    await page.waitForFunction(() => window.denials > 0);
+  }
+  await launch('short');
+  await page.locator('[data-debug-save]:enabled').waitFor();
+  const report = JSON.parse(gm.get(latest));
+  assert.equal(report.results[0].reason, 'verified');
+  assert.equal(report.results[1].step, 'inspect.cache');
+  assert.equal(report.completed, 2);
+  assert.equal(report.results[1].status, 'pass');
+  assert.equal(second, 1);
+  assert.equal(gm.get(key), '');
+
+  await launch('long');
+  const ticket = gm.get(key);
+  await page.evaluate(hash => { location.hash = hash; }, settingsHash + '-diagnostics');
+  const output = page.locator('[data-debug-save]:enabled');
+  await output.waitFor({ timeout: 6500 });
+  const status = page.locator('[data-check-result]');
+  const busy = await status.innerText();
+  async function save() {
+    const event = page.waitForEvent('download');
+    await output.click();
+    const bytes = await readFile(await (await event).path(), 'utf8');
+    assert.doesNotMatch(bytes, /_run|nonce|9001|https?:|\.html|raw|steps|fixture-secret/);
+    return JSON.parse(bytes);
+  }
+  const waiting = await save();
+  assert.deepEqual([waiting.reason, waiting.pending.stage, waiting.completed], ['lockBusy','lock',0]);
+  await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 65000; });
+  const expired = await save();
+  assert.deepEqual([expired.reason,expired.summary.timeouts,expired.pending.stage], ['timeout',1,'lock']);
+  assert.notEqual(await status.innerText(), busy);
+  assert.equal(gm.get(key), ticket);
+  // Replacing the manager's latest report cannot swap the run on screen.
+  gm.set(latest, JSON.stringify(report));
+  assert.deepEqual(await save(), expired);
+  assert.equal(second, 1);
 }

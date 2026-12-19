@@ -16,7 +16,7 @@ const encodings = { original: '0', simplified: '1', traditional: '2' };
 const random = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 const page = () => location.pathname + location.search;
 const target = id => '/detail/' + id + '.html';
-const locked = fn => navigator.locks?.request ? navigator.locks.request(key, fn) : fn();
+const locked = (fn, signal) => navigator.locks?.request ? navigator.locks.request(key, { signal }, fn) : fn();
 let local = false, memory;
 let unlock, away = false;
 // A new tab can inherit a copy of sessionStorage. While its owner document
@@ -59,21 +59,42 @@ export async function switchDebug(value) {
     }
   });
 }
-export async function lastDebug() {
-  if (!latest) return memory;
+// The correlation key is private, independent of the authorization nonce,
+// and stripped before rendering or saving a file. A panel can outlive a run.
+const runs = new WeakMap();
+let arrival;
+function stored(report, state) {
+  if (state?.run) runs.set(report, state.run);
+  return JSON.stringify({ ...report, _run: runs.get(report) });
+}
+function deadline({ state, pending, expires }) {
+  if (!pending) return expires;
+  const ms = pending.op === 'site.language' ? state.limits.navigationMs : pending.ms;
+  return Math.min(expires, state.started + pending.start + ms);
+}
+
+export async function lastDebug(previous) {
+  if (!latest) return previous ?? memory;
   const report = JSON.parse(await latest.read() || 'null');
-  // Only annotate the exported copy when the user opens diagnostics.
-  // A matching URL alone never proves ownership.
-  if (report?.pending && report.reason === 'interrupted') {
-    try {
-      const ticket = JSON.parse(await privateState.read() || 'null');
-      if (!ticket) report.reason = 'navigation';
-      else if (Date.now() >= ticket.expires) report.reason = 'timeout';
-      else if (ticket.origin === location.origin && ticket.pending?.path === page()) {
-        const locks = await navigator.locks?.query?.();
-        report.reason = locks?.held.some(lock => lock.name === key + ticket.nonce) ? 'inProgress' : 'unlinked';
-      } else report.reason = 'inProgress';
-    } catch { report.reason = 'storage'; }
+  if (previous && (!runs.has(previous) || runs.get(previous) !== report?._run)) return previous;
+  if (!report) return;
+  if (report._run) runs.set(report, report._run);
+  delete report._run;
+  if (!report.pending || report.reason !== 'interrupted') return report;
+  const ticket = JSON.parse(await privateState.read() || 'null');
+  report.reason = 'unknown';
+  if (!ticket?.state?.run || ticket.state.run !== runs.get(report)) return report;
+  const { pending } = report;
+  if (pending.stage === 'resumed') report.reason = 'inProgress';
+  else if (ticket.pending?.index === pending.index - 1) {
+    const seen = arrival?.run === ticket.state.run && arrival.index === ticket.pending.index;
+    if (seen) pending.stage = arrival.stage;
+    report.reason = seen ? arrival.reason : 'unobserved';
+    if (seen && arrival.unlinked && report.reason !== 'unlinked') pending.unlinked = true;
+  }
+  if (Date.now() >= deadline(ticket)) {
+    report.reason = 'timeout';
+    report.summary.timeouts++;
   }
   return report;
 }
@@ -142,6 +163,7 @@ export async function checkpoint(state, safe, pending, late, progress) {
     if (existing && existing.nonce !== state.nonce && existing.expires > Date.now()) throw Error();
     state.nonce ??= random();
     state.owner ??= state.nonce;
+    state.run ??= random();
     if (!unlock && !await claim(state.nonce)) throw Error();
     const { totalMs } = state.limits;
     const navigationMs = pending && pending.op !== 'site.language' ? pending.ms : state.limits.navigationMs;
@@ -151,7 +173,7 @@ export async function checkpoint(state, safe, pending, late, progress) {
     await privateState.write(ticket);
     if (await privateState.read() !== ticket) throw Error();
     if (progress) {
-      const json = JSON.stringify(progress);
+      const json = stored(progress, state);
       await latest.write(json);
       if (await latest.read() !== json) throw Error();
     }
@@ -169,14 +191,14 @@ export async function complete(state, report) {
         if (ticket?.nonce === state.nonce) await privateState.write('');
         if (sessionStorage.getItem(key) === state.nonce) sessionStorage.removeItem(key);
       }
-      if (await enabled()) await latest.write(JSON.stringify(report));
+      if (await enabled()) await latest.write(stored(report, state));
     });
   } finally { release(); }
 }
 
 // Native ready can precede late catalog or panel mounts. Wait for the
 // actual prerequisites outside the lock, then revalidate the entire ticket.
-function waitForTargets(plan, index, expires) {
+function waitForTargets(plan, index, expires, signal) {
   if (!pageIssue(plan, index)) return;
   return new Promise(resolve => {
     const observer = new MutationObserver(() => {
@@ -186,66 +208,106 @@ function waitForTargets(plan, index, expires) {
     function finish() {
       observer.disconnect();
       clearTimeout(timer);
-      window.removeEventListener('pagehide', finish);
+      signal.removeEventListener('abort', finish);
       resolve();
     }
-    window.addEventListener('pagehide', finish);
+    signal.addEventListener('abort', finish, { once:true });
     observer.observe(document.body, { childList:true, subtree:true, attributes:true, attributeFilter:['class','href'] });
   });
 }
 
-export async function resume() {
+// Never wait for the departing document while holding the shared lock.
+// Once the owner lock is available, validate again inside the transaction.
+export async function resume(controller, onBusy) {
   if (!privateState) return;
-  let nonce;
-  try { nonce = sessionStorage.getItem(key); } catch { return; }
-  if (!nonce || !await enabled()) return;
+  const { signal } = controller;
   const original = await privateState.read();
-  const candidate = JSON.parse(original || 'null');
-  if (candidate?.nonce !== nonce || candidate.origin !== location.origin || candidate.state?.nonce !== nonce) return;
-  const plan = compile(candidate.state.raw);
-  if (candidate.pending?.path === page() && candidate.expires > Date.now()) {
-    await waitForTargets(plan, candidate.state.next + 1, candidate.expires);
+  const ticket = JSON.parse(original || 'null');
+  if (!ticket?.state || signal.aborted || away) return;
+  const { nonce, pending, state } = ticket;
+  const observed = { run:state.run, index:pending?.index, stage:'initializing', reason:'unknown' };
+  arrival = observed;
+  function matches() {
+    try { observed.unlinked = !nonce || sessionStorage.getItem(key) !== nonce; }
+    catch { observed.unlinked = true; }
+    if (ticket.origin !== location.origin) observed.reason = 'originMismatch';
+    else if (pending && pending.path !== page()) observed.reason = 'pathMismatch';
+    else if (observed.unlinked) observed.reason = 'unlinked';
+    else return state.nonce === nonce;
+    return false;
   }
-  return locked(async () => {
-    if (away || sessionStorage.getItem(key) !== nonce || !await enabled() || await privateState.read() !== original) return;
-    const ticket = candidate;
-    const { state, pending, late, from, expires, version } = ticket;
-    plan.recovery = true;
-    const { totalMs, maxRequests } = state.limits = plan.budget;
-    const step = plan.steps[state.next];
-    const path = pending?.op === 'site.book' ? target(step?.args.id) : from;
-    const nav = performance.getEntriesByType('navigation')[0]?.type;
-    const navigationMs = pending && pending.op !== 'site.language' ? step?.ms : plan.budget.navigationMs;
-    const language = step?.args.value === 'restore' ? state.original : encodings[step?.args.value];
-    const delayed = !pending && late && ticket.safe && nav === 'reload' &&
-      late.language === state.applied && late.until >= Date.now() &&
-      plan.steps[late.index]?.op === 'site.language' && step?.readOnly;
-    let issue;
-    if (Date.now() >= expires) issue = 'timeout';
-    else if (version !== SCRIPT_VERSION || state.started > Date.now() ||
-        Date.now() - state.started >= totalMs || state.next !== state.report.results.length ||
-        state.report.requests > maxRequests || !state.report.results.every((r, i) => r.step === plan.steps[i]?.op) ||
-        !Number.isInteger(state.next) || state.next > plan.steps.length ||
-        path !== page() || (pending && (!detailId() || pending.path !== path ||
-        expires > Date.now() + navigationMs + 30000 || pending.index !== state.next ||
-        step?.op !== pending.op || step.ms !== pending.ms ||
-        (pending.op === 'site.language' && (!language || pending.language !== language)) ||
-        (pending.op === 'site.book' ? nav !== 'navigate' : nav !== 'reload')))) {
-      issue = 'navigation';
-    } else if ((pending?.language || state.applied) && activeSiteEncoding() !== (pending?.language || state.applied)) {
-      issue = 'languageError';
-    } else if (!pending && (!ticket.safe || nav !== 'reload')) issue = 'interrupted';
-    else issue = pageIssue(plan, pending ? state.next + 1 : state.next);
-    if (away || !await claim(nonce)) return;
-    try {
-      if (away || sessionStorage.getItem(key) !== nonce) return;
+  if (!matches()) return;
+  if (!navigator.locks?.request && window.opener) {
+    observed.reason = 'unlinked';
+    return;
+  }
+  const plan = compile(state.raw);
+  const end = deadline(ticket);
+  const valid = () => !away && !signal.aborted && Date.now() < end && matches();
+  if (!valid()) return;
+  const timer = setTimeout(() => controller.abort('timeout'), end - Date.now());
+  let acquired = false;
+  try {
+    if (pending) await waitForTargets(plan, state.next + 1, end, signal);
+    for (let attempt = 0; valid(); attempt++) {
+      if (!await enabled() || !valid()) return;
+      if (await claim(nonce)) { acquired = true; break; }
+      observed.stage = 'lock';
+      observed.reason = 'lockBusy';
+      if (!pending || attempt >= 7 || !valid()) return;
+      if (!attempt) onBusy();
+      await sleep(Math.min(50 * 2 ** attempt, 800, end - Date.now()), signal);
+      if (!valid() || await privateState.read() !== original) return;
+    }
+    if (!acquired || !valid()) return;
+    observed.stage = 'verification';
+    observed.reason = 'unknown';
+    return await locked(async () => {
+      if (!await enabled() || await privateState.read() !== original || !valid()) return;
+      const parsed = verify(ticket, plan);
+      if (!valid()) return;
       await privateState.write('');
       if (await privateState.read()) throw Error();
       sessionStorage.removeItem(key);
-    } finally { release(); }
-    delete state.nonce;
-    return { state, plan, pending, issue, ask: !pending && !delayed, delayed: !!delayed };
-  });
+      delete state.nonce;
+      return parsed;
+    }, signal);
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  } finally {
+    clearTimeout(timer);
+    if (acquired) release();
+  }
+}
+
+function verify(ticket, plan) {
+  const { state, pending, late, from, expires, version } = ticket;
+  plan.recovery = true;
+  const { totalMs, maxRequests } = state.limits = plan.budget;
+  const step = plan.steps[state.next];
+  const path = pending?.op === 'site.book' ? target(step?.args.id) : from;
+  const nav = performance.getEntriesByType('navigation')[0]?.type;
+  const navigationMs = pending && pending.op !== 'site.language' ? step?.ms : plan.budget.navigationMs;
+  const language = step?.args.value === 'restore' ? state.original : encodings[step?.args.value];
+  const delayed = !pending && late && ticket.safe && nav === 'reload' &&
+    late.language === state.applied && late.until >= Date.now() &&
+    plan.steps[late.index]?.op === 'site.language' && step?.readOnly;
+  let issue;
+  if (version !== SCRIPT_VERSION || state.started > Date.now() ||
+      Date.now() - state.started >= totalMs || state.next !== state.report.results.length ||
+      state.report.requests > maxRequests || !state.report.results.every((r, i) => r.step === plan.steps[i]?.op) ||
+      !Number.isInteger(state.next) || state.next > plan.steps.length ||
+      path !== page() || (pending && (!detailId() || pending.path !== path ||
+      expires > Date.now() + navigationMs + 30000 || pending.index !== state.next ||
+      step?.op !== pending.op || step.ms !== pending.ms ||
+      (pending.op === 'site.language' && (!language || pending.language !== language)) ||
+      (pending.op === 'site.book' ? nav !== 'navigate' : nav !== 'reload')))) {
+    issue = 'navigation';
+  } else if ((pending?.language || state.applied) && activeSiteEncoding() !== (pending?.language || state.applied)) {
+    issue = 'languageError';
+  } else if (!pending && (!ticket.safe || nav !== 'reload')) issue = 'interrupted';
+  else issue = pageIssue(plan, pending ? state.next + 1 : state.next);
+  return { state, plan, pending, issue, ask: !pending && !delayed, delayed: !!delayed };
 }
 
 // This record cannot dispatch a plan. A restoring marker is written before
