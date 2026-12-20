@@ -267,12 +267,14 @@ test('Relay rejects auth, canceled job, different revision, missing and invalid 
 });
 
 const sha256 = input => createHash('sha256').update(input).digest('hex');
-const installation = v => Buffer.from('// ==UserScript==\n// @version ' + v + '\n// ==/UserScript==\n"' + v + '"');
+const installation = (v, debug) => Buffer.from('// ==UserScript==\n// @version ' + v +
+  '\n// ==/UserScript==\nvar helper="' + v + '",url="https://update.sleazyfork.org/";' +
+  (debug ? 'function compile(p,v="' + v + '"){let legacy=p?.schemaVersion===1;}' : ''));
 function promotion(level) {
   const stable = level === 'stable';
   const version = stable ? '3.0.0' : '3.0.0-beta.1';
-  const bytes = installation(version), body = '- 📚 Sample';
-  const from = installation(stable ? '3.0.0-beta.1' : '3.0.0-alpha.10');
+  const bytes = installation(version, !stable), body = '- 📚 Sample';
+  const from = installation(stable ? '3.0.0-beta.1' : '3.0.0-alpha.10', !stable);
   const a = { level, intent:stable ? 'Beta 人工验收通过，晋升 Stable' : 'Alpha 人工验收通过，晋升 Beta',
     version, latest:'v2.7.1', run:42, sourceRun:41, sha:git.sha, source:'2'.repeat(40), base:'3'.repeat(40),
     trust:'4'.repeat(40), digest:sha256(bytes), bytes:bytes.length, sourceDigest:sha256(from), notes:sha256(body) };
@@ -307,6 +309,13 @@ for (const level of ['beta','stable']) {
     await assert.rejects(dispatch({ ...a, intent:'测试通过' }, send, () => {}));
     assert.equal(calls.length, 2);
     checkProduct(a, from, bytes);
+    if (level === 'beta') {
+      for (const alter of [s => s.replace('schemaVersion','other'), s => s + s, s => s.split('function')[0]]) {
+        const input = Buffer.from(alter(from.toString()));
+        const output = Buffer.from(alter(bytes.toString()));
+        assert.throws(() => checkProduct({ ...a, sourceDigest:sha256(input), digest:sha256(output), bytes:output.length }, input, output));
+      }
+    }
     const changed = Buffer.concat([bytes, Buffer.from('change')]);
     assert.throws(() => checkProduct({ ...a, digest:sha256(changed), bytes:changed.length }, from, changed));
     verifyReport(a, report);

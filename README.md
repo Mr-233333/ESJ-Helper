@@ -129,7 +129,7 @@
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48560278651"><img src="assets/badges/circleci.png" width="44%" alt="Verified on CircleCI"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49487096640"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/50598290405"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49542477453"><img src="assets/badges/beta.png" width="82" alt="Beta · PASS"></a>
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49729557553"><img src="assets/badges/stable.png" width="97" alt="Stable · PASS"></a>
 </p>
@@ -148,7 +148,7 @@ ESJ Helper 采用 Alpha、Beta 与 Stable 分阶段验收，通过多环境自�
 
 ESJ Helper 内置 OpenCC 转换引擎，空闲时可从 PyPI 或镜像下载并校验词库。各站点分别缓存数据，简转繁可复用已解包的词库。浏览器缺少原生 Brotli 支持时，脚本还会下载标准字典。「更多设置 → 缓存管理」只读查看当前站点的资源状态。
 
-以下诊断与调试功能适用于开发版。
+以下诊断与调试功能可在 [2.7.2-beta.1](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.2-beta.1) 发布后试用。
 
 [导出诊断](docs/diagnostics.md)默认关闭。在「更多设置 → 诊断与调试」确认启用后，从下一次 TXT 或 EPUB 导出开始记录。结果页可直接保存本次 JSON。设置页可导出最近一份报告，脚本管理器私有存储可用时保留 24 小时，否则仅本页有效。关闭诊断会清除记录。报告不会自动上传，分享前请检查。
 

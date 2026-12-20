@@ -79,8 +79,16 @@ export function checkProduct(a, from, to) {
   assert.match(source.version, a.level === 'beta' ? /^\d+\.\d+\.\d+-alpha\.\d+$/ : /^\d+\.\d+\.\d+-beta\.\d+$/);
   assert.equal(source.version.split('-')[0], base);
   const fields = from.toString().split(source.version);
-  assert.equal(fields.length, 3);
-  assert(Buffer.from(fields.join(a.version)).equals(to), 'Product changed beyond the two version fields');
+  if (a.level === 'beta') {
+    // The debug compiler also embeds its default helper version.
+    assert.equal(fields.length, 4);
+    assert.match(fields[0], /\/\/ @version[ \t]+$/);
+    assert.match(fields[1], /\bvar [\w$]+="$/);
+    assert.match(fields[2], /^",[\w$]+="https:\/\/update\.sleazyfork\.org\//);
+    assert.match(fields[2], /function [\w$]+\([\w$]+,[\w$]+="$/);
+    assert.match(fields[3], /^"\)\{let [\w$]+=[\w$]+\?\.schemaVersion===1;/);
+  } else assert.equal(fields.length, 3);
+  assert(Buffer.from(fields.join(a.version)).equals(to), 'Product changed beyond the version fields');
 }
 
 function authorize(a) {
