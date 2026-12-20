@@ -358,7 +358,6 @@ export function mountTools(page, main, showRoute, siteReady) {
       if (!leaving && (results || message)) routeDebug(true);
       runLanguage = undefined;
       render();
-      if (current === 'diagnostics') (results ? output : choose).focus({ preventScroll:true });
     }
     if (!leaving && results && parsed.plan.onFinish === 'prompt' && current === 'diagnostics') showSettingsDialog(finish);
   }

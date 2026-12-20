@@ -16,7 +16,15 @@ gh workflow run beta-acceptance.yml --ref dev -f online_platform=github -f candi
 gh workflow run stable-acceptance.yml --ref dev -f online_platform=github
 ```
 
-按所需层级运行其中一条。真实站点受阻时先检查原因再定向重跑。可以在原始 GitHub Actions 运行页选择 Re-run job，复用同一次运行中其他已完成的报告。Re-run all jobs 会重验同一提交的全部检查。
+以上命令仅验收，不发布。晋升时由[发布命令](release.md#一次授权与候选准备)调度，不预先手动重复验收。真实站点受阻时先检查原因再定向重跑。可以在原始 GitHub Actions 运行页选择 Re-run job，复用同一次运行中其他已完成的报告。Re-run all jobs 会重验同一提交的全部检查。
+
+### 常驻发布入口
+
+[Conditional release](../.github/workflows/release.yml) 仅接受 `Mr-233333` 对 `main` 的主动调度。首次使用前须另获 main 注册授权。从已审阅提交同步 `.github/workflows/release.yml`、`scripts/release.mjs` 和 `scripts/acceptance/stable-release.mjs`，核对 main 的验收契约和用例清单与 dev 一致。使用有工作流写入权的维护者身份签名注册。仅 dev 有文件时入口不可用。注册后不做真实发布演练。
+
+- 调度端使用维护者的 GitHub CLI 登录，需要读取仓库与验收、创建签名提交和分支、调度 Actions 的权限。源验收仍由维护者发起，继续使用原可信流程。不得把个人凭据放入发布工作流。
+- 发布端仅检出触发该次运行的 main 提交，不保留检出凭据，不执行候选代码。只读作业使用 `contents: read`、`actions: read`。仅 `publish` 需要 `contents: write` 以上传附件、公开发行及非强制快进 main。仓库规则须允许预期的发版操作，权限受限时停止。保留 `ESJ_AUTH_TRUSTED_SHA`、可信分支、环境和工作流摘要约束，发布端不读取登录 Secret。
+- 发布运行串行。`gate` 每分钟核对指定源运行，最多等待约 55 分钟。失败先查看对应的 [Actions 运行](https://github.com/Mr-233333/ESJ-Helper/actions) 和[恢复办法](release.md#轻量化发布)。O96 使用合成报告和模拟 API 检查放行、拒绝、草稿续跑和防重复发布。
 
 ### 受保护的自动验收
 

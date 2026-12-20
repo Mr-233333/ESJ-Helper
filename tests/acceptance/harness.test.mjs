@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { acceptanceCases, advisoryCaseIds } from '../../scripts/acceptance/cases.mjs';
+import { createHash } from 'node:crypto';
+import { checkProduct, dispatch, publish, verifyJobs, verifyReport, verifyRun, verifyTrusted } from '../../scripts/release.mjs';
+import { betaOnlineIds, betaSamples } from '../../scripts/acceptance/beta-online-cases.mjs';
+import { acceptanceCases, advisoryCaseIds, allCaseIds } from '../../scripts/acceptance/cases.mjs';
 import { validateBetaBundle } from '../../scripts/acceptance/beta-contract.mjs';
 import { betaOfflineCases } from '../../scripts/acceptance/beta-offline-cases.mjs';
 import { dispatchCircle, publicCircleDispatch } from '../../scripts/acceptance/circle-dispatch.mjs';
@@ -9,12 +12,12 @@ import { installGmRequest, registerImageBridge } from '../../scripts/acceptance/
 import { guestBook, guestHost } from '../../scripts/acceptance/mirrors.mjs';
 import { homepage } from '../../scripts/acceptance/network.mjs';
 import { circleRunFingerprint, validateCircleRun, validateReport } from '../../scripts/acceptance/report-contract.mjs';
-import { stableOnlineCases } from '../../scripts/acceptance/stable-cases.mjs';
+import { stableOfflineCases, stableOnlineCases } from '../../scripts/acceptance/stable-cases.mjs';
 import { deferredReleaseChecks, validateStableChecks } from '../../scripts/acceptance/stable-contract.mjs';
 
 const origin = 'https://' + guestHost;
 
-test('Stable requires the real EPUB results and reports publication checks separately', () => {
+function stableChecks() {
   const result = (id, status = 'PASS') => ({ id, status, required: true, durationMs: 0 });
   const live = Object.keys(stableOnlineCases).map(id => result(id));
   const txt = live.find(row => row.id === 'SL02');
@@ -25,6 +28,12 @@ test('Stable requires the real EPUB results and reports publication checks separ
     result('Q04'),
     { ...result('Q05'), details: { counts: { fatal: 0, error: 0, warning: 0 } } },
   ] };
+  return live;
+}
+
+test('Stable requires the real EPUB results and reports publication checks separately', () => {
+  const live = stableChecks();
+  const epub = live.find(row => row.id === 'SL03');
   validateStableChecks(live, 'online');
   epub.details.quality.at(-1).details.counts.warning = 1;
   assert.throws(() => validateStableChecks(live, 'online'));
@@ -255,4 +264,132 @@ test('Relay rejects auth, canceled job, different revision, missing and invalid 
     await assert.rejects(mock.run(), problem);
     assert.equal(mock.triggers(), variant === 'auth' ? 0 : 1);
   }
+});
+
+const sha256 = input => createHash('sha256').update(input).digest('hex');
+const installation = v => Buffer.from('// ==UserScript==\n// @version ' + v + '\n// ==/UserScript==\n"' + v + '"');
+function promotion(level) {
+  const stable = level === 'stable';
+  const version = stable ? '3.0.0' : '3.0.0-beta.1';
+  const bytes = installation(version), body = '- 📚 Sample';
+  const from = installation(stable ? '3.0.0-beta.1' : '3.0.0-alpha.10');
+  const a = { level, intent:stable ? 'Beta 人工验收通过，晋升 Stable' : 'Alpha 人工验收通过，晋升 Beta',
+    version, latest:'v2.7.1', run:42, sourceRun:41, sha:git.sha, source:'2'.repeat(40), base:'3'.repeat(40),
+    trust:'4'.repeat(40), digest:sha256(bytes), bytes:bytes.length, sourceDigest:sha256(from), notes:sha256(body) };
+  if (stable) Object.assign(a, { main:'5'.repeat(40), badge:'6'.repeat(64) });
+  const candidate = { file:stable ? 'ESJ-Helper.user.js' : 'ESJ-Helper.beta.user.js', version, sha256:a.digest };
+  const part = ids => ({ conclusion:'PASS', checks:ids.map(id =>
+    ({ id, status:'PASS', required:!advisoryCaseIds.includes(id), durationMs:1 })) });
+  const common = { schemaVersion:8, mode:'summary', git, versions:{ [level]:version }, candidate };
+  const build = { [level]:{ ...candidate, bytes:bytes.length }, badge:{ file:'assets/badges/version.png', sha256:a.badge } };
+  const report = { ...common, level, candidateRole:level, conclusion:'PASS',
+    environment:{ executionPlatform:'GitHub Actions' },
+    alpha:{ ...common, runAttempt:1, ...part(allCaseIds), artifacts:build },
+    extensions:{ offline:part(Object.keys(betaOfflineCases)), online:part([...betaOnlineIds,...betaSamples.map(s => s.access + 'UI')]) } };
+  Object.assign(report.extensions.online, { git, candidate, candidateRole:level, versions:common.versions });
+  if (stable) {
+    const preRelease = part(Object.keys(stableOfflineCases)).checks, online = stableChecks();
+    const expected = allCaseIds.length + report.extensions.offline.checks.length + betaOnlineIds.length + preRelease.length + online.length;
+    Object.assign(report, { releaseGate:{ automation:'PASS', maintainer:'SKIP', status:'SKIP' },
+      coreCounts:{ expected, PASS:expected }, stable:{ badgeSha256:a.badge, preRelease, online } });
+  }
+  return { a, from, bytes, body, report };
+}
+
+for (const level of ['beta','stable']) {
+  test('Release ' + level + ' binds consent, dispatch IDs, signed product identity and mandatory evidence', async () => {
+    const { a, from, bytes, report } = promotion(level);
+    const calls = [];
+    const send = async (...args) => { calls.push(args); return 41 + calls.length; };
+    await dispatch(a, send, () => {});
+    assert.deepEqual(calls[0], [level + '-acceptance','dev',level === 'beta' ? { candidate:'beta' } : { auth_drill:'false' }]);
+    assert.deepEqual(calls[1], ['release','main',{ acceptance:'42', authorization:JSON.stringify(a) }]);
+    await assert.rejects(dispatch({ ...a, intent:'测试通过' }, send, () => {}));
+    assert.equal(calls.length, 2);
+    checkProduct(a, from, bytes);
+    const changed = Buffer.concat([bytes, Buffer.from('change')]);
+    assert.throws(() => checkProduct({ ...a, digest:sha256(changed), bytes:changed.length }, from, changed));
+    verifyReport(a, report);
+    for (const mutate of [r => { r.candidateRole = 'alpha'; }, r => { r.git.sha = a.base; },
+      r => { r.candidate.sha256 = candidateSha; }, r => { r.alpha.artifacts[level].bytes++; },
+      r => { r.extensions.online.checks.pop(); }, r => { r.extensions.offline.checks[0].status = 'BLOCKED'; }]) {
+      const wrong = structuredClone(report);
+      mutate(wrong);
+      assert.throws(() => verifyReport(a, wrong));
+    }
+    if (level === 'stable') assert.throws(() => verifyReport({ ...a, badge:candidateSha }, report));
+  });
+
+  test('Release ' + level + ' resumes a verified draft and never replaces an asset or republishes', async () => {
+    const { a, bytes, body, report } = promotion(level);
+    let draft, tag, uploads = 0, attempts = 0, published = 0, advances = 0;
+    const heads = { main:a.base, dev:a.sha, 'ci-auth':a.trust };
+    const request = async (path, options = {}) => {
+      if (path === 'releases?per_page=100') return draft ? [draft] : [];
+      if (path.startsWith('git/ref/tags/')) return tag;
+      if (path.startsWith('git/ref/heads/')) return { object:{ sha:heads[path.split('/').pop()] } };
+      if (path === 'releases/latest') return { tag_name:a.latest };
+      if (path === 'releases') {
+        assert(!draft);
+        return draft = { ...options.body, id:77, assets:[] };
+      }
+      if (path === 'git/refs/heads/main') {
+        assert.equal(level,'stable');
+        assert.deepEqual(options.body, { sha:a.main, force:false });
+        advances++;
+        return { object:{ sha:heads.main = a.main } };
+      }
+      assert.equal(path,'releases/77');
+      if (options.method === 'PATCH') {
+        if (++attempts === 1) throw Error('simulated interruption');
+        assert.equal(options.body.make_latest, String(level === 'stable'));
+        published++;
+        tag = { object:{ sha:a.sha } };
+        draft.draft = false;
+      }
+      return draft;
+    };
+    const attach = async () => {
+      uploads++;
+      draft.assets.push({ name:report.candidate.file, size:bytes.length, digest:'sha256:' + a.digest, state:'uploaded' });
+    };
+    const run = () => publish(a, { bytes, body }, () => {}, request, attach);
+    await assert.rejects(run(), /simulated interruption/);
+    draft.assets[0].digest = 'sha256:' + candidateSha;
+    await assert.rejects(run(), /conflict/);
+    draft.assets[0].digest = 'sha256:' + a.digest;
+    await run();
+    await run();
+    assert.deepEqual([uploads, published, advances], [1,1,level === 'stable' ? 1 : 0]);
+  });
+}
+
+test('Release rejects drills, mismatched runs and missing or unbound AUTH results', async () => {
+  const { a } = promotion('stable');
+  const repository = { full_name:'Mr-233333/ESJ-Helper' }, actor = { login:'Mr-233333' };
+  const run = { id:a.run, head_branch:'dev', head_sha:a.sha, repository, head_repository:repository,
+    actor, triggering_actor:actor, event:'workflow_dispatch', path:'.github/workflows/stable-acceptance.yml',
+    status:'completed', conclusion:'success', run_attempt:1 };
+  const check = r => verifyRun(r, a.level, a.sha, a.run);
+  check(run);
+  for (const wrong of [{ id:40 }, { run_attempt:2 }, { actor:{ login:'bot' } }, { event:'push' }, { head_branch:'main' }]) {
+    assert.throws(() => check({ ...run, ...wrong }));
+  }
+  const jobs = ['Build checks','Unified acceptance result','AUTH stable ' + a.digest + ' / Trusted check']
+    .map(name => ({ name, run_id:a.run, head_sha:a.sha, run_attempt:1, conclusion:'success' }));
+  const verify = () => verifyJobs(jobs, a.level, a.sha, a.run, a.digest);
+  verify();
+  jobs[2].name = jobs[2].name.replace('stable','stable-drill');
+  assert.throws(verify);
+  const title = 'AUTH stable ' + a.run + ' ' + a.sha + ' ' + a.digest;
+  const child = { ...run, id:43, head_branch:'ci-auth', actor:{ login:'github-actions[bot]' }, head_sha:a.trust,
+    path:'.github/workflows/authenticated-acceptance.yml', display_title:title };
+  const pass = { name:title + ' PASS', conclusion:'success' };
+  const trusted = () => verifyTrusted(a, async path => path.includes('/jobs') ? { jobs:[pass] } : { workflow_runs:[child] });
+  assert.equal(await trusted(),43);
+  pass.conclusion = 'skipped';
+  await assert.rejects(trusted());
+  pass.conclusion = 'success';
+  child.head_sha = a.sha;
+  await assert.rejects(trusted());
 });

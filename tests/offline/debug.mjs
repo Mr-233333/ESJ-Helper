@@ -350,6 +350,16 @@ export async function checkProtocol(t, browser) {
   await page.locator('[data-debug-save]:enabled').waitFor();
   assert.equal(JSON.parse(gm.get('esj-helper-debug-report')).result, 'pass');
   assert.equal(await page.locator('#esj-debug-overlay').count(), 0);
+  async function checkReturnFocus() {
+    assert(await page.locator('#esj-helper-settings-title').evaluate(el =>
+      el.matches(':focus') && getComputedStyle(el).outlineStyle === 'none'));
+    assert(!await page.locator('[data-debug-save]').evaluate(el => el.matches(':focus')));
+  }
+  await checkReturnFocus();
+  await page.locator('[data-import]').focus();
+  await page.keyboard.press('Tab');
+  assert(await page.locator('[data-debug-save]').evaluate(el =>
+    el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
   const trial = [
     { op:'panel.open' }, { op:'select.chapter',args:{ position:2 } },
     { op:'export.configure',args:{ animation:'reduced', chapterConcurrency:2, imageConcurrency:1 } },
@@ -373,7 +383,7 @@ export async function checkProtocol(t, browser) {
   await page.locator('[data-stop]').click();
   await page.locator('[data-debug-save]:enabled').waitFor();
   assert.equal(last().result,'cancelled');
-  assert(await page.locator('[data-debug-save]').evaluate(el => el.matches(':focus')));
+  await checkReturnFocus();
   assert(last().unexecuted > 0);
   await launch(trial, { onError:'continue', budget:{ exportMs:150 } });
   await page.locator('[data-debug-save]:enabled').waitFor();
@@ -425,6 +435,11 @@ export async function checkProtocol(t, browser) {
   assert.equal(gm.get('esj-helper-debug-report'), '');
   assert.equal(gm.get('esj-helper-debug-next'), '');
   assert(await page.locator('[data-import]').isDisabled());
+  // Without a heading, leave native dialog focus on the first button.
+  await warning.locator('h2').evaluate(el => el.remove());
+  await page.locator('[data-enable]').tap();
+  assert(await warning.locator('button').first().evaluate(el => el.matches(':focus')));
+  await page.keyboard.press('Escape');
 }
 
 // Use the browser's real per-ticket lock. Release only after a denied

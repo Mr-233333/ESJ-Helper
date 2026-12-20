@@ -1,0 +1,77 @@
+name: Conditional release
+run-name: Release after acceptance · ${{ inputs.acceptance }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      acceptance:
+        description: Exact dev acceptance run ID
+        required: true
+        type: string
+      authorization:
+        description: Candidate-bound instruction from scripts/release.mjs
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+# Latest and main are shared by all releases.
+concurrency:
+  group: esj-helper-release
+  cancel-in-progress: false
+
+env:
+  TRUST: ${{ vars.ESJ_AUTH_TRUSTED_SHA }}
+
+jobs:
+  gate:
+    if: github.repository == 'Mr-233333/ESJ-Helper' && github.ref == 'refs/heads/main' && github.actor == 'Mr-233333' && github.triggering_actor == 'Mr-233333'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 62
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
+        with:
+          node-version: '24.11.1'
+          package-manager-cache: false
+      - run: node scripts/release.mjs gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+  publish:
+    needs: gate
+    if: github.actor == 'Mr-233333' && github.triggering_actor == 'Mr-233333'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
+        with:
+          node-version: '24.11.1'
+          package-manager-cache: false
+      - run: node scripts/release.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+  channels:
+    needs: publish
+    if: github.actor == 'Mr-233333' && github.triggering_actor == 'Mr-233333'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
+        with:
+          node-version: '24.11.1'
+          package-manager-cache: false
+      - run: node scripts/release.mjs channels
+        env:
+          GH_TOKEN: ${{ github.token }}

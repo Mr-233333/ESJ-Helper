@@ -9,7 +9,7 @@ import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js
 export function showSettingsDialog(dialog) {
   dialog.showModal();
   const heading = dialog.querySelector('h2');
-  if (!heading.matches(':focus')) heading.focus({ preventScroll:true });
+  if (heading && !heading.matches(':focus')) heading.focus({ preventScroll:true });
 }
 
 const labels = {
