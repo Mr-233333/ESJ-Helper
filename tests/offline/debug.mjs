@@ -73,7 +73,7 @@ export async function checkProtocol(t, browser) {
   const { page } = await fixturePage(t, browser, {
     candidate: true,
     init: () => {
-      if (sessionStorage.fixtureNoLink) {
+      if (window.self === window.top && location.pathname === '/detail/9001.html' && sessionStorage.fixtureNoLink) {
         sessionStorage.removeItem('esj-helper-debug-next');
         history.replaceState(history.state, '', location.pathname + location.search);
       }
