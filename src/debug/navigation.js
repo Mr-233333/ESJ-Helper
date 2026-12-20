@@ -179,7 +179,10 @@ export function navigate(pending) {
   if (pending.op === 'site.book') {
     // Some managers keep the source document alive without pagehide.
     release();
-    location.replace(pending.path + hopPrefix + pending.hop);
+    const url = pending.path + hopPrefix + pending.hop;
+    try { history.replaceState(null, '', url); }
+    catch { return location.replace(url); }
+    location.reload();
   } else if (pending.op === 'site.reload') location.reload();
   else chooseSiteEncoding(pending.language);
 }
@@ -276,7 +279,7 @@ export async function resume(controller, onBusy) {
     else if (pending && pending.path !== page()) observed.reason = 'pathMismatch';
     else if (!nonce || state.nonce !== nonce) return false;
     else if (!book) {
-      if (!observed.unlinked) return true;
+      if (!observed.unlinked && (navigator.locks?.request || !window.opener)) return true;
       observed.reason = 'unlinked';
     } else if (incoming !== undefined && (!incoming || incoming !== pending.hop)) {
       observed.reason = 'fragmentMismatch';
@@ -298,10 +301,6 @@ export async function resume(controller, onBusy) {
     return false;
   }
   if (!matches()) return;
-  if (!navigator.locks?.request && window.opener) {
-    observed.reason = 'unlinked';
-    return;
-  }
   const plan = compile(state.raw);
   const end = deadline(ticket);
   const valid = () => !away && !signal.aborted && Date.now() < end && matches();
@@ -348,6 +347,13 @@ export async function resume(controller, onBusy) {
   }
 }
 
+// Replay after a native language change is narrower than general recovery
+// and independent of the plan's explicit retry permissions.
+export function replayable(step) {
+  return step?.op === 'inspect.catalog' ||
+    (step?.op === 'sample.language' && step.args.scope !== 'selected');
+}
+
 function verify(ticket, plan) {
   const { state, pending, late, from, expires, version } = ticket;
   plan.recovery = true;
@@ -356,10 +362,18 @@ function verify(ticket, plan) {
   const path = pending?.op === 'site.book' ? target(step?.args.id) : from;
   const nav = performance.getEntriesByType('navigation')[0]?.type;
   const navigationMs = pending && pending.op !== 'site.language' ? step?.ms : plan.budget.navigationMs;
-  const language = step?.args.value === 'restore' ? state.original : encodings[step?.args.value];
-  const delayed = !pending && late && ticket.safe && nav === 'reload' &&
-    late.language === state.applied && late.until >= Date.now() &&
-    plan.steps[late.index]?.op === 'site.language' && step?.readOnly;
+  const encoding = item => item?.args.value === 'restore' ? state.original : encodings[item?.args.value];
+  const language = encoding(step);
+  const change = plan.steps[late?.index];
+  const expected = encoding(change);
+  const delayed = !pending && late && ticket.safe && nav === 'reload' && detailId() &&
+    change?.op === 'site.language' && state.report.results[late.index]?.status === 'pass' &&
+    expected && late.language === expected && state.applied === expected &&
+    Number.isInteger(late.index) && late.index < state.next && replayable(step) &&
+    Number.isInteger(late.start) && late.start >= 0 && late.start <= Date.now() - state.started &&
+    Number.isInteger(late.before) && late.before >= 0 && late.before <= state.report.requests &&
+    late.until >= Date.now() && late.until <= Date.now() + change.ms &&
+    plan.steps.slice(late.index + 1, state.next + 1).every(replayable);
   let issue;
   if (version !== SCRIPT_VERSION || state.started > Date.now() ||
       Date.now() - state.started >= totalMs || state.next !== state.report.results.length ||
@@ -369,13 +383,13 @@ function verify(ticket, plan) {
       expires > Date.now() + navigationMs + 30000 || pending.index !== state.next ||
       step?.op !== pending.op || step.ms !== pending.ms ||
       (pending.op === 'site.language' && (!language || pending.language !== language)) ||
-      (pending.op === 'site.book' ? nav !== 'navigate' : nav !== 'reload')))) {
+      (nav !== 'reload' && !(pending.op === 'site.book' && nav === 'navigate'))))) {
     issue = 'navigation';
   } else if ((pending?.language || state.applied) && activeSiteEncoding() !== (pending?.language || state.applied)) {
     issue = 'languageError';
-  } else if (!pending && (!ticket.safe || nav !== 'reload')) issue = 'interrupted';
+  } else if (!pending && (!ticket.safe || nav !== 'reload' || (late && !delayed))) issue = 'interrupted';
   else issue = pageIssue(plan, pending ? state.next + 1 : state.next);
-  return { state, plan, pending, issue, ask: !pending && !delayed, delayed: !!delayed };
+  return { state, plan, pending, issue, ask: !pending && !delayed, delayed: delayed ? late : undefined };
 }
 
 // This record cannot dispatch a plan. A restoring marker is written before

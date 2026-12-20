@@ -61,14 +61,14 @@ function remember(samples, url, sample) {
   }
 }
 
-function readSample(pendingSamples, url, runChapterTask, tables, signal) {
+function readSample(pendingSamples, url, runChapterTask, tables, signal, timeout) {
   let read = pendingSamples.get(url);
   if (!read) {
     const remove = () => {
       if (pendingSamples.get(url) === read) pendingSamples.delete(url);
     };
     read = shareRead(sampleSignal => runChapterTask(() => chapterRead(sampleSignal, () =>
-      readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, SAMPLE_TIMEOUT, async response => {
+      readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, timeout, async response => {
         if (response.status !== 200 || (response.url && response.url !== url)) return null;
         return classifyChapterScript(await response.text(), response, tables);
       })), sampleSignal).finally(remove), remove);
@@ -92,7 +92,7 @@ function sampleOrder(urls) {
   return Array.from(indices, index => urls[index]);
 }
 
-export async function detectOriginalScript(chapters, runChapterTask, signal, slots = 3, stats) {
+export async function detectOriginalScript(chapters, runChapterTask, signal, slots = 3, stats, timeout = SAMPLE_TIMEOUT) {
   checkAbort(signal);
   const samples = sampleCache();
   const candidates = new Set();
@@ -108,7 +108,7 @@ export async function detectOriginalScript(chapters, runChapterTask, signal, slo
   const minimum = chapters.length <= 3 ? 20 : 80;
   const controller = new AbortController();
   const abort = () => controller.abort();
-  const timer = setTimeout(abort, SAMPLE_TIMEOUT);
+  const timer = setTimeout(abort, timeout);
   signal?.addEventListener('abort', abort, { once: true });
   const valid = [];
   try {
@@ -131,7 +131,7 @@ export async function detectOriginalScript(chapters, runChapterTask, signal, slo
           const url = order.shift();
           active++;
           if (stats && !samples.pending.has(url)) stats.requested++;
-          const sample = await readSample(samples.pending, url, runChapterTask, tables, controller.signal).catch(() => null);
+          const sample = await readSample(samples.pending, url, runChapterTask, tables, controller.signal, timeout).catch(() => null);
           active--;
           if (controller.signal.aborted) break;
           if (!sample || (!sample.mapped && (sample.length < minimum || sample.script === 'originalUnknown'))) continue;

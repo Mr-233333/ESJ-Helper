@@ -29,6 +29,7 @@ export function debugOverlay(controller, total, text) {
     button { position:absolute; width:min(43%,148px); height:100%; border:1px solid; border-radius:12px;
       background:rgba(var(--veil),.78); color:var(--green); font:inherit; cursor:pointer;
       transition:transform 280ms ease,opacity 180ms ease; }
+    #debug-state:focus { outline:none; }
     button:focus-visible { outline:2px solid var(--green); outline-offset:3px; }
     button:disabled { cursor:default; }
     button span { transition:opacity 120ms ease; }

@@ -23,13 +23,13 @@ const plan = { type, name: 'fixture-secret: <i>demo</i>', version: 'v1', descrip
 ] };
 
 export async function checkProtocol(t, browser) {
-  if (!process.env.ESJ_DEBUG_FULL) await checkHandoff(t, browser);
   const source = process.env.ESJ_DEBUG_FULL;
   const raw = source ? JSON.parse(await readFile(source, 'utf8')) : plan;
   const compiled = compile(raw);
   const ops = [...new Set(compiled.steps.map(item => item.op))];
   assert.deepEqual(JSON.parse(await readFile('docs/debug-script.schema.json')), schema);
   const full = source?.endsWith('debug-full.json');
+  const cross = source?.endsWith('cross-book.json');
   if (full) assert.deepEqual(ops.toSorted(), Object.keys(registry).sort());
   for (const step of [{ op: 'constructor' }, { op: 'inspect.cache', args: { url: '/' } },
     { op: 'select.chapter', args: { id: '01' } }, { op: 'export.start', args: { format: 'txt' } },
@@ -39,6 +39,7 @@ export async function checkProtocol(t, browser) {
     { op: 'check.font', assert: 'title' }, { op: 'check.font', repeat: 4 }]) {
     assert.throws(() => compile({ ...plan, steps: [{ op: 'inspect.cache' }, step] }));
   }
+  assert.throws(() => compile({ ...plan, steps: [{ op:'sample.language', retry:1 }] }));
   assert.throws(() => compile({ ...plan, steps: Array(33).fill({ op: 'inspect.chapter', repeat: 3 }) }));
   for (const [key, [,max]] of Object.entries(limits)) {
     for (const value of [0, -1, 1.2, null, max + 1]) assert.throws(() => compile({ ...plan, budget: { [key]:value } }));
@@ -58,7 +59,7 @@ export async function checkProtocol(t, browser) {
       compile(JSON.parse(example[1]));
       examples.push(example[1]);
     }
-    assert(examples.length >= 4);
+    assert.equal(examples.length, 6);
   }
   const start = process.env.ESJ_DEBUG_START || '9001';
   const other = raw.steps.findLast(item => item.op === 'site.book')?.args.id || '9002';
@@ -71,7 +72,7 @@ export async function checkProtocol(t, browser) {
   const gm = new Map();
   let resumed;
   const { page } = await fixturePage(t, browser, {
-    candidate: true,
+    candidate: true, hasTouch: true,
     init: () => {
       if (window.self === window.top && location.pathname === '/detail/9001.html' && sessionStorage.fixtureNoLink) {
         sessionStorage.removeItem('esj-helper-debug-next');
@@ -146,10 +147,16 @@ export async function checkProtocol(t, browser) {
   await page.setViewportSize({ width: 320, height: 700 });
   const downloads = [];
   page.on('download', file => downloads.push(file.suggestedFilename()));
-  const startPath = source && !full ? '/detail/' + start + '.html' : '/shelf';
-  await page.goto(origin + startPath + settingsHash + '-diagnostics');
-  await page.locator('[data-enable]').click();
-  await page.locator('[data-warning=enable] [value=confirm]').click();
+  const startPath = source && !full && !cross ? '/detail/' + start + '.html' : '/shelf';
+  await page.goto(origin + startPath + settingsHash);
+  await page.locator('[data-open=diagnostics]').click();
+  assert(await page.evaluate(() => history.state.esjTools));
+  await page.locator('[data-enable]').tap();
+  const warning = page.locator('[data-warning=enable]');
+  assert(await warning.locator('h2').evaluate(el => el.matches(':focus') && getComputedStyle(el).outlineStyle === 'none'));
+  await page.keyboard.press('Tab');
+  assert(await warning.locator('button').first().evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
+  await warning.locator('[value=confirm]').click();
   await page.locator('[data-enable]:checked').waitFor();
   if (source) await page.evaluate(async () => {
     const { brotliData } = await import('/__src/platform/data-sources.js');
@@ -165,6 +172,7 @@ export async function checkProtocol(t, browser) {
   const prompt = page.locator('[data-warning=debug]');
   await input.setInputFiles(source || { name: 'test.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(raw)) });
   await prompt.waitFor();
+  assert(await prompt.locator('h2').evaluate(el => el.matches(':focus')));
   assert.deepEqual(await prompt.locator('code').allTextContents(), compiled.impacts.map(([op]) => op));
   if (!source || full) {
     assert.equal(await prompt.locator('[data-fold]').getAttribute('aria-expanded'), 'false');
@@ -194,6 +202,7 @@ export async function checkProtocol(t, browser) {
   assert.deepEqual(downloads, []);
   assert.equal(new URL(page.url()).hash, settingsHash + '-diagnostics');
   assert(hashes.slice(0,-1).every(hash => !hash || /^#esj-helper-hop=\d+(?:-\d+){3}$/.test(hash)));
+  assert(await done.locator('h2').evaluate(el => el.matches(':focus')));
   await done.locator('button').first().click();
   const event = page.waitForEvent('download');
   await page.locator('[data-debug-save]').click();
@@ -212,6 +221,15 @@ export async function checkProtocol(t, browser) {
   assert.doesNotMatch(bytes.toString(), /https?:|\.html|base64|雲圖|藝術|漫画|測試書|cookie|password=/i);
   assert.equal(report.result, 'pass', JSON.stringify(report.results.filter(row => ['skipped','error'].includes(row.status))
     .map(row => [row.index, row.step, row.reason])));
+  if (!source || full || cross) {
+    assert.deepEqual(report.results.filter(row => row.step === 'site.book').map(row => row.reason), ['verified','verified']);
+    assert(!await page.evaluate(() => history.state?.esjTools));
+    await page.locator('[data-view=diagnostics] [data-back]').click();
+    await page.waitForURL(origin + '/detail/' + other + '.html' + settingsHash);
+    await page.locator('[data-open=diagnostics]').click();
+    await page.locator('[data-import]:enabled').waitFor();
+  }
+  if (cross) return;
   if (source && !full) {
     if (ops.includes('artifact.structure')) assert(report.results.find(r => r.step === 'artifact.structure').data.xhtml);
     else assert(report.results.some(item => item.reason === 'expectedCancel'));
@@ -314,15 +332,21 @@ export async function checkProtocol(t, browser) {
   const pause = page.locator('[data-pause]');
   await page.locator('dialog[data-probe][open]').waitFor();
   assert(await page.locator('#esj-helper-settings-page').isHidden());
-  await pause.click();
+  const focusedState = () => page.locator('#debug-state').evaluate(el => el.matches(':focus') && getComputedStyle(el).outlineStyle === 'none');
+  assert(await focusedState());
+  await pause.tap();
   await page.locator('[data-stop]:enabled').waitFor();
+  assert(await focusedState());
   const count = page.locator('#esj-debug-overlay [data-count]');
   const frozen = await count.innerText();
   assert.match(frozen, /[12] \/ 4/);
   await page.waitForTimeout(450);
   assert.equal(await count.innerText(), frozen);
   assert(await page.locator('dialog[data-probe][open]').isVisible());
-  await pause.click();
+  await page.keyboard.press('Tab');
+  assert(await pause.evaluate(el => el.matches(':focus-visible')));
+  await page.keyboard.press('Enter');
+  assert(await focusedState());
   await page.locator('[data-debug-save]:enabled').waitFor();
   assert.equal(JSON.parse(gm.get('esj-helper-debug-report')).result, 'pass');
   assert.equal(await page.locator('#esj-debug-overlay').count(), 0);
@@ -349,6 +373,7 @@ export async function checkProtocol(t, browser) {
   await page.locator('[data-stop]').click();
   await page.locator('[data-debug-save]:enabled').waitFor();
   assert.equal(last().result,'cancelled');
+  assert(await page.locator('[data-debug-save]').evaluate(el => el.matches(':focus')));
   assert(last().unexecuted > 0);
   await launch(trial, { onError:'continue', budget:{ exportMs:150 } });
   await page.locator('[data-debug-save]:enabled').waitFor();
@@ -395,7 +420,7 @@ export async function checkProtocol(t, browser) {
   assert.deepEqual([snapshot.reason,snapshot.completed,snapshot.results], ['unlinked',0,[]]);
   assert.deepEqual(snapshot.pending, { index:1, step:'site.book', stage:'initializing' });
   assert.equal(gm.get('esj-helper-debug-next'), ticket);
-  await page.locator('[data-enable]').click();
+  await page.locator('[data-enable]').tap();
   await page.locator('[data-enable]:enabled:not(:checked)').waitFor();
   assert.equal(gm.get('esj-helper-debug-report'), '');
   assert.equal(gm.get('esj-helper-debug-next'), '');
@@ -456,10 +481,17 @@ export async function checkHandoff(t, browser) {
     await page.locator('[data-import]:enabled').waitFor();
     await page.evaluate(value => {
       sessionStorage.fixtureHold = value;
+      if (value === 'long') {
+        const replace = history.replaceState.bind(history);
+        history.replaceState = (state, title, url) => {
+          if (String(url).includes('#esj-helper-hop=')) throw new DOMException('blocked');
+          return replace(state, title, url);
+        };
+      }
       if (value !== 'missing') return;
       // Keep the actual dispatching document alive, without pagehide.
       navigation.addEventListener('navigate', event => {
-        if (!event.destination.url.includes('#esj-helper-hop=') || window.captured) return;
+        if (event.navigationType !== 'reload' || !event.destination.url.includes('#esj-helper-hop=') || window.captured) return;
         event.preventDefault();
         window.captured = event.destination.url;
       });
@@ -477,6 +509,7 @@ export async function checkHandoff(t, browser) {
   }
   await launch('short');
   await page.locator('[data-debug-save]:enabled').waitFor();
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('navigation')[0].type), 'reload');
   const report = JSON.parse(gm.get(latest));
   assert.equal(report.results[0].reason, 'verified');
   assert.equal(report.results[0].association, 'session');
@@ -505,7 +538,8 @@ export async function checkHandoff(t, browser) {
   assert.equal(denied.reason, 'ownerMismatch');
 
   // Continue in the real history slot. No synthetic key or authorization.
-  await page.evaluate(() => location.replace(window.captured));
+  assert.equal(await page.evaluate(() => history.state), null);
+  await page.evaluate(() => location.reload());
   await page.locator('[data-warning=finish] button').first().click();
   const done = await save();
   assert.equal(done.completed, 2);
@@ -543,6 +577,7 @@ export async function checkHandoff(t, browser) {
   assert.deepEqual([timed.reason,timed.completed,timed.pending.stage], ['sourceTimeout',0,'handoff']);
   assert.equal(gm.get(key), '');
   await launch('long');
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('navigation')[0].type), 'navigate');
   const ticket = gm.get(key);
   await page.evaluate(hash => { location.hash = hash; }, settingsHash + '-diagnostics');
   await output.waitFor({ timeout: 6500 });
@@ -566,4 +601,94 @@ export async function checkHandoff(t, browser) {
   gm.set(latest, JSON.stringify(report));
   assert.deepEqual(await save(), expired);
   assert.equal(second, 2);
+}
+
+// A late native reload interrupts the sample, after the catalog has already
+// been recorded. A fresh page also exercises a slow original-detail body.
+export async function checkRecovery(t, browser) {
+  const gm = new Map([['esj-helper-debug-enabled', true]]);
+  let interrupted = 0, reads = 0, arrivals = 0;
+  const { page } = await fixturePage(t, browser, {
+    candidate:true,
+    init: () => {
+      window.GM = { getValue:key => window.readGM(key), setValue:(key,value) => window.writeGM(key,value) };
+      window.requestIdleCallback = () => 1;
+      document.addEventListener('DOMContentLoaded', () => {
+        const controls = [...document.querySelectorAll('.trans')];
+        function apply(value) {
+          for (const node of controls) node.classList.toggle('active', node.dataset.encode === value);
+        }
+        apply(localStorage.current || '2');
+        for (const node of controls) node.onclick = () => {
+          localStorage.current = node.dataset.encode;
+          apply(localStorage.current);
+          if (localStorage.current === '0') setTimeout(() => location.reload(), 2800);
+        };
+      });
+      const fetch = window.fetch;
+      window.fetch = async (url, options) => {
+        if (location.search === '?slow' && String(url).includes('/detail/')) {
+          const n = await window.readerNumber();
+          if (n === 1) throw Object.assign(new Error(), { kind:'timeout' });
+          if (n === 2) throw new TypeError();
+          const response = await fetch(url, options);
+          return new Proxy(response, { get(target, name) {
+            if (name === 'text') return async () => {
+              await new Promise(resolve => setTimeout(resolve, n === 3 ? 300 : 6100));
+              return target.text();
+            };
+            return Reflect.get(target, name, target);
+          } });
+        }
+        return fetch(url, options);
+      };
+    },
+    async respond(route,url) {
+      if (route.request().isNavigationRequest()) arrivals++;
+      if (url.pathname.startsWith('/forum/') && arrivals === 1) {
+        await new Promise(resolve => setTimeout(resolve, 2300));
+      }
+    }
+  });
+  await page.exposeFunction('readerNumber', () => ++reads);
+  await page.exposeFunction('readGM', key => gm.get(key) ?? null);
+  await page.exposeFunction('writeGM', (key,value) => {
+    gm.set(key,value);
+    if (key === 'esj-helper-debug-next' && value) {
+      const ticket = JSON.parse(value);
+      if (ticket.late && ticket.state.lastStep === 'sample.language' && ticket.state.next === 2) interrupted = ticket.state.report.requests;
+    }
+  });
+  async function run(query, steps) {
+    await page.goto(origin + '/detail/9001.html' + query + settingsHash + '-diagnostics');
+    await page.locator('[data-import]:enabled').waitFor();
+    await page.locator('input[type=file]').last().setInputFiles({
+      name:'resume.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify({
+        type, schemaVersion:2, onError:'continue', steps
+      }))
+    });
+    await page.locator('[data-warning=debug] [value=confirm]').click();
+    await page.locator('[data-debug-save]:enabled').waitFor({ timeout: 10500 });
+    return JSON.parse(gm.get('esj-helper-debug-report'));
+  }
+  const late = await run('?late', [
+    { op:'site.language', args:{ value:'original' } }, { op:'inspect.catalog' },
+    { op:'sample.language' }, { op:'inspect.cache' }
+  ]);
+  assert.equal(late.delayedReload, true);
+  assert(interrupted > 1 && late.requests > interrupted);
+  assert.equal(late.requests, late.results.reduce((n, row) => n + row.requests, 0));
+  assert.equal(late.completed, 4);
+  assert.equal(late.results[2].status,'observed');
+  assert.equal(late.languageRestore, 'restored');
+  assert.equal(await page.evaluate(() => localStorage.current), '2');
+  const slow = await run('?slow', [
+    { op:'inspect.catalog' }, { op:'inspect.catalog' }, { op:'sample.language', args:{ ms:150 } },
+    { op:'inspect.catalog', args:{ ms:9000 } }
+  ]);
+  assert.deepEqual(slow.results.map(r => r.reason), ['timeout','action','timeout',undefined]);
+  assert.equal(slow.results[3].status,'observed');
+  assert(slow.results[3].durationMs >= 6000);
+  assert.equal(slow.summary.timeouts, 2);
+  assert.equal(reads, 4);
 }

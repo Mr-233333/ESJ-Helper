@@ -117,11 +117,11 @@ TXT 与 EPUB 每次提交有效表单都会创建独立的 AbortController。从
 
 下载弹窗的设置区按局部可见高度与透明度衔接异步结果。引擎连同惯用语区域一起测量，展开 290 ms，淡化 180 ms。只保留旧状态文字，任务切换、关闭、隐藏或减少动态效果时清理。仅在可识别 Android 平台的 Chromium 中给下载语言选择框绘制内缩单箭头，保留原生菜单。桌面模式若隐藏系统信息则沿用原生外观。低进度胶囊最小视觉宽度为轨道高度，超短轨道以轨道宽度为上限，状态文字与 ARIA 始终取真实完成量。连续导出验收通过 [resumeDownloadSettings](scripts/acceptance/online-download.mjs)执行「返回下载设置」，并在 Stable 样例中检查结果面板退出、两种导出入口恢复、原选区和转换设置保留、计时清除。涉及状态转换的变更须同步核对三个验收层级。各阶段独立报告实际进度，计时使用 `performance.now()`。趣味提示由 [download-tips.js](src/ui/download-tips.js)维护，页面隐藏、取消或任务结束时停止动画及轮换。减少动态效果时采用静态进度样式、普通提示文字并立即切换界面。
 
-换句时文字淡出、淡入各用 420 ms 和 ease-in-out。每次换句使用单段星星位移，时长为 `min(290, 160 + 3.6 × 像素距离)` ms，小于 1px 随换句对齐。换成长句时按 `ease-in-out` 计算安全交接点，再淡入文字；换成短句时在旧文字消失后启动位移。O32 用可控时钟与浏览器实际布局测量验证可见文字至少保留约 2px 的安全间距，换句后恢复 6px。 使用同一组 6px 宽度差样本，Alpha.1 向左分两段共 290ms，在 170ms 时到达第一个 2px 终点。Alpha.2 双向各使用一段 181.6ms 的位移，向左在 170ms 时已移动 5.952px。桌面 Chromium 与 WebKit 的定向验证通过，移动设备上的观感仍待实测。
+换句时文字淡出、淡入各用 420 ms 和 ease-in-out。每次换句使用单段星星位移，时长为 `min(290, 160 + 3.6 × 像素距离)` ms，小于 1px 随换句对齐。换成长句时按 `ease-in-out` 计算安全交接点，再淡入文字；换成短句时在旧文字消失后启动位移。O32 用可控时钟与浏览器实际布局测量验证可见文字至少保留约 2px 的安全间距，换句后恢复 6px。
 
 构建会核对 npm 安装的 fflate 版本、MIT 声明及许可证 SHA-256。更新依赖时需同步审查 `LICENSE` 和 userscript 模板中的共享 MIT 声明。
 
-### 缓存职责（2.6.2-alpha.6）
+### 缓存职责
 
 - 用户偏好由 GM 存储与本站回退管理，早期屏蔽仍使用短期布尔缓存。
 - 公共二进制数据由 [public-store.js](src/platform/public-store.js) 统一处理 IDB 事务、限时、取消和读取校验。[data-cache.js](src/platform/data-cache.js) 管原始资源的下载与退避。[s2-cache.js](src/conversion/s2-cache.js) 只从已验证 Wheel 生成简转繁派生包，使用原有空闲调度。
@@ -141,22 +141,23 @@ TXT 与 EPUB 每次提交有效表单都会创建独立的 AbortController。从
 - 构建把 [字体 Worker](src/export/epub/font-worker.js) 和仅供 WOFF2 读取 OS/2、cmap、maxp 的 [Brotli 解码器](src/export/epub/font-brotli.js)分别打包为脚本内字符串。复用 fflate，锁定 brotli 1.3.3 和 base64-js 1.5.1，保留 MIT 和 Apache-2.0 声明。普通章节和 TXT 不创建字体 Worker，不等待字体字典。独立空闲预取可准备字典。每本单队列，最多一个字体 Worker，遇到 WOFF2 时按需加载解码器，原样嵌入 CFF 或 TrueType WOFF2。单字体 Base64 上限 6 MiB，表数据上限 16 MiB，Worker 每次限时 6 秒。Worker 不可用时直接检查 sfnt 或用原生解压流检查 WOFF1 表结构与字形映射。无法验证字形覆盖（如无 Worker 的 WOFF2）时输出缺章占位。取消终止 Worker，退出后释放 Blob URL。
 - 完成页显示实际交付浏览器的 Blob 大小、选区结果和转换方式。根据实际结果额外显示图片、密码和字体统计。文件交付不保证磁盘写入。通过「返回下载设置」恢复原选区并重新导出。
 
-Alpha.3 → Alpha.4 离线对照使用 Linux Chromium 159，开启减少动态效果，用相同合成 HTML 从提交计时至浏览器交付 EPUB。每 8 ms 探测一次主线程响应，每 30 ms 采样进程树 RSS。RSS 包含共享内存、预热及回收波动，无法单独归因于字体处理。
-
-| 合成样本 | 耗时（ms） | 最长探针间隔（ms） | RSS 最大增量（MiB） |
-| --- | --- | --- | --- |
-| 普通 24 章，每章 110 段，三次中位耗时 | 347 → 363 | 15 → 18 | 29 → 18 |
-| 80 章交替重复两份含 1304 个字形的 TTF、WOFF1，列出两轮耗时 | 2103、1533 → 1744、1447 | 52 → 38 | 296 → 315 |
-
-两版均仅输出两份不同字体。合成字体刻意放大指令占比，不能据此推断实际压缩收益或每章不同字体的峰值。普通章节检测 3000 次均值为 5.0 → 4.3 µs。开启动画后，OpenCC 加惯用语的返回布局在点击前、点击当帧、结束时分别为 443、399、665 px 和 443、443、665 px。桌面 Chromium 与 WebKit 使用合成同源页面验证串章及三档布局。
+合成字体的压缩率与进程峰值不能直接外推到真实书籍。[历史对照](https://github.com/Mr-233333/ESJ-Helper/commits/dev/DEVELOPMENT.md)按对应版本追溯。
 
 晋升前另用合法会话核对真实锁章的原站交互与独立重读，包含后台返回和站点禁止嵌入时的手动流程。Android Via 的 Bitwarden 自动填充、iPad Safari Userscripts 的软键盘与动画、Apple Books 和 Lithium 对内嵌字体的实际显示、真实样本的压缩收益均须实机复验。EPUBCheck 只验证文件合规。
 
+## 诊断与调试
+
+[诊断记录器](src/diagnostics.js)按任务信号隔离，下载提交后开始，清理信号前记录终态。白名单投影与裁剪失败不影响下载。[诊断存储](src/diagnostic-store.js)用同意代次隔离旧任务。结果页持有本次引用，设置页读取最近已结束任务。
+
+- [调试脚本规范](docs/debug-script.md)、[注册表](src/debug/protocol.js)和[Schema 构造器](tests/offline/debug-schema.mjs)同步维护。四个[只读检查](src/debug-plan.js)不联网、不修缓存、不预热。交互和直接模式共用导出器，仅向本任务传递 Blob。章首探针按需启用。
+- [设置页](src/ui/settings-tools.js)负责导入确认、展示和操作。[调试蒙版](src/ui/debug-overlay.js)独占模态层。下层下载表单仅显示，避免原生自动聚焦打断键盘操作。警告标题及状态文字接收初始焦点，按钮保留可见的键盘焦点。
+- [导航模块](src/debug/navigation.js)在私有存储保存计划和一次性记录。仅切书先释放锁，使用 `history.replaceState(null, '', url)` 清除原设置路由状态后刷新。仅地址改写同步失败时用 `location.replace`。目标页注入时移除片段。切书接受 reload 和 navigate，其他续跑仅接受 reload。
+- 首选会话标记。仅标记明确缺失时允许用匹配片段和同一历史条目键证明归属。片段或条目冲突、切书缺少 Web Locks 时拒绝。等待实际目录和面板挂载，锁忙时在导航与总预算内最多补试 7 次。获锁后复核私有记录、来源、版本、精确目标、期限、游标和语言再消费。原页超时仅在原票据未变时写入结果。
+- [运行器](src/debug/runner.js)负责派发、计时与报告。结束确认暂停总计时与新步骤。在站点语言切换后的有效窗口内，仅为不依赖面板、选区或成品的目录读取和目录抽样保存可自动恢复的进度。请求发出前记账，恢复时扣除已用时间与请求，不能据此扩大 `retry` 权限。调试读取受步骤和剩余总预算约束，普通读取保持原时限。语言补偿标记独立保存，只能核对或还原语言。
+
 ## 开发路线图
 
-[导出诊断](docs/diagnostics.md)由 [diagnostics.js](src/diagnostics.js) 按任务信号隔离。仅在下载对话框真正提交后开始，在 finally 清理信号前记录终态。白名单投影和裁剪集中在记录器中，观察失败不得打断下载。[diagnostic-store.js](src/diagnostic-store.js) 将同意代次与报告分开，按代次拒绝旧任务。结果页持有本次引用，设置页读取最近已结束任务。二级页面见 [settings-tools.js](src/ui/settings-tools.js)。[内置检查](src/debug-plan.js) 只接受固定 JSON 清单，使用只读资源入口和独立中止信号，禁止调用联网加载、缓存修复和 C2 预热路径。主动调试的[协议](docs/debug-script.md)、[注册表](src/debug/protocol.js)与[Schema 构造器](tests/offline/debug-schema.mjs)同步维护。真实下载面板和直接模式共用导出器，调试任务只向自己的交付回调传 Blob。只有私有续跑记录可携带计划，报告只投影白名单结果。[运行器](src/debug/runner.js)在结束确认期间冻结总预算并阻止新步骤，独立处理导出超时。使用[私有记录](src/debug/navigation.js)校验续跑。执行记录和站点语言补偿标记分开保存。接口影响等级、预算及允许重试的操作由注册表统一管理。[调试蒙版](src/ui/debug-overlay.js)独占模态顶层。章首观测仅按显式请求向目标 EPUB 任务传递回调。
-
-星星动画和曲线保留在 Demo。连续封面、长漫画等图片排版和缓存清除留待后续评估。
+连续封面、长漫画排版与缓存清除留待后续评估。
 
 登录态验收使用独立的 [可信分支与门禁](docs/ci.md#受保护的自动验收)。没有受保护的执行环境和完整身份绑定时仅保留原审批入口，暂停晋升。
 

@@ -5,6 +5,7 @@ import { debugOverlay } from './debug-overlay.js';
 import { execute, interrupted, recordRestore } from '../debug/runner.js';
 import { inspectCache } from '../debug-plan.js';
 import { saveDiagnostic } from '../platform/download.js';
+import { showSettingsDialog } from './settings-controls.js';
 import { settingsHash } from './settings-navigation.js';
 
 const labels = {
@@ -95,9 +96,9 @@ const card = (title, body) => `<section class="card esj-settings-card">
 const row = (title, hint, control) => `<div class="esj-setting-row">${caption(title, hint)}${control}</div>`;
 const button = (key, attrs) => `<button class="btn btn-primary btn-sm" type="button" ${attrs}>${label(key)}</button>`;
 const warning = (name, body, action) => `<dialog class="card esj-reset-dialog esj-warning" data-warning="${name}" aria-labelledby="warn-${name}">
-  <div class="card-header"><h2 id="warn-${name}">${label('warn')}</h2></div>
+  <div class="card-header"><h2 id="warn-${name}" tabindex="-1" autofocus>${label('warn')}</h2></div>
   <div class="card-body">${body}<form method="dialog">
-    <button class="btn btn-outline-secondary btn-sm" autofocus>${label('cancel')}</button>
+    <button class="btn btn-outline-secondary btn-sm">${label('cancel')}</button>
     <button class="btn btn-danger btn-sm" value="confirm">${label(action)}</button>
   </form></div></dialog>`;
 
@@ -188,7 +189,7 @@ export function mountTools(page, main, showRoute, siteReady) {
   toggle.onchange = () => {
     if (toggle.checked) {
       toggle.checked = false;
-      prompt.showModal();
+      showSettingsDialog(prompt);
     } else void switchDiagnostics(false);
   };
   prompt.onsubmit = event => {
@@ -303,8 +304,7 @@ export function mountTools(page, main, showRoute, siteReady) {
     selection = inputPlan = undefined;
     message = note;
     file.value = '';
-    for (const item of [debug,enable,recovery]) if (item.open) item.close();
-    if (finish.open) finish.close();
+    for (const item of [debug,enable,recovery,finish]) if (item.open) item.close();
     render();
   }
   choose.onclick = () => { if (!choose.disabled) { reset(); file.click(); } };
@@ -322,7 +322,7 @@ export function mountTools(page, main, showRoute, siteReady) {
       inputPlan = parsed;
       render();
       expand(false);
-      debug.showModal();
+      showSettingsDialog(debug);
       find('.esj-plan').scrollTop = 0;
     } catch (error) {
       if (!signal.aborted) reset(['oldVersion','unknownOp','bounds','limit'].includes(error.message) ? error.message : 'invalid');
@@ -360,7 +360,7 @@ export function mountTools(page, main, showRoute, siteReady) {
       render();
       if (current === 'diagnostics') (results ? output : choose).focus({ preventScroll:true });
     }
-    if (!leaving && results && parsed.plan.onFinish === 'prompt' && current === 'diagnostics') finish.showModal();
+    if (!leaving && results && parsed.plan.onFinish === 'prompt' && current === 'diagnostics') showSettingsDialog(finish);
   }
   async function setActive(value) {
     if (!value) resuming?.abort('cancelled');
@@ -376,7 +376,7 @@ export function mountTools(page, main, showRoute, siteReady) {
   }
   on.onchange = () => {
     on.checked = active;
-    if (!active) enable.showModal();
+    if (!active) showSettingsDialog(enable);
     else void setActive(false);
   };
   let confirmed;
@@ -405,14 +405,14 @@ export function mountTools(page, main, showRoute, siteReady) {
     if (confirmed === finish && finish.open && event.submitter?.value === 'confirm') saveDebug();
     finish.close();
   };
+  async function saveRestore(outcome) {
+    if (!outcome || !results) return;
+    recordRestore(results, outcome.status);
+    await complete(null, results);
+    render();
+  }
   async function compensate(parsed) {
-    if (!parsed?.state) return;
-    const outcome = await reconcileLanguage(parsed.state, true);
-    if (outcome && results) {
-      recordRestore(results, outcome.status);
-      await complete(null, results);
-      render();
-    }
+    if (parsed?.state) await saveRestore(await reconcileLanguage(parsed.state, true));
   }
   function endRecovery() {
     void compensate(inputPlan).catch(() => reset('storage'));
@@ -447,24 +447,25 @@ export function mountTools(page, main, showRoute, siteReady) {
       if (!restore || !active) return;
       const controller = new AbortController();
       resuming = controller;
-      const parsed = await resume(controller, () => {
-        busy = true;
-        on.disabled = false;
-        void showWaiting();
-      });
-      busy = false;
-      resuming = undefined;
+      let parsed;
+      try {
+        parsed = await resume(controller, () => {
+          busy = true;
+          on.disabled = false;
+          void showWaiting();
+        });
+      } finally {
+        busy = false;
+        resuming = undefined;
+      }
       if (leaving || controller.signal.reason === 'cancelled') return;
       if (!parsed) {
         const outcome = await reconcileLanguage();
         if (current === 'diagnostics' || outcome?.returning) results = await lastDebug(results);
         if (outcome?.returning) {
-          if (results) {
-            recordRestore(results, outcome.status);
-            await complete(null, results);
-          }
+          await saveRestore(outcome);
           routeDebug(true);
-          if (results && outcome.prompt) finish.showModal();
+          if (results && outcome.prompt) showSettingsDialog(finish);
         }
       } else if (parsed.issue || parsed.ask) {
         runLanguage = parsed.state.uiLanguage;
@@ -473,7 +474,7 @@ export function mountTools(page, main, showRoute, siteReady) {
         if (parsed.ask && !parsed.issue) {
           routeDebug(true);
           inputPlan = parsed;
-          recovery.showModal();
+          showSettingsDialog(recovery);
         } else {
           await compensate(parsed);
           if (!leaving) routeDebug(true);
@@ -481,19 +482,16 @@ export function mountTools(page, main, showRoute, siteReady) {
       } else await start(parsed);
     } catch { message = 'storage'; }
     finally {
-      busy = false;
-      resuming = undefined;
       on.disabled = false;
       render();
     }
   }
   let initialized = false;
   siteReady.then(async () => {
-    const startup = load(true);
     const resetButton = main.querySelector('[data-reset-preferences]');
     const red = resetButton && getComputedStyle(resetButton).backgroundColor;
     if (red && red !== 'rgba(0, 0, 0, 0)') page.style.setProperty('--esj-danger', red);
-    try { await startup; } finally { initialized = true; runLanguage = undefined; }
+    try { await load(true); } finally { initialized = true; runLanguage = undefined; }
   });
   window.addEventListener('pagehide', () => {
     leaving = true;

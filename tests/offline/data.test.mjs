@@ -382,10 +382,14 @@ test('O47 Idle prefetch respects activity, visibility, retry across reload and a
 
 test('O48 Export diagnostics, offline debug plans and Worker decoding', async t => {
   const { checkDiagnostics, checkPrivate, checkPlans } = await import('./diagnostics.mjs');
-  const { checkProtocol } = await import('./debug.mjs');
-  // The navigation fixture advances its clock nine seconds. It uses its
-  // own browser context and can run alongside the ordinary download fixture.
-  await Promise.all([checkProtocol(t, browser), diagnostics()]);
+  const { checkProtocol, checkHandoff, checkRecovery } = await import('./debug.mjs');
+  // Use separate contexts so the controlled navigation clock and the
+  // real delayed reload cannot affect the panel or ordinary export checks.
+  await Promise.all([checkProtocol(t, browser), navigation(), diagnostics()]);
+  async function navigation() {
+    await checkHandoff(t, browser);
+    await checkRecovery(t, browser);
+  }
   async function diagnostics() {
     await checkDiagnostics(t, browser);
     const legacy = createRequire(import.meta.url)('brotli/dec/dictionary.bin.js');

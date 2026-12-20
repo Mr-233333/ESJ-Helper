@@ -143,7 +143,8 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-warning:is([data-warning=record],[data-warning=enable])[open] h2,
     #${settingsPageId} .esj-warning b, #${settingsPageId} [data-check-result] b,
     #${settingsPageId} [data-error] { color:var(--esj-error-text,#bc343b); }
-    #${settingsPageId} .esj-warning button:focus-visible { outline:2px solid #619675; outline-offset:2px; }
+    #${settingsPageId} .esj-reset-dialog h2[tabindex="-1"]:focus { outline:none; }
+    #${settingsPageId} .esj-reset-dialog button:focus-visible { outline:2px solid #619675; outline-offset:2px; }
     #${settingsPageId} .esj-warning :is(b,strong) { font-weight:700; }
     #${settingsPageId} .esj-warning { overflow:auto; overscroll-behavior:contain; max-height:calc(100dvh - 32px); }
     #${settingsPageId} .esj-warning li { margin:4px 0; }

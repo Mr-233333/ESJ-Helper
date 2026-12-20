@@ -323,9 +323,12 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     fields.disabled = true;
     setStatus(total ? (originalPending ? () => text('loadingOriginal') : undefined) : () => text('noChapters'), !total);
     dialog.toggleAttribute('data-probe', !!automation);
-    if (automation) dialog.show();
-    else dialog.showModal();
-    if (root.activeElement !== dialogTitle) dialogTitle.focus({ preventScroll: true });
+    // A non-modal show() still runs native autofocus, displacing the debug overlay.
+    if (automation) dialog.open = true;
+    else {
+      dialog.showModal();
+      if (root.activeElement !== dialogTitle) dialogTitle.focus({ preventScroll: true });
+    }
     if (!total) return;
     const original = originalPending ? readOriginalDetail(opening.signal).catch(() => null) : null;
     const saved = await readPreferences();

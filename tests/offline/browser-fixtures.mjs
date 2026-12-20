@@ -35,9 +35,9 @@ export function launchBrowser(engine = 'chromium') {
 
 export async function fixturePage(t, browser, {
   candidate = false, duplicate = false, preferences, failures = [], holds = new Map(), empty = false, clock = false, respond,
-  previousScript, init,
+  previousScript, init, hasTouch = false,
 } = {}) {
-  const context = await browser.newContext({ offline: true, serviceWorkers: 'block', acceptDownloads: true });
+  const context = await browser.newContext({ offline: true, serviceWorkers: 'block', acceptDownloads: true, hasTouch });
   const unexpected = [];
   const errors = [];
   const requests = new Map();

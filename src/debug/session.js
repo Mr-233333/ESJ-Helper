@@ -11,4 +11,5 @@ export function charge() {
     throw Error();
   }
   meter.report.requests++;
+  return meter.beforeRead?.();
 }

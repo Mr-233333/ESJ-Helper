@@ -6,6 +6,12 @@ import { SCRIPT_VERSION } from '../updates.js';
 import { translations } from './messages.js';
 import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js';
 
+export function showSettingsDialog(dialog) {
+  dialog.showModal();
+  const heading = dialog.querySelector('h2');
+  if (!heading.matches(':focus')) heading.focus({ preventScroll:true });
+}
+
 const labels = {
   ...translations,
   fontHandling: ['混淆章節處理', '混淆章节处理'],
@@ -205,11 +211,11 @@ export function mountSettingsControls(container, updates) {
       <p class="esj-setting-hint mb-0" role="status" data-reset-status></p>
     </div>
     <dialog class="card esj-reset-dialog" aria-labelledby="esj-reset-title" aria-describedby="esj-reset-warning">
-      <div class="card-header"><h2 class="h6" id="esj-reset-title" data-label="resetPreferences"></h2></div>
+      <div class="card-header"><h2 class="h6" id="esj-reset-title" tabindex="-1" autofocus data-label="resetPreferences"></h2></div>
       <div class="card-body">
         <p class="mb-0" id="esj-reset-warning" data-label="${hasSharedPreferenceStorage ? 'resetWarning' : 'resetLocalWarning'}"></p>
         <form method="dialog">
-          <button class="btn btn-outline-secondary btn-sm" type="submit" value="cancel" data-label="resetCancel" autofocus></button>
+          <button class="btn btn-outline-secondary btn-sm" type="submit" value="cancel" data-label="resetCancel"></button>
           <button class="btn btn-danger btn-sm" type="submit" value="reset" data-label="resetConfirm"></button>
         </form>
       </div>
@@ -335,7 +341,7 @@ export function mountSettingsControls(container, updates) {
   }
 
   resetButton.addEventListener('click', () => {
-    resetDialog.showModal();
+    showSettingsDialog(resetDialog);
   });
 
   resetDialog.addEventListener('submit', event => {

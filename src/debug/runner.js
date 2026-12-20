@@ -2,7 +2,7 @@ import { capabilities, summary } from '../diagnostics.js';
 import { checks, comparisons } from './protocol.js';
 import { runCheck } from '../debug-plan.js';
 import { budget, charge, panel } from './session.js';
-import { checkpoint, complete, detailId, languageTarget, navigate, markLanguage, reconcileLanguage } from './navigation.js';
+import { checkpoint, complete, replayable, detailId, languageTarget, navigate, markLanguage, reconcileLanguage } from './navigation.js';
 import { activeSiteEncoding } from '../site/language.js';
 import { collectChapters, readOriginalDetail } from '../site/catalog.js';
 import { createTaskPool } from '../platform/task-pool.js';
@@ -35,12 +35,16 @@ function matches(test, value, durationMs, requests) {
   return Number.isFinite(actual) && ({ eq: actual === n, gt: actual > n, gte: actual >= n, lt: actual < n, lte: actual <= n })[op];
 }
 
+function outcome(counts) {
+  return counts.error ? 'failed' : counts.skipped ? 'partial' :
+    counts.pass ? 'pass' : counts.observed ? 'observed' : 'na';
+}
+
 export function summarize(report, stopped) {
   const counts = { pass: 0, observed: 0, na: 0, skipped: 0, error: 0 };
   for (const row of report.results) counts[row.status]++;
   report.counts = counts;
-  report.result = stopped || (counts.error ? 'failed' : counts.skipped ? 'partial' :
-    counts.pass ? 'pass' : counts.observed ? 'observed' : 'na');
+  report.result = stopped || outcome(counts);
   report.groups = {};
   report.repeats = {};
   const stages = {};
@@ -65,9 +69,7 @@ export function summarize(report, stopped) {
     timeouts += (row.timeouts || 0) + (data?.summary?.timeouts || 0);
     recovered += Number(!!row.recovered) + (data?.summary?.recovered || 0);
   }
-  for (const g of Object.values(report.groups)) {
-    g.result = g.error ? 'failed' : g.skipped ? 'partial' : g.pass ? 'pass' : g.observed ? 'observed' : 'na';
-  }
+  for (const g of Object.values(report.groups)) g.result = outcome(g);
   for (const r of Object.values(report.repeats)) {
     r.averageMs = Math.round(r.sum / r.count);
     r.passRate = r.pass / r.count;
@@ -166,9 +168,9 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
   }
   arm();
   const pool = createTaskPool(() => 3);
-  async function directory(signal) {
+  async function directory(signal, ms) {
     if (catalog) return catalog;
-    const original = await readOriginalDetail(signal);
+    const original = await readOriginalDetail(signal, false, ms);
     checkAbort(signal);
     if (!original) throw Error();
     book = original.book;
@@ -218,7 +220,7 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
     if (!detailId() && op !== 'site.book') return skip('page');
     switch (op) {
       case 'inspect.catalog': {
-        const { chapters, extras } = await directory(signal);
+        const { chapters, extras } = await directory(signal, ms);
         return observe({ chapters: chapters.length, extras: extras.length });
       }
       case 'panel.open':
@@ -230,7 +232,7 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
         return pass(panel.observe());
       case 'select.chapter': {
         selected = undefined;
-        const { chapters, valid } = await directory(signal);
+        const { chapters, valid } = await directory(signal, ms);
         const entry = locate(chapters, args);
         if (!entry || !valid(entry)) return skip('missingTarget');
         const index = chapters.indexOf(entry);
@@ -242,11 +244,11 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
         return pass({ count, fallback: !!args.fallback && entry.url.endsWith('/' + args.fallback + '.html') });
       }
       case 'sample.language': {
-        const directoryInfo = await directory(signal);
+        const directoryInfo = await directory(signal, ms);
         const entries = args.scope === 'selected' ? selected ?? [] : directoryInfo.chapters.filter(directoryInfo.valid);
         if (!entries[0]) return skip('missingTarget');
         const stats = {};
-        const language = await detectOriginalScript(entries, pool, signal, 3, stats);
+        const language = await detectOriginalScript(entries, pool, signal, 3, stats, ms);
         return observe({ ...stats, language, reuse: stats.cached > 0 && stats.requested === 0, mapped: language === 'originalMapped' });
       }
       case 'export.configure':
@@ -350,7 +352,7 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
       return pass();
     }
     // Native handlers can update the button immediately, then reload later.
-    const untilMs = Date.now() + ms;
+    const untilMs = state.started + intent.start + ms;
     await until(() => leaving || activeSiteEncoding() === language, signal, ms);
     await sleep(Math.max(0, Math.min(1000, untilMs - Date.now())), signal);
     if (activeSiteEncoding() !== language) throw Error();
@@ -359,18 +361,20 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
     return pass();
   }
 
-  async function attempt(step) {
+  async function attempt(step, spent) {
     const { op, ms } = step;
     if (!ms || op.startsWith('site.') || op === 'export.start') return action(step, signal);
+    const remaining = Math.min(ms - spent, limits.totalMs - elapsed());
+    if (remaining <= 0) return fail('timeout');
     const local = new AbortController();
     const abort = () => local.abort();
     signal.addEventListener('abort', abort, { once:true });
-    const timeout = setTimeout(abort, ms);
+    const timeout = setTimeout(abort, remaining);
     try {
-      return await waitWithSignal(action(step, local.signal), local.signal);
+      return await waitWithSignal(action({ ...step, ms:remaining }, local.signal), local.signal);
     } catch (error) {
       checkAbort(signal);
-      if (local.signal.aborted) return fail('timeout');
+      if (local.signal.aborted || error?.kind === 'timeout') return fail('timeout');
       throw error;
     } finally {
       clearTimeout(timeout);
@@ -423,30 +427,44 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
       if (plan.recovery && (!task || collecting)) {
         // Never replay a submit, a file handoff or an operation relying on
         // a live panel, selection or in-memory artifact after a surprise reload.
-        if (!step.readOnly || Date.now() > late?.until) late = undefined;
-        const safe = !opened && !task && !selected && !artifact &&
-          (step.readOnly || step.op === 'wait.delay');
+        const standalone = !opened && !task && !selected && !artifact;
+        if (late && (!standalone || !replayable(step) || Date.now() > late.until)) late = undefined;
+        if (late) late = { ...late, start: elapsed(), before: report.requests };
+        const safe = standalone && (!!late || step.readOnly || step.op === 'wait.delay');
         const resumed = pending && state.next === pending.index + 1;
         await waitWithSignal(checkpoint(state, safe, undefined, late, resumed ? progress('resumed') : undefined), signal);
       }
       await gate();
       checkAbort(signal);
-      const start = elapsed();
-      const before = report.requests;
+      const stepStart = delayed?.start ?? late?.start ?? elapsed();
+      const before = delayed?.before ?? report.requests;
+      let spent = delayed ? elapsed() - stepStart : 0;
+      delayed = undefined;
       let value, retries = 0, firstError, timeouts = 0;
       for (;;) {
         try {
-          value = await waitWithSignal(attempt(step), signal);
+          // Only the native reload window needs a durable request count.
+          // Record each charge before dispatch, including concurrent samples.
+          if (late) owner.beforeRead = () => checkpoint(state, true, undefined, late).catch(() => {
+            report.reason = 'storage';
+            owner.abort('isolation');
+          });
+          value = await waitWithSignal(attempt(step, spent), signal);
           checkAbort(signal);
         } catch (error) {
           checkAbort(signal);
           value = fail(error?.message === 'timeout' ? 'timeout' : step.op === 'site.language' ? 'languageError' :
             step.op.startsWith('site.') ? 'navigation' : 'action');
-        }
+        } finally { owner.beforeRead = undefined; }
         if (value.reason === 'timeout') timeouts++;
         if (value.status !== 'error' || retries >= step.retry) break;
         firstError ??= value.reason;
+        if (late) {
+          late = undefined;
+          await checkpoint(state, true);
+        }
         await gate();
+        spent = 0;
         retries++;
       }
       if (handoff) {
@@ -464,7 +482,7 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
       if (timeouts) value.timeouts = timeouts;
       if (value.cache) report.capabilities.brotli = value.cache.native;
       if (step.op === 'check.font' && ['native','dictionary'].includes(value.reason)) report.capabilities.brotli = value.reason === 'native';
-      value = append(step.op, start, { ...value, requests });
+      value = append(step.op, stepStart, { ...value, requests });
       ui.update(state.next, step.op);
       if (['error','skipped'].includes(value.status) && (plan.onError === 'stop' || (step.op.startsWith('site.') && value.reason !== 'assertion'))) break;
     }

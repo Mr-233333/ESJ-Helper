@@ -6,13 +6,13 @@
 | --- | --- |
 | 正式版 | `2.7.1`，由 [GitHub 最新正式发行](https://github.com/Mr-233333/ESJ-Helper/releases/latest)与 [Sleazy Fork](https://sleazyfork.org/scripts/606727)分发。 |
 | Beta | `2.7.1-beta.1`（历史预发布），[GitHub 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.1-beta.1) · [安装脚本](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.7.1-beta.1/ESJ-Helper.beta.user.js)。 |
-| Alpha | 内部测试 `2.7.2-alpha.8`，[从 dev 获取 Alpha 候选脚本](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js)。 |
+| Alpha | 内部测试 `2.7.2-alpha.9`，[从 dev 获取 Alpha 候选脚本](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js)。 |
 
 更新本表时，以 GitHub 已发布的标签及文件为准。正式版关注 [main 的脚本元数据](https://github.com/Mr-233333/ESJ-Helper/blob/main/src/userscript-header.txt)，开发分支的正式构建声明可能仍来自该分支的基准。脚本内「检查更新」使用 [updates.js](../src/updates.js) 查询 Sleazy Fork 正式版元数据。Beta 由 GitHub 的预发布附件分发。
 
 ## 发布准入
 
-[v2.7.1](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.1) 已正式发布，见[正式验收记录](quality/stable.md#271-正式验收记录)和[附件上传记录](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49730936139)。[Beta.1 验收记录](quality/beta.md#271-beta1-发布记录)与[预发布附件上传](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49686680563)保留供对照。
+[v2.7.1](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.1) 已正式发布，见[正式验收记录](quality/stable.md#历史证据)和[附件上传记录](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49730936139)。[Beta.1 验收记录](quality/beta.md#历史证据)与[预发布附件上传](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49686680563)保留供对照。
 
 正式 Beta 和 Stable 须同时核对游客报告与[登录态门禁](ci.md#受保护的自动验收)，身份必须一致。无可信报告或仅有手动轻预检时禁止发行。
 
@@ -53,7 +53,7 @@ node scripts/acceptance/stable-release.mjs preflight stable-acceptance.json --ma
 4. 正式发布更新获授权的 `main`，使正式脚本、两份 README 的徽章链接、缓存参数和更新日志对应同一版本。按发布范围验证 Sleazy Fork 实际提供的版本及更新查询。
 5. 从公开安装 URL 重新下载附件并核对 SHA-256。核对 Release 类型与标签提交、脚本版本、安装链接和脚本内更新检查。记录真实结果与尚未通过的步骤。
 
-Beta 流程的已完成示例见 [Beta.2 发布验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48510429359)与[公开发行页](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.6.0-beta.2)。
+流程示例见 [Beta.2 发布验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48510429359)与[公开发行页](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.6.0-beta.2)。
 
 ## 轻量化发布
 
@@ -70,7 +70,7 @@ Beta 流程的已完成示例见 [Beta.2 发布验收](https://github.com/Mr-233
 3. 用 `gh release upload` 把文件上传到已有草稿。在 GitHub API 核对附件状态为 `uploaded`，文件大小和 `digest` 与验收一致。若已有同名附件，先比对摘要，遇到不一致暂停发行。
 4. 核对成功后按正常流程公开发行并执行发布后核对。删除远端临时分支，保留运行链接供追溯。临时工作流只存在于临时分支。
 
-已运行的示例见 [Beta.2 附件上传](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48511282223)及 [2.6.0 正式版附件上传](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48730908514)。
+上传示例见 [Beta.2 附件上传](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48511282223)及 [2.6.0 正式版附件上传](https://github.com/Mr-233333/ESJ-Helper/actions/runs/48730908514)。
 
 ## 发布后核对
 
