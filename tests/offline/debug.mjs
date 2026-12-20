@@ -73,6 +73,10 @@ export async function checkProtocol(t, browser) {
   const { page } = await fixturePage(t, browser, {
     candidate: true,
     init: () => {
+      if (sessionStorage.fixtureNoLink) {
+        sessionStorage.removeItem('esj-helper-debug-next');
+        history.replaceState(history.state, '', location.pathname + location.search);
+      }
       window.GM = { getValue: key => window.readGM(key), setValue: (key, value) => window.writeGM(key, value) };
       document.addEventListener('DOMContentLoaded', () => {
         function apply(value) {
@@ -189,7 +193,7 @@ export async function checkProtocol(t, browser) {
   });
   assert.deepEqual(downloads, []);
   assert.equal(new URL(page.url()).hash, settingsHash + '-diagnostics');
-  assert(!hashes.slice(0,-1).some(Boolean));
+  assert(hashes.slice(0,-1).every(hash => !hash || /^#esj-helper-hop=\d+(?:-\d+){3}$/.test(hash)));
   await done.locator('button').first().click();
   const event = page.waitForEvent('download');
   await page.locator('[data-debug-save]').click();
@@ -372,9 +376,9 @@ export async function checkProtocol(t, browser) {
   await page.locator('[data-debug-save]:enabled').waitFor();
   assert.equal(JSON.parse(gm.get('esj-helper-debug-report')).reason, 'interrupted');
   assert.equal(await pause.count(), 0);
-  // Lose only the tab association on arrival. A matching book cannot
+  // Lose both associations on arrival. A matching book cannot
   // authorize execution or disposal of another tab's private ticket.
-  await page.context().addInitScript(() => sessionStorage.removeItem('esj-helper-debug-next'));
+  await page.evaluate(() => { sessionStorage.fixtureNoLink = '1'; });
   await launch([plan.steps[0], na]);
   await page.waitForURL(origin + '/detail/' + start + '.html');
   await page.locator('[data-enable]:enabled').waitFor({ state:'attached' });
@@ -404,12 +408,24 @@ export async function checkHandoff(t, browser) {
   const key = 'esj-helper-debug-next';
   const latest = 'esj-helper-debug-report';
   const gm = new Map([['esj-helper-debug-enabled', true]]);
+  const short = process.env.ESJ_DEBUG_HOP ? JSON.parse(await readFile(process.env.ESJ_DEBUG_HOP)) :
+    { type, schemaVersion:2, onFinish:'prompt', steps:[plan.steps[0], { op:'wait.delay', args:{ ms:500 } }] };
+  const path = '/detail/' + short.steps[0].args.id + '.html';
   let second = 0;
   const { page } = await fixturePage(t, browser, {
     candidate: true,
+    async respond(route, url) {
+      if (url.pathname !== path) return;
+      const body = await readFile(new URL('fixtures/detail.html', import.meta.url), 'utf8');
+      await route.fulfill({ contentType:'text/html;charset=utf-8', body });
+      return true;
+    },
     init: () => {
       window.GM = { getValue:key => window.readGM(key), setValue:(key, value) => window.writeGM(key, value) };
       const key = 'esj-helper-debug-next';
+      if (sessionStorage.fixtureHold === 'missing' && location.pathname.startsWith('/detail/')) {
+        sessionStorage.removeItem(key);
+      }
       const nonce = sessionStorage.getItem(key);
       if (!nonce || location.pathname !== '/detail/9001.html') return;
       const request = navigator.locks.request.bind(navigator.locks);
@@ -434,16 +450,28 @@ export async function checkHandoff(t, browser) {
     if (name === key && value && JSON.parse(value).state.next === 1) second++;
     gm.set(name, value);
   });
-  async function launch(hold) {
-    await page.goto(origin + '/forum/9001/101.html' + settingsHash + '-diagnostics');
+  let visit = 0;
+  async function launch(hold, sample) {
+    await page.goto(origin + '/forum/9001/101.html?visit=' + (++visit) + settingsHash + '-diagnostics');
     await page.locator('[data-import]:enabled').waitFor();
-    await page.evaluate(value => { sessionStorage.fixtureHold = value; }, hold);
+    await page.evaluate(value => {
+      sessionStorage.fixtureHold = value;
+      if (value !== 'missing') return;
+      // Keep the actual dispatching document alive, without pagehide.
+      navigation.addEventListener('navigate', event => {
+        if (!event.destination.url.includes('#esj-helper-hop=') || window.captured) return;
+        event.preventDefault();
+        window.captured = event.destination.url;
+      });
+      window.addEventListener('pagehide', event => event.stopImmediatePropagation(), true);
+    }, hold);
     await page.locator('input[type=file]').last().setInputFiles({
-      name:'handoff.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify({
+      name:'handoff.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(sample ?? {
         type, schemaVersion:2, steps:[plan.steps[0], { op:'inspect.cache' }]
       }))
     });
     await page.locator('[data-warning=debug] [value=confirm]').click();
+    if (sample) return page.waitForFunction(() => !!window.captured);
     await page.waitForURL(url => url.pathname === '/detail/9001.html');
     await page.waitForFunction(() => window.denials > 0);
   }
@@ -451,16 +479,72 @@ export async function checkHandoff(t, browser) {
   await page.locator('[data-debug-save]:enabled').waitFor();
   const report = JSON.parse(gm.get(latest));
   assert.equal(report.results[0].reason, 'verified');
+  assert.equal(report.results[0].association, 'session');
   assert.equal(report.results[1].step, 'inspect.cache');
   assert.equal(report.completed, 2);
   assert.equal(report.results[1].status, 'pass');
   assert.equal(second, 1);
   assert.equal(gm.get(key), '');
 
+  const output = page.locator('[data-debug-save]:enabled');
+  await launch('missing', short);
+  const original = gm.get(key);
+  const link = await page.evaluate(() => window.captured);
+  const copy = await page.context().newPage();
+  await copy.goto(link);
+  await copy.locator('[data-enable]:enabled').waitFor({ state:'attached' });
+  assert(copy.url() === origin + path);
+  assert(gm.get(key) === original);
+  assert.equal(second, 1);
+  assert(await copy.evaluate(async () => !(await navigator.locks.query()).held.some(lock =>
+    lock.name.startsWith('esj-helper-debug-next'))));
+  await copy.evaluate(hash => { location.hash = hash; }, settingsHash + '-diagnostics');
+  const partial = copy.waitForEvent('download');
+  await copy.locator('[data-debug-save]').click();
+  const denied = JSON.parse(await readFile(await (await partial).path()));
+  assert.equal(denied.reason, 'ownerMismatch');
+
+  // Continue in the real history slot. No synthetic key or authorization.
+  await page.evaluate(() => location.replace(window.captured));
+  await page.locator('[data-warning=finish] button').first().click();
+  const done = await save();
+  assert.equal(done.completed, 2);
+  assert.equal(done.results[0].association, 'fragment');
+  assert.equal(done.results[0].reason, 'verified');
+  assert.equal(done.results[1].step, 'wait.delay');
+  assert.equal(done.result, 'pass');
+  const json = JSON.stringify(done);
+  const { pending, nonce } = JSON.parse(original);
+  assert([pending.entry,pending.hop,nonce,short.steps[0].args.id].every(value => !json.includes(value)));
+  assert.equal(gm.get(key), '');
+  const final = gm.get(latest);
+  await copy.goto(link);
+  await copy.waitForFunction(() => !location.hash);
+  await copy.goto(origin + '/forum/9001/101.html');
+  await copy.goto(link);
+  await copy.locator('[data-enable]:enabled').waitFor({ state:'attached' });
+  assert(copy.url() === origin + path);
+  assert.equal(gm.get(latest), final);
+  assert.equal(second, 2);
+  await copy.close();
+
+  // Exercise the still-live source's real timeout, both with and without
+  // consumption by a destination that has already published its result.
+  const limited = { ...short, budget:{ navigationMs:400 } };
+  await launch('missing', limited);
+  gm.set(key, '');
+  gm.set(latest, final);
+  await page.waitForFunction(() => !document.body.inert);
+  assert.equal(gm.get(latest), final);
+  assert.equal(second, 2);
+  await launch('missing', limited);
+  await page.waitForFunction(() => !document.body.inert);
+  const timed = JSON.parse(gm.get(latest));
+  assert.deepEqual([timed.reason,timed.completed,timed.pending.stage], ['sourceTimeout',0,'handoff']);
+  assert.equal(gm.get(key), '');
   await launch('long');
   const ticket = gm.get(key);
   await page.evaluate(hash => { location.hash = hash; }, settingsHash + '-diagnostics');
-  const output = page.locator('[data-debug-save]:enabled');
   await output.waitFor({ timeout: 6500 });
   const status = page.locator('[data-check-result]');
   const busy = await status.innerText();
@@ -481,5 +565,5 @@ export async function checkHandoff(t, browser) {
   // Replacing the manager's latest report cannot swap the run on screen.
   gm.set(latest, JSON.stringify(report));
   assert.deepEqual(await save(), expired);
-  assert.equal(second, 1);
+  assert.equal(second, 2);
 }

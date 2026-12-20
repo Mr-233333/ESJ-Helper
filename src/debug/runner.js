@@ -121,7 +121,7 @@ function locate(chapters, args) {
 export function interrupted({ state, issue, plan, pending }) {
   const report = { ...state.report, lastStep: state.lastStep };
   report.reason = issue || 'interrupted';
-  if (pending) report.pending = { index: state.next + 1, step: state.lastStep, stage: 'verification' };
+  if (pending) report.pending = { index: state.next + 1, step: state.lastStep, stage: 'verification', association: pending.association };
   report.completed = state.next;
   report.elapsedMs = Math.max(0, Date.now() - state.started);
   report.budget ??= { ...plan.budget };
@@ -140,7 +140,7 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
   report.budget ??= { ...limits };
   report.capabilities ??= { ...capabilities(), resume: !!plan.recovery };
   if (delayed) report.delayedReload = true;
-  let paused, late;
+  let paused, late, handoff;
   const elapsed = () => Math.max(0, (paused ?? Date.now()) - state.started);
   const owner = { signal, report, language: state.uiLanguage, maxRequests: limits.maxRequests, abort: reason => controller.abort(reason) };
   let timer, leaving = false;
@@ -333,11 +333,18 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
     if (!plan.recovery) throw Error();
     charge();
     const intent = { op, path, language, index: state.next, start: elapsed(), ms };
-    await checkpoint(state, false, intent, undefined, progress('navigation'));
+    const saved = await checkpoint(state, false, intent, undefined, progress('navigation'));
     if (language) await markLanguage(state, language);
     await gate();
     if (language && languageTarget(state, args.value) !== language) throw Error();
+    handoff = saved;
     navigate(intent);
+    if (handoff) {
+      // Dispatch is terminal for this document. No polling and no further
+      // steps, even when the manager never sends pagehide.
+      await sleep(Math.max(0, intent.start + ms - elapsed()), signal);
+      throw Error('timeout');
+    }
     if (!language) {
       await until(() => leaving, signal, ms);
       return pass();
@@ -403,7 +410,7 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
     }
     if (pending) {
       if (pending.language) state.applied = pending.language;
-      const verified = append(pending.op, pending.start, { ...pass(undefined, 'verified'), requests:1 });
+      const verified = append(pending.op, pending.start, { ...pass(undefined, 'verified'), requests:1, association:pending.association });
       if (verified.status === 'error' && plan.onError === 'stop') stopped = 'failed';
     }
     if (!state.original) state.original = activeSiteEncoding();
@@ -442,6 +449,10 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
         await gate();
         retries++;
       }
+      if (handoff) {
+        report.reason = value.reason === 'timeout' ? 'sourceTimeout' : 'navigation';
+        break;
+      }
       if (value.reason === 'timeout') {
         value.stage = step.args.stage || step.op;
         if (task) value.data = await cancelTask();
@@ -477,16 +488,25 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
     window.removeEventListener('pagehide', hide);
   }
   if (leaving) return;
+  if (handoff) {
+    if (stopped === 'timeout') report.reason = 'sourceTimeout';
+    report.pending = { index: state.next + 1, step: 'site.book', stage: 'handoff' };
+    stopped = 'interrupted';
+  }
   report.lastStep = state.lastStep;
   report.completed = state.next;
   report.unexecuted = plan.steps.length - state.next;
-  while (state.next < plan.steps.length) append(plan.steps[state.next].op, elapsed(), skip('stopped'));
+  if (!handoff) while (state.next < plan.steps.length) append(plan.steps[state.next].op, elapsed(), skip('stopped'));
   report.elapsedMs = elapsed();
   summarize(report, stopped);
   trim(report);
   try {
-    await complete(state, report);
-  } catch { report.reason = 'storage'; }
+    if (report.reason === 'sourceTimeout' && !report.interruption) report.summary.timeouts++;
+    if (!await complete(state, report, handoff) && handoff) return;
+  } catch {
+    report.reason = 'storage';
+    if (handoff) return report;
+  }
   if (state.owner && plan.flags.includes('language')) {
     try {
       const outcome = await reconcileLanguage(state, true);

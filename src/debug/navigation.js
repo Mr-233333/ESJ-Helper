@@ -17,6 +17,26 @@ const random = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 const page = () => location.pathname + location.search;
 const target = id => '/detail/' + id + '.html';
 const locked = (fn, signal) => navigator.locks?.request ? navigator.locks.request(key, { signal }, fn) : fn();
+// Capture once at document-start, before the settings router sees the URL.
+// A replace navigation keeps the browser's history slot key. A link opened
+// in another tab gets a different slot, even if it inherited sessionStorage.
+const hopPrefix = '#esj-helper-hop=';
+function entryKey() {
+  try { return window.navigation?.currentEntry?.key || undefined; }
+  catch { return undefined; }
+}
+function takeHop() {
+  if (window.self !== window.top || !location.hash.startsWith(hopPrefix)) return;
+  const value = location.hash.slice(hopPrefix.length);
+  try { history.replaceState(history.state, '', page()); }
+  catch { return false; }
+  return /^\d{1,10}(?:-\d{1,10}){3}$/.test(value) ? value : false;
+}
+const incoming = takeHop();
+// Opening settings can push another entry after landing in this document.
+const landingEntry = incoming ? entryKey() : undefined;
+// A replay within the same document needs cleanup only. Never re-arm it.
+window.addEventListener('hashchange', takeHop);
 let local = false, memory;
 let unlock, away = false;
 // A new tab can inherit a copy of sessionStorage. While its owner document
@@ -80,6 +100,10 @@ export async function lastDebug(previous) {
   if (!report) return;
   if (report._run) runs.set(report, report._run);
   delete report._run;
+  if (report.reason === 'sourceTimeout' && arrival && arrival.run === runs.get(report) &&
+      report.pending?.index === arrival.index + 1 && arrival.reason !== 'unknown') {
+    report.pending.arrival = arrival.reason;
+  }
   if (!report.pending || report.reason !== 'interrupted') return report;
   const ticket = JSON.parse(await privateState.read() || 'null');
   report.reason = 'unknown';
@@ -88,7 +112,10 @@ export async function lastDebug(previous) {
   if (pending.stage === 'resumed') report.reason = 'inProgress';
   else if (ticket.pending?.index === pending.index - 1) {
     const seen = arrival?.run === ticket.state.run && arrival.index === ticket.pending.index;
-    if (seen) pending.stage = arrival.stage;
+    if (seen) {
+      pending.stage = arrival.stage;
+      pending.association = arrival.association;
+    }
     report.reason = seen ? arrival.reason : 'unobserved';
     if (seen && arrival.unlinked && report.reason !== 'unlinked') pending.unlinked = true;
   }
@@ -149,8 +176,11 @@ export function languageTarget(state, value) {
   return to;
 }
 export function navigate(pending) {
-  if (pending.op === 'site.book') location.replace(pending.path);
-  else if (pending.op === 'site.reload') location.reload();
+  if (pending.op === 'site.book') {
+    // Some managers keep the source document alive without pagehide.
+    release();
+    location.replace(pending.path + hopPrefix + pending.hop);
+  } else if (pending.op === 'site.reload') location.reload();
   else chooseSiteEncoding(pending.language);
 }
 
@@ -168,6 +198,10 @@ export async function checkpoint(state, safe, pending, late, progress) {
     const { totalMs } = state.limits;
     const navigationMs = pending && pending.op !== 'site.language' ? pending.ms : state.limits.navigationMs;
     const expires = Math.min(state.started + totalMs, pending ? Date.now() + navigationMs + 30000 : Infinity);
+    if (pending?.op === 'site.book') {
+      pending.hop = random();
+      pending.entry = entryKey();
+    }
     const ticket = JSON.stringify({ state, safe, pending, late, from: page(), origin: location.origin,
       nonce: state.nonce, version: SCRIPT_VERSION, expires });
     await privateState.write(ticket);
@@ -179,19 +213,24 @@ export async function checkpoint(state, safe, pending, late, progress) {
     }
     sessionStorage.setItem(key, state.nonce);
     if (sessionStorage.getItem(key) !== state.nonce) throw Error();
+    if (pending?.op === 'site.book') return ticket;
   });
 }
-export async function complete(state, report) {
-  if (!privateState) { memory = report; return; }
+export async function complete(state, report, handoff) {
+  if (!privateState) { memory = report; return true; }
   try {
-    await locked(async () => {
-      const ticket = JSON.parse(await privateState.read() || 'null');
-      if (ticket && ticket.nonce !== state?.nonce && ticket.expires > Date.now()) return;
+    return await locked(async () => {
+      const current = await privateState.read();
+      // Even an empty slot can mean the destination has already finished.
+      if (handoff && (away || handoff !== current || !await enabled())) return false;
+      const ticket = JSON.parse(current || 'null');
+      if (ticket && ticket.nonce !== state?.nonce && ticket.expires > Date.now()) return false;
       if (state?.nonce) {
         if (ticket?.nonce === state.nonce) await privateState.write('');
         if (sessionStorage.getItem(key) === state.nonce) sessionStorage.removeItem(key);
       }
       if (await enabled()) await latest.write(stored(report, state));
+      return true;
     });
   } finally { release(); }
 }
@@ -227,13 +266,35 @@ export async function resume(controller, onBusy) {
   const { nonce, pending, state } = ticket;
   const observed = { run:state.run, index:pending?.index, stage:'initializing', reason:'unknown' };
   arrival = observed;
+  const book = pending?.op === 'site.book';
+  if (incoming !== undefined && !book) return;
   function matches() {
-    try { observed.unlinked = !nonce || sessionStorage.getItem(key) !== nonce; }
-    catch { observed.unlinked = true; }
+    let marker;
+    try { marker = sessionStorage.getItem(key); } catch { /* unreadable is not absent */ }
+    observed.unlinked = !nonce || marker !== nonce;
     if (ticket.origin !== location.origin) observed.reason = 'originMismatch';
     else if (pending && pending.path !== page()) observed.reason = 'pathMismatch';
-    else if (observed.unlinked) observed.reason = 'unlinked';
-    else return state.nonce === nonce;
+    else if (!nonce || state.nonce !== nonce) return false;
+    else if (!book) {
+      if (!observed.unlinked) return true;
+      observed.reason = 'unlinked';
+    } else if (incoming !== undefined && (!incoming || incoming !== pending.hop)) {
+      observed.reason = 'fragmentMismatch';
+    } else if (observed.unlinked && (marker !== null || !incoming)) {
+      observed.reason = marker == null ? 'unlinked' : 'markerConflict';
+    } else if (pending.entry && pending.entry !== (incoming ? landingEntry : entryKey())) {
+      observed.reason = 'ownerMismatch';
+    } else if (!navigator.locks?.request || (!pending.entry && (observed.unlinked || window.opener))) {
+      observed.reason = 'ownerUnknown';
+    } else {
+      const association = observed.unlinked ? 'fragment' : 'session';
+      if (observed.association && observed.association !== association) {
+        observed.reason = 'markerConflict';
+        return false;
+      }
+      observed.association = association;
+      return true;
+    }
     return false;
   }
   if (!matches()) return;
@@ -265,6 +326,13 @@ export async function resume(controller, onBusy) {
     return await locked(async () => {
       if (!await enabled() || await privateState.read() !== original || !valid()) return;
       const parsed = verify(ticket, plan);
+      if (book) {
+        if (parsed.issue === 'navigation' || !state.run || !state.owner || !pending.hop) {
+          observed.reason = 'navigation';
+          return;
+        }
+        pending.association = observed.association;
+      }
       if (!valid()) return;
       await privateState.write('');
       if (await privateState.read()) throw Error();
@@ -321,7 +389,7 @@ export async function markLanguage(state, applied) {
 }
 
 export async function reconcileLanguage(state, returning = false) {
-  if (!recovery) return;
+  if (!recovery || (!state && incoming !== undefined)) return;
   const record = JSON.parse(await recovery.read() || 'null');
   if (!record || record.origin !== location.origin || (state && state.owner !== record.owner)) return;
   if (!state) {

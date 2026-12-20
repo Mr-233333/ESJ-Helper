@@ -355,7 +355,7 @@ export function mountTools(page, main, showRoute, siteReady) {
       if (jumping) document.body.inert = inert;
       overlay?.close();
       overlay = running = selection = undefined;
-      if (!leaving) routeDebug(true);
+      if (!leaving && (results || message)) routeDebug(true);
       runLanguage = undefined;
       render();
       if (current === 'diagnostics') (results ? output : choose).focus({ preventScroll:true });
