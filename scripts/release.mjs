@@ -1,0 +1,544 @@
+// Local dispatch runs as the maintainer. Actions only imports the reviewed main tree.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { metadata } from './acceptance/build.mjs';
+import { candidateFile } from './acceptance/candidate.mjs';
+import { qualification, publishedChecks } from './acceptance/stable-release.mjs';
+import { assertCases, conclusion, schemaVersion, validateCandidate } from './acceptance/report-contract.mjs';
+import { allCaseIds } from './acceptance/cases.mjs';
+import { betaOfflineCases } from './acceptance/beta-offline-cases.mjs';
+import { betaOnlineIds, betaSamples } from './acceptance/beta-online-cases.mjs';
+
+const owner = 'Mr-233333';
+const repo = owner + '/ESJ-Helper';
+const web = 'https://github.com/' + repo;
+const link = id => web + '/actions/runs/' + id;
+const intents = { beta:'Alpha 人工验收通过，晋升 Beta', stable:'Beta 人工验收通过，晋升 Stable' };
+const badge = 'assets/badges/version.png';
+const pins = 'scripts/acceptance/stable-baselines.mjs';
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const oid = /^[a-f0-9]{40}$/;
+const digest = /^[a-f0-9]{64}$/;
+const version = /^\d+\.\d+\.\d+$/;
+const id = n => Number.isSafeInteger(n) && n > 0;
+const single = list => { assert.equal(list.length, 1, 'Expected one exact match'); return list[0]; };
+const tag = a => 'v' + a.version;
+const sourceLevel = a => a.level === 'stable' ? 'beta' : 'alpha';
+const branch = name => 'git/ref/heads/' + name;
+const runPath = n => 'actions/runs/' + n;
+const artifactName = level => level + '-acceptance';
+const gh = (...args) => execFileSync('gh', args, { encoding:'utf8', timeout:60000 }).trim();
+let token;
+
+async function api(path, { method = 'GET', body, optional, raw, archive } = {}) {
+  token ??= process.env.GH_TOKEN || gh('auth', 'token', '--hostname', 'github.com');
+  const url = path === 'graphql' ? path : 'repos/' + repo + '/' + path;
+  let response = await fetch('https://api.github.com/' + url, {
+    method, redirect:'manual', signal:AbortSignal.timeout(30000), body:JSON.stringify(body),
+    headers:{ Authorization:'Bearer ' + token, 'Content-Type':'application/json',
+      Accept:raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' }
+  });
+  if (optional && response.status === 404) return;
+  if (archive && response.status === 302) {
+    const location = new URL(response.headers.get('location'));
+    assert.equal(location.protocol, 'https:');
+    // Never forward the GitHub credential to the artifact store.
+    response = await fetch(location, { redirect:'error', signal:AbortSignal.timeout(30000) });
+  }
+  assert(response.ok, method + ' ' + path + ' HTTP ' + response.status);
+  return raw || archive ? Buffer.from(await response.arrayBuffer()) : response.json();
+}
+const file = (sha, path) => api('contents/' + path + '?ref=' + sha, { raw:true });
+const head = async name => (await api(branch(name))).object.sha;
+const ref = async name => (await api('git/ref/tags/' + name, { optional:true }))?.object.sha;
+function temp(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'esj-release-'));
+  try { return fn(dir); } finally { rmSync(dir, { recursive:true, force:true }); }
+}
+
+function installer(bytes) {
+  const v = single(metadata(bytes.toString()).version);
+  assert(v && bytes.length < 1024 * 1024);
+  return { version:v, sha256:hash(bytes), bytes:bytes.length };
+}
+export function checkProduct(a, from, to) {
+  const source = installer(from);
+  const target = installer(to);
+  assert.equal(source.sha256, a.sourceDigest);
+  assert.equal(target.version, a.version);
+  assert.equal(target.sha256, a.digest);
+  assert.equal(target.bytes, a.bytes);
+  const base = a.version.split('-')[0];
+  assert(version.test(base));
+  assert.match(source.version, a.level === 'beta' ? /^\d+\.\d+\.\d+-alpha\.\d+$/ : /^\d+\.\d+\.\d+-beta\.\d+$/);
+  assert.equal(source.version.split('-')[0], base);
+  const fields = from.toString().split(source.version);
+  assert.equal(fields.length, 3);
+  assert(Buffer.from(fields.join(a.version)).equals(to), 'Product changed beyond the two version fields');
+}
+
+function authorize(a) {
+  assert(id(a.run));
+  validateScope(a);
+}
+function validateScope(a) {
+  assert(['beta','stable'].includes(a.level) && a.intent === intents[a.level], 'Missing promotion instruction');
+  assert([a.sha,a.source,a.base,a.trust].every(s => typeof s === 'string' && oid.test(s)) && id(a.sourceRun));
+  assert([a.digest,a.sourceDigest,a.notes].every(s => digest.test(s)) && id(a.bytes));
+  assert.match(a.latest, /^v\d+\.\d+\.\d+$/);
+  const prior = a.latest.slice(1).split('.').map(Number);
+  const next = a.version.split('-')[0].split('.').map(Number);
+  const part = next.findIndex((n,i) => n !== prior[i]);
+  assert(next[part] > prior[part], 'Target must advance Latest');
+  if (a.level === 'stable') {
+    assert.match(a.version, version);
+    assert(oid.test(a.main) && digest.test(a.badge));
+  } else {
+    assert.match(a.version, /^\d+\.\d+\.\d+-beta\.[1-9]\d*$/);
+    assert(!a.main && !a.badge);
+  }
+}
+
+async function signed(sha) {
+  const c = await api('commits/' + sha);
+  assert(c.sha === sha && c.author?.login === owner && c.commit.verification.verified, 'Unverified commit');
+  return c;
+}
+
+export function verifyRun(run, level, sha, number) {
+  assert(run.repository.full_name === repo && run.head_repository.full_name === repo &&
+    run.id === number && run.head_branch === 'dev' && run.head_sha === sha && run.run_attempt === 1 &&
+    run.actor.login === owner && run.triggering_actor.login === owner &&
+    run.path === '.github/workflows/' + artifactName(level) + '.yml' &&
+    run.event === (level === 'alpha' ? 'push' : 'workflow_dispatch'), 'Wrong acceptance run');
+  if (run.status === 'completed') assert.equal(run.conclusion, 'success', 'Acceptance failed');
+}
+export function verifyJobs(jobs, level, sha, number, sum) {
+  for (const name of ['Build checks','Unified acceptance result','AUTH ' + level + ' ' + sum + ' / Trusted check']) {
+    const j = single(jobs.filter(x => x.name === name));
+    assert(j.run_id === number && j.head_sha === sha && j.run_attempt === 1 && j.conclusion === 'success', name);
+  }
+}
+async function completed(level, sha, number, sum, wait = false) {
+  const path = runPath(number);
+  const until = Date.now() + (wait ? 55 * 60000 : 0);
+  for (;;) {
+    const run = await api(path);
+    verifyRun(run, level, sha, number);
+    if (run.status === 'completed') break;
+    assert(Date.now() < until, 'Acceptance not complete');
+    await sleep(60000);
+  }
+  verifyJobs((await api(path + '/attempts/1/jobs?per_page=100')).jobs, level, sha, number, sum);
+}
+
+export function verifyReport(a, report) {
+  authorize(a);
+  const { alpha, extensions, candidate } = report;
+  assert(report.schemaVersion === schemaVersion && report.mode === 'summary' && report.level === a.level &&
+    report.candidateRole === a.level && report.conclusion === 'PASS' && report.versions[a.level] === a.version);
+  assert.deepEqual(report.git, { branch:'dev', sha:a.sha });
+  assert.deepEqual(alpha.git, report.git);
+  assert(alpha.mode === 'summary' && alpha.conclusion === 'PASS' && alpha.schemaVersion === schemaVersion);
+  assert.deepEqual(alpha.versions, report.versions);
+  assert(alpha.runAttempt === 1 && report.environment.executionPlatform === 'GitHub Actions');
+  assert.deepEqual(extensions.online.git, report.git);
+  assert.deepEqual(extensions.online.versions, report.versions);
+  assert.equal(extensions.online.candidateRole, a.level);
+  validateCandidate(extensions.online.candidate, a.version, a.digest, true, a.level);
+  validateCandidate(candidate, a.version, a.digest, true, a.level);
+  validateCandidate(alpha.candidate, a.version, a.digest, true, a.level);
+  const build = alpha.artifacts[a.level];
+  validateCandidate(build, a.version, a.digest, true, a.level);
+  assert.equal(build.bytes, a.bytes);
+  for (const [part, ids] of [[alpha, allCaseIds], [extensions.offline, Object.keys(betaOfflineCases)],
+    [extensions.online, [...betaOnlineIds, ...betaSamples.map(s => s.access + 'UI')]]]) {
+    assertCases(ids, part.checks);
+    assert.equal(conclusion(part.checks), 'PASS');
+    assert.equal(part.conclusion, 'PASS');
+  }
+  if (a.level === 'stable') {
+    const qualified = qualification(report, a.version);
+    assert.equal(qualified.badge, a.badge);
+    assert.equal(alpha.artifacts.badge.file, badge);
+  } else assert(!report.stable);
+}
+
+async function reportFor(a) {
+  const name = artifactName(a.level);
+  const list = await api(runPath(a.run) + '/artifacts?per_page=100');
+  const item = single(list.artifacts.filter(x => x.name === name + '-report'));
+  assert(!item.expired && item.workflow_run.id === a.run && item.workflow_run.head_sha === a.sha &&
+    item.size_in_bytes < 2 ** 20);
+  const zip = await api('actions/artifacts/' + item.id + '/zip', { archive:true });
+  assert.equal('sha256:' + hash(zip), item.digest);
+  return temp(dir => {
+    const path = join(dir, 'report.zip');
+    writeFileSync(path, zip);
+    return JSON.parse(execFileSync('unzip', ['-p', path, name + '.json'], { maxBuffer:2097152 }));
+  });
+}
+
+function checkAsset(asset, data) {
+  assert(asset.state === 'uploaded' && asset.size === data.bytes &&
+    asset.digest === 'sha256:' + data.sha256, 'Attachment conflict');
+}
+async function released(level, name) {
+  const r = await api('releases/tags/' + name);
+  assert(!r.draft && r.prerelease === (level === 'beta') && r.tag_name === name);
+  const sha = await ref(name);
+  await signed(sha);
+  const path = candidateFile(level);
+  const data = installer(await file(sha, path));
+  assert.equal(name, 'v' + data.version);
+  checkAsset(single(r.assets.filter(x => x.name === path)), data);
+  return { version:data.version, sha256:data.sha256, commit:sha };
+}
+async function priorRun(level, sha, sum) {
+  const runs = await api('actions/workflows/' + artifactName(level) + '.yml/runs?head_sha=' + sha + '&status=success');
+  const r = single(runs.workflow_runs.filter(x => x.head_branch === 'dev' &&
+    x.event === (level === 'alpha' ? 'push' : 'workflow_dispatch')));
+  await completed(level, sha, r.id, sum);
+  return r.id;
+}
+async function baselines(latest, betaVersion) {
+  assert.match(latest, /^v\d+\.\d+\.\d+$/);
+  assert.match(betaVersion, /^\d+\.\d+\.\d+-beta\.\d+$/);
+  const previous = await released('stable', latest);
+  const beta = await released('beta', 'v' + betaVersion);
+  const run = await priorRun('beta', beta.commit, beta.sha256);
+  const stable = betaVersion.split('-')[0];
+  const text = `// Public releases used by the Stable qualification. Update these pins when the
+// release base advances, along with its maintenance approval and CI evidence.
+export const previousStable = {
+  version: '${previous.version}',
+  sha256: '${previous.sha256}',
+};
+export const acceptedBeta = {
+  version: '${beta.version}',
+  commit: '${beta.commit}',
+  sha256: '${beta.sha256}',
+  run: ${run},
+};
+// Rehearsals can build before the next public Beta is pinned. SP03 must still fail closed.
+export const stableVersion = '${stable}';
+`;
+  return { text, source:beta.commit, sourceRun:run };
+}
+
+// Only release files are projected onto the pinned main parent. In particular,
+// never sync workflows, release tooling or its executable imports from dev.
+function promoted(path) {
+  return /^(src\/|tests\/|docs\/|scripts\/build\.mjs$|assets\/badges\/version\.png$|ESJ-Helper(?:\.alpha|\.beta)?\.user\.js$|(?:AGENTS|CHANGELOG|DEVELOPMENT|README(?:\.zh-TW)?)\.md$)/.test(path) || path === pins;
+}
+async function tree(sha) {
+  const data = await api('git/trees/' + sha + '?recursive=1');
+  assert(!data.truncated);
+  return Object.fromEntries(data.tree.filter(x => x.type !== 'tree').map(x => [x.path, x.mode + ':' + x.sha]));
+}
+async function stableTree(a, create) {
+  const parent = await tree(a.base), dev = await tree(a.sha);
+  const expected = { ...parent };
+  const additions = [], deletions = [];
+  for (const path of new Set([...Object.keys(dev), ...Object.keys(parent)])) {
+    if (!promoted(path) || parent[path] === dev[path]) continue;
+    if (!dev[path]) {
+      deletions.push({ path });
+      delete expected[path];
+    } else {
+      assert(dev[path].startsWith('100644:'));
+      expected[path] = dev[path];
+      if (create) additions.push({ path, contents:execFileSync('git', ['show', a.sha + ':' + path]).toString('base64') });
+    }
+  }
+  if (create) {
+    const name = 'promotion/' + tag(a) + '-' + a.sha.slice(0,12);
+    const staging = await api(branch(name), { optional:true });
+    if (!staging) await api('git/refs', { method:'POST', body:{ ref:'refs/heads/' + name, sha:a.base } });
+    if (staging && staging.object.sha !== a.base) a.main = staging.object.sha;
+    else {
+      const input = { branch:{ repositoryNameWithOwner:repo, branchName:name }, expectedHeadOid:a.base,
+        message:{ headline:'发布 ESJ Helper ' + a.version }, fileChanges:{ additions, deletions } };
+      const signed = await api('graphql', { method:'POST', body:{ variables:{ input },
+        query:'mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input:$input) { commit { oid } } }' } });
+      a.main = signed.data.createCommitOnBranch.commit.oid;
+    }
+  }
+  assert.equal(single((await signed(a.main)).parents).sha, a.base);
+  assert.deepEqual(await tree(a.main), expected, 'Unexpected main release tree');
+}
+
+function notes(text, v) {
+  const section = single(text.split(/^## /m).filter(s => s.startsWith(v + '\n'))).slice(v.length).trim();
+  assert(section && section.split('\n').every(s => /^- \p{Extended_Pictographic}/u.test(s)), 'Expected emoji release bullets');
+  return section;
+}
+async function product(a) {
+  const bytes = await file(a.sha, candidateFile(a.level));
+  checkProduct(a, await file(a.source, candidateFile(sourceLevel(a))), bytes);
+  const body = notes((await file(a.sha, 'CHANGELOG.md')).toString(), a.version);
+  assert.equal(hash(body), a.notes);
+  return { bytes, body };
+}
+export async function verifyTrusted(a, request = api) {
+  const title = ['AUTH',a.level,a.run,a.sha,a.digest].join(' ');
+  const workflow = 'authenticated-acceptance.yml';
+  const list = await request('actions/workflows/' + workflow + '/runs?branch=ci-auth&event=workflow_dispatch&per_page=100');
+  const child = single(list.workflow_runs.filter(r => r.display_title === title));
+  assert(child.repository.full_name === repo && child.path === '.github/workflows/' + workflow &&
+    child.head_sha === a.trust && child.head_branch === 'ci-auth' && child.event === 'workflow_dispatch' &&
+    child.actor.login === 'github-actions[bot]' && child.run_attempt === 1 && child.conclusion === 'success');
+  const { jobs } = await request(runPath(child.id) + '/attempts/1/jobs?per_page=100');
+  assert.equal(single(jobs.filter(j => j.name === title + ' PASS')).conclusion, 'success');
+  return child.id;
+}
+
+async function gate(a, log) {
+  await completed(a.level, a.sha, a.run, a.digest, true);
+  log('源工作流和指定候选任务已通过');
+  verifyReport(a, await reportFor(a));
+  log('游客必测与产物身份已核对');
+  log('[可信 AUTH](' + link(await verifyTrusted(a)) + ') 已通过');
+  const commit = await signed(a.sha);
+  await signed(a.source);
+  await product(a);
+  // The pinned reusable job verifies the exact child ID, actor, attempt and PASS job.
+  // Independently check its implementation and the source workflow against ci-auth.
+  const hashes = JSON.parse(await file(a.trust, 'auth/workflows.json'));
+  for (const name of [artifactName(a.level) + '.yml', 'authenticated-gate.yml']) {
+    assert.equal(hash(await file(a.sha, '.github/workflows/' + name)), hashes[name]);
+  }
+  if (a.level === 'stable') {
+    const beta = installer(await file(a.sha, candidateFile('beta')));
+    const expected = await baselines(a.latest, beta.version);
+    assert(expected.source === a.source && expected.sourceRun === a.sourceRun && beta.sha256 === a.sourceDigest);
+    assert.equal((await file(a.sha, pins)).toString(), expected.text);
+    assert.equal(hash(await file(a.sha, badge)), a.badge);
+    await stableTree(a, false);
+  } else {
+    assert.equal(single(commit.parents).sha, a.source);
+    await completed('alpha', a.source, a.sourceRun, a.sourceDigest);
+  }
+}
+
+export async function dispatch(a, send, log, previous) {
+  validateScope(a);
+  if (!previous) {
+    const inputs = a.level === 'stable' ? { auth_drill:'false' } : { candidate:'beta' };
+    a.run = await send(artifactName(a.level), 'dev', inputs);
+  } else a.run = previous;
+  authorize(a);
+  log(link(a.run));
+  const release = await send('release', 'main', { acceptance:String(a.run), authorization:JSON.stringify(a) });
+  assert(id(release));
+  log(link(release));
+}
+async function local(intent, previous) {
+  assert(!process.env.GITHUB_ACTIONS && gh('api','user','--jq','.login') === owner);
+  assert(intent === 'prepare-stable' || Object.values(intents).includes(intent), 'Explicit promotion instruction required');
+  const latest = (await api('releases/latest')).tag_name;
+  if (intent === 'prepare-stable') {
+    const beta = installer(readFileSync(candidateFile('beta')));
+    const approved = await baselines(latest, beta.version);
+    assert.equal(beta.sha256, installer(await file(approved.source, candidateFile('beta'))).sha256);
+    writeFileSync(pins, approved.text);
+    return;
+  }
+  const level = single(Object.keys(intents).filter(k => intents[k] === intent));
+  const sha = await head('dev'), base = await head('main');
+  assert.equal(execFileSync('git',['rev-parse','HEAD'], { encoding:'utf8' }).trim(), sha);
+  for (const path of ['.github/workflows/release.yml','scripts/release.mjs','scripts/acceptance/stable-release.mjs']) {
+    assert((await file(base, path)).equals(await file(sha, path)), 'Register reviewed main tooling first');
+  }
+  const commit = await signed(sha);
+  const target = installer(await file(sha, candidateFile(level)));
+  const a = { level, intent, sha, base, latest, trust:await head('ci-auth'), version:target.version,
+    digest:target.sha256, bytes:target.bytes, notes:hash(notes((await file(sha, 'CHANGELOG.md')).toString(), target.version)) };
+  assert.match(target.version, /^\d+\.\d+\.\d+(-beta\.\d+)?$/);
+  assert(!await ref(tag(a)), 'Tag already exists. Resume the original release run instead.');
+  if (level === 'stable') {
+    const beta = installer(await file(sha, candidateFile('beta')));
+    const approved = await baselines(latest, beta.version);
+    assert.equal((await file(sha, pins)).toString(), approved.text);
+    Object.assign(a, { source:approved.source, sourceRun:approved.sourceRun, sourceDigest:beta.sha256,
+      badge:hash(await file(sha, badge)) });
+  } else {
+    a.source = single(commit.parents).sha;
+    await signed(a.source);
+    a.sourceDigest = hash(await file(a.source, candidateFile('alpha')));
+    a.sourceRun = await priorRun('alpha', a.source, a.sourceDigest);
+  }
+  await product(a);
+  if (level === 'stable') await stableTree(a, true);
+  const send = async (workflow, ref, inputs) => (await api('actions/workflows/' + workflow + '.yml/dispatches',
+    { method:'POST', body:{ ref, inputs, return_run_details:true } })).workflow_run_id;
+  if (previous) assert(id(Number(previous)));
+  await dispatch(a, send, console.log, Number(previous));
+}
+
+async function upload(a, bytes) {
+  temp(dir => {
+    const path = join(dir, candidateFile(a.level));
+    writeFileSync(path, bytes);
+    gh('release', 'upload', tag(a), path, '--repo', repo);
+  });
+}
+
+function releaseMatches(r, a, body) {
+  assert(r.tag_name === tag(a) && r.target_commitish === a.sha && r.body === body &&
+    r.name === 'ESJ Helper ' + tag(a) && r.prerelease === (a.level === 'beta'), 'Conflicting release');
+  if (r.assets.length) {
+    const asset = single(r.assets);
+    assert.equal(asset.name, candidateFile(a.level));
+    checkAsset(asset, { bytes:a.bytes, sha256:a.digest });
+  }
+  assert(r.draft || r.assets.length === 1);
+}
+export async function publish(a, { bytes, body }, log, request = api, attach = upload) {
+  authorize(a);
+  assert.equal(hash(bytes), a.digest);
+  assert.equal(bytes.length, a.bytes);
+  assert.equal(hash(body), a.notes);
+  const stable = a.level === 'stable';
+  const name = tag(a);
+  const matching = (await request('releases?per_page=100')).filter(r => r.tag_name === name);
+  let r = matching.length ? single(matching) : undefined;
+  const currentTag = async () => (await request('git/ref/tags/' + name, { optional:true }))?.object.sha;
+  const existing = await currentTag();
+  if (r) {
+    releaseMatches(r, a, body);
+    if (!r.draft) {
+      assert.equal(existing, a.sha);
+      return log('已公开，仅复核渠道', true);
+    }
+  }
+  assert(!existing || (r && existing === a.sha), 'Conflicting tag');
+  async function guard() {
+    assert.equal((await request('releases/latest')).tag_name, a.latest, 'Latest changed');
+    assert.equal((await request(branch('dev'))).object.sha, a.sha, 'dev changed');
+    assert.equal((await request(branch('ci-auth'))).object.sha, a.trust, 'Trust changed');
+    const main = (await request(branch('main'))).object.sha;
+    assert(main === a.base || (stable && main === a.main), 'main changed');
+    return main;
+  }
+  await guard();
+  if (!r) {
+    r = await request('releases', { method:'POST', body:{ tag_name:name, target_commitish:a.sha,
+      name:'ESJ Helper ' + name, body, draft:true, prerelease:!stable } });
+    releaseMatches(r, a, body);
+    assert(r.draft);
+    log('草稿已创建');
+  }
+  const endpoint = 'releases/' + r.id;
+  if (!r.assets.length) {
+    await attach(a, bytes);
+    log('附件已上传');
+  }
+  r = await request(endpoint);
+  releaseMatches(r, a, body);
+  assert(r.draft && r.assets.length === 1);
+  log('附件摘要已核对');
+  const main = await guard();
+  if (stable && main === a.base) {
+    const result = await request('git/refs/heads/main', { method:'PATCH', body:{ sha:a.main, force:false } });
+    assert.equal(result.object.sha, a.main);
+    log('main 已快进');
+  }
+  const target = await currentTag();
+  assert(!target || target === a.sha);
+  r = await request(endpoint, { method:'PATCH', body:{ draft:false, prerelease:!stable, make_latest:String(stable) } });
+  assert.equal(r.draft, false);
+  log('已公开', true);
+  releaseMatches(r, a, body);
+  assert.equal(await currentTag(), a.sha);
+}
+
+async function channels(a, log) {
+  const stable = a.level === 'stable';
+  const filename = candidateFile(a.level);
+  const main = await head('main');
+  assert.equal(main, stable ? a.main : a.base);
+  assert.equal(await ref(tag(a)), a.sha);
+  const release = await api('releases/tags/' + tag(a));
+  assert(!release.draft && release.prerelease === !stable);
+  const asset = single(release.assets);
+  assert.equal(asset.name, filename);
+  checkAsset(asset, { bytes:a.bytes, sha256:a.digest });
+  assert.equal(asset.browser_download_url, web + '/releases/download/' + tag(a) + '/' + filename);
+  if (stable) {
+    assert.equal(hash(await file(main, filename)), a.digest);
+    assert.equal(hash(await file(main, badge)), a.badge);
+    const checks = await publishedChecks({ tag:tag(a), sha:a.sha, badge:a.badge,
+      candidate:{ file:filename, sha256:a.digest, version:a.version } }, 6);
+    log(checks.map(r => r.id + ' ' + r.status).join(' · '), true);
+    assert.equal(conclusion(checks), 'PASS', checks.find(r => r.reason)?.reason);
+    return;
+  } else {
+    const res = await fetch(asset.browser_download_url, { signal:AbortSignal.timeout(30000) });
+    assert(res.ok && hash(Buffer.from(await res.arrayBuffer())) === a.digest);
+    log('Beta 公开下载已核对', true);
+  }
+  for (let i = 0; i < 7; i++) {
+    if (i) await sleep(60000);
+    assert.equal((await api('releases/latest')).tag_name, a.latest);
+    let fresh = true;
+    for (const [route, expected] of [['install',asset.browser_download_url],['releases',web + '/releases/tag/' + tag(a)]]) {
+      const res = await fetch('https://esj-helper.dogetech.lol/' + route + '/beta',
+        { redirect:'manual', signal:AbortSignal.timeout(15000) });
+      assert.equal(res.status, 302);
+      if (res.headers.get('location') !== expected) fresh = false;
+    }
+    if (fresh) return;
+  }
+  throw Error('Channel cache did not converge');
+}
+
+async function action(mode) {
+  const env = process.env;
+  const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH));
+  const summary = text => appendFileSync(env.GITHUB_STEP_SUMMARY, text + '\n\n');
+  let published = mode === 'channels' ? '是' : '未核实';
+  const log = (text, visible) => { if (visible) published = '是'; summary(text); };
+  summary('### ' + mode + ' · [发布运行](' + link(env.GITHUB_RUN_ID) + ')');
+  let a;
+  try {
+    assert(env.GITHUB_REPOSITORY === repo && env.GITHUB_REF === 'refs/heads/main' &&
+      env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_ACTOR === owner &&
+      env.GITHUB_TRIGGERING_ACTOR === owner && event.sender.login === owner);
+    a = JSON.parse(event.inputs.authorization);
+    authorize(a);
+    assert(env.GITHUB_SHA === a.base && env.TRUST === a.trust && event.inputs.acceptance === String(a.run));
+    summary(a.intent + ' · [验收](' + link(a.run) + ') · [来源](' + link(a.sourceRun) + ')');
+    summary('`' + a.source + '` → `' + tag(a) + '` · `' + a.sha + '` · SHA-256 `' + a.digest + '`');
+    if (mode === 'gate') {
+      await gate(a, log);
+      log('条件授权与正式验收一致，允许发布该候选一次。');
+    } else if (mode === 'publish') {
+      await publish(a, await product(a), log);
+    } else {
+      assert.equal(mode, 'channels');
+      await channels(a, log);
+      log('公开渠道核对通过', true);
+    }
+  } catch (error) {
+    if (a && typeof a.version === 'string' && /^\d+\.\d+\.\d+(-beta\.\d+)?$/.test(a.version)) {
+      try { published = await api('releases/tags/' + tag(a), { optional:true }) ? '是' : '否'; } catch { /* unknown */ }
+    }
+    summary('**停止于 ' + mode + '** · 已公开 ' + published + '。' +
+      (published === '是' ? '核实公开记录，重跑失败作业，仅复核渠道。' :
+        '检查验收与身份或草稿冲突。相同授权仅重跑失败作业，禁止覆盖附件。产品变化须重新授权。'));
+    throw error;
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [mode, previous] = process.argv.slice(2);
+  if (process.env.GITHUB_ACTIONS) await action(mode);
+  else await local(mode, previous);
+}

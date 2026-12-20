@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { metadata } from './build.mjs';
 import { allCaseIds } from './cases.mjs';
@@ -20,7 +21,7 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const [mode, path, confirmation, ...rest] = process.argv.slice(2);
 const options = ['preflight', 'post-publish'];
 
-function qualification(report) {
+export function qualification(report, version = stableVersion) {
   assert(report?.schemaVersion === schemaVersion && report.level === 'stable' && report.mode === 'summary' &&
     report.candidateRole === 'stable' && report.git?.branch === 'dev' && /^[a-f0-9]{40}$/.test(report.git.sha),
   'A complete Stable workflow summary from dev is required');
@@ -40,7 +41,7 @@ function qualification(report) {
     Object.keys(stableOfflineCases).length + Object.keys(stableOnlineCases).length;
   assert(report.coreCounts?.expected === count && report.coreCounts.PASS === count - (alpha.checks.find(row => row.id === 'N01').status === 'PASS' ? 0 : 1),
     'Stable core check counts are incomplete');
-  assert(candidate?.file === 'ESJ-Helper.user.js' && candidate.version === stableVersion &&
+  assert(candidate?.file === 'ESJ-Helper.user.js' && candidate.version === version &&
     /^[a-f0-9]{64}$/.test(candidate.sha256) && candidate.sha256 === alpha.artifacts.stable.sha256 &&
     /^[a-f0-9]{64}$/.test(stable.badgeSha256) && stable.badgeSha256 === alpha.artifacts.badge.sha256,
   'Candidate or version badge identity is missing or inconsistent');
@@ -66,7 +67,7 @@ async function publicResponse(url, { release = false } = {}) {
   return response;
 }
 
-async function publishedChecks({ tag, candidate, sha, badge }) {
+export async function publishedChecks({ tag, candidate, sha, badge }, cacheRetries = 0) {
   const checks = [];
   async function check(id, operation) {
     const started = performance.now();
@@ -104,14 +105,19 @@ async function publishedChecks({ tag, candidate, sha, badge }) {
     const badgeUrl = 'https://raw.githubusercontent.com/' + repository + '/' + tag + '/assets/badges/version.png';
     assert.equal(digest(Buffer.from(await (await publicResponse(badgeUrl)).arrayBuffer())), badge, 'Published badge differs from the tested badge');
     const update = 'https://update.sleazyfork.org/scripts/606727/ESJ-Helper.meta.js';
-    const remote = metadata(await (await publicResponse(update)).text());
+    let remote;
+    for (let i = 0; i <= cacheRetries; i++) {
+      if (i) await sleep(60000);
+      remote = metadata(await (await publicResponse(update)).text());
+      if (remote.version?.[0] === candidate.version) break;
+    }
     assert.equal(remote.version?.[0], candidate.version, 'Sleazy Fork update channel has not delivered this official version');
     return { details: { version: candidate.version, sha256: candidate.sha256, bytes: bytes.length, badgeSha256: badge } };
   });
   return checks;
 }
 
-try {
+async function cli() {
   if (mode === 'fetch-baselines' && !path) {
     const tags = [previousStable, acceptedBeta].map(release => 'refs/tags/v' + release.version);
     execFileSync('git', ['fetch', '--no-tags', 'origin', ...tags.map(tag => tag + ':' + tag)], { cwd: root, timeout: 45_000 });
@@ -132,8 +138,10 @@ try {
       process.exitCode = { PASS: 0, FAIL: 1, BLOCKED: 2, SKIP: 1 }[status];
     }
   }
-} catch (error) {
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) cli().catch(error => {
   const status = error instanceof RemoteUnavailable ? 'BLOCKED' : error instanceof PendingPublication ? 'SKIP' : 'FAIL';
   console.error(JSON.stringify({ status, reason: error.message.split('\n')[0] }));
   process.exitCode = status === 'BLOCKED' ? 2 : 1;
-}
+});
