@@ -380,43 +380,33 @@ test('O47 Idle prefetch respects activity, visibility, retry across reload and a
   assert.equal(requests.get(openccData.sources[0]), 2);
 });
 
-test('O48 Worker diagnostic proves native or JS decoding, verifies fallback and survives unavailable data', async t => {
-  const legacy = createRequire(import.meta.url)('brotli/dec/dictionary.bin.js');
-  assert.deepEqual(brotliDecompressSync(Buffer.from(legacy, 'base64')), await offlineBytes(brotliData));
-  const failures = [];
-  const { page, requests } = await fixturePage(t, browser, { candidate: true, failures });
-  await page.goto(origin + bookPath);
-  const diagnose = async () => {
-    const button = page.locator('#esj-helper-settings #diagnostics');
-    await button.click();
-    await page.locator('#esj-helper-settings #diagnostics:enabled').waitFor({ timeout: 6500 });
-    const message = await page.locator('#esj-helper-settings .result span').textContent();
-    assert.match(message, /OpenCC 依賴庫 · 快取已驗證/);
-    return message;
-  };
-  const native = await page.evaluate(async () => {
-    const { nativeBrotli, nativeDecode, sample } = await import('/__src/platform/brotli.js');
-    if (!await nativeBrotli()) return false;
-    try { await nativeDecode(sample, 9); } catch { return true; }
-    throw Error('Output limit not enforced');
-  });
-  if (native) {
-    assert.match(await diagnose(), /字型處理依賴庫 · 原生可用/);
-    assert.equal(requests.get(brotliData.sources[0]), undefined);
+test('O48 Export diagnostics, offline debug plans and Worker decoding', async t => {
+  const { checkDiagnostics, checkPrivate, checkPlans } = await import('./diagnostics.mjs');
+  const { checkProtocol, checkHandoff, checkRecovery } = await import('./debug.mjs');
+  // Use separate contexts so the controlled navigation clock and the
+  // real delayed reload cannot affect the panel or ordinary export checks.
+  await Promise.all([checkProtocol(t, browser), navigation(), diagnostics()]);
+  async function navigation() {
+    await checkHandoff(t, browser);
+    await checkRecovery(t, browser);
   }
-  // Disable only the Worker capability. A successful main-thread probe is insufficient.
-  await page.evaluate(() => {
-    const create = URL.createObjectURL.bind(URL);
-    URL.createObjectURL = blob => create(new Blob(['self.DecompressionStream = undefined;\n', blob], { type: blob.type }));
-  });
-  failures.push(...brotliData.sources);
-  assert.match(await diagnose(), /字型處理依賴庫 · 載入失敗/);
-  failures.length = 0;
-  assert.match(await diagnose(), /字型處理依賴庫 · 快取已驗證/);
-  assert.equal(requests.get(brotliData.sources[0]), 2);
-  await page.evaluate(() => { window.Worker = undefined; });
-  assert.match(await diagnose(), /字型處理依賴庫 · 載入失敗/);
-  assert.equal(requests.get(brotliData.sources[0]), 2);
+  async function diagnostics() {
+    await checkDiagnostics(t, browser);
+    const legacy = createRequire(import.meta.url)('brotli/dec/dictionary.bin.js');
+    assert.deepEqual(brotliDecompressSync(Buffer.from(legacy, 'base64')), await offlineBytes(brotliData));
+    await checkPrivate(t, browser);
+    const { page, requests } = await fixturePage(t, browser, { candidate: true });
+    await page.goto(origin + bookPath);
+    await page.locator('#more-settings').click();
+    await page.locator('[data-open=diagnostics]').click();
+    const native = await page.evaluate(async () => {
+      const { nativeBrotli, nativeDecode, sample } = await import('/__src/platform/brotli.js');
+      if (!await nativeBrotli()) return false;
+      try { await nativeDecode(sample, 9); } catch { return true; }
+      throw Error('Output limit not enforced');
+    });
+    await checkPlans(page, requests, native);
+  }
 });
 
 test('O49 Auto, override and site reading share the verified resource across fresh documents', async t => {

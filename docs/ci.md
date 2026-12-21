@@ -16,19 +16,28 @@ gh workflow run beta-acceptance.yml --ref dev -f online_platform=github -f candi
 gh workflow run stable-acceptance.yml --ref dev -f online_platform=github
 ```
 
-按所需层级运行其中一条。真实站点受阻时先检查原因再定向重跑。可以在原始 GitHub Actions 运行页选择 Re-run job，复用同一次运行中其他已完成的报告。Re-run all jobs 会重验同一提交的全部检查。
+以上命令仅验收，不发布。晋升时由[发布命令](release.md#一次授权与候选准备)调度，不预先手动重复验收。真实站点受阻时先检查原因再定向重跑。可以在原始 GitHub Actions 运行页选择 Re-run job，复用同一次运行中其他已完成的报告。Re-run all jobs 会重验同一提交的全部检查。
+
+### 常驻发布入口
+
+[Conditional release](../.github/workflows/release.yml) 仅接受 `Mr-233333` 对 `main` 的主动调度。首次使用前须另获 main 注册授权。从已审阅提交同步 `.github/workflows/release.yml`、`scripts/release.mjs` 和 `scripts/acceptance/stable-release.mjs`，核对 main 的验收契约和用例清单与 dev 一致。使用有工作流写入权的维护者身份签名注册。仅 dev 有文件时入口不可用。注册后不做真实发布演练。
+
+- 调度端使用维护者的 GitHub CLI 登录，需要读取仓库与验收、创建签名提交和分支、调度 Actions 的权限。源验收仍由维护者发起，继续使用原可信流程。调度凭据不传给工作流。
+- 发布端仅检出触发该次运行的 main 提交，不保留检出凭据，不执行候选代码。只读作业使用 `contents: read`、`actions: read`。仅 `publish` 需要 `contents: write` 以读取草稿及非强制快进 main。仓库规则须允许预期的发版操作，权限受限时停止。保留 `ESJ_AUTH_TRUSTED_SHA`、可信分支、环境和工作流摘要约束，发布端不读取登录 Secret。
+- 仅 `publish` 的发布命令注入仓库 Secret `RELEASE_AUTHOR_TOKEN`。建议使用仅限本仓库、具有 Contents 读写权限的细粒度 PAT。仅用它核对 `GET /user`、创建草稿、上传附件和公开发行。其余 Actions 请求沿用 `GITHUB_TOKEN`。PAT 产生的发行和标签事件不会匹配现有工作流，发布只接受手动调度。
+- 发布运行串行。`gate` 每分钟核对指定源运行，最多等待约 55 分钟。失败先查看对应的 [Actions 运行](https://github.com/Mr-233333/ESJ-Helper/actions) 和[恢复办法](release.md#轻量化发布)。O96 使用合成报告和模拟 API 检查放行、拒绝、草稿续跑和防重复发布。
 
 ### 受保护的自动验收
 
 [独立登录态门禁](../.github/workflows/authenticated-gate.yml) 只用源运行的短期 Actions 令牌，唯一写权限为调度所需的 `actions: write`。源运行的游客汇总先完成，随后门禁调度固定 `ci-auth` 并等待结果。Alpha 单列登录状态。Beta 的 `candidate=beta` 和正式 Stable 必须另有可信运行成功记录。没有可信提交或报告时暂停晋升。CircleCI 只处理游客数据。
 
 1. 受信实现仅存放于独立分支的 `auth/` 和 `.github/workflows/authenticated-acceptance.yml`。默认分支只登记无密钥、无执行能力的入口。首次部署前审阅可信代码、离线攻击回归、分支和环境规则。用精确的 `refs/heads/ci-auth` 更新、强推、删除限制且无常规绕过。自动环境 `ESJ-authenticated-auto` 只允许该分支，禁止标签、管理员绕过及其他引用。保持旧手动环境不变。
-2. 经审核后将仓库变量 `ESJ_AUTH_TRUSTED_SHA` 固定到可信完整提交。凭据只能从可信设备私密输入环境 Secret，禁止从普通附件、其他工作流、旧 Secret 或日志转存。不使用个人 OAuth 令牌调度。维护者确认 CLI 临时授权已在服务端撤销，日常连接独立保留。
+2. 经审核后将仓库变量 `ESJ_AUTH_TRUSTED_SHA` 固定到可信完整提交。凭据只能从可信设备私密输入环境 Secret，禁止从普通附件、其他工作流、旧 Secret 或日志转存。不使用个人 OAuth 令牌调度。临时 CLI 授权用毕在服务端撤销，保留独立的日常连接。
 3. 可信端只受理同仓库、正式源工作流、指定维护者、首轮运行、已签名 dev 提交及通过的构建和游客汇总。按源 SHA 核对工作流文件摘要及候选字节。Stable 演练从正式隔离构建取得摘要，可信端仅允许从相同提交的 Beta 替换两个版本字段且散列相符。由 Actions 返回的子运行 ID、执行尝试、受信提交、工作流路径、运行名称和必测完成 Job 共同绑定结论。更改源工作流后须重新审核并固定其摘要。
 4. 仅 GET 固定 HTTPS 源和精确路径。单次 30 秒，不重试，唯一允许的跳转为账户首页补斜杠。Alpha 最多 4 次，Beta 最多 10 次，Stable 上限 46 次。预检缓存仅当轮有效。预检和目录读取串行，随后先取章节，再取插图。两阶段各自去重、最多三路并发，按清单顺序汇合。异常时停止派发，等待在途请求结束，按清单顺序报告首个失败项。容器内导出和工作流间仍串行。获取合计最多 300 秒、80 MiB，单个正文 8 MiB、其他 HTML 4 MiB。目录、挑战或权限变化时停止，不自动扩大取样。仅在已选正文明确引用插图时允许额外的匿名 HTTPS GET，精确主机为 `images.novelpia.com`。拒绝跳转、其他主机、凭据和查询参数。去重后最多 36 张，每张最多 12 MiB、30 秒，合计最多 96 MiB、180 秒。未批准的图源停止取样，报告只列校验后的主机名。
 5. 只给沙箱传递所选条目的目录层级、正文投影、批准的插图与固定依赖。候选在只读、非特权、无宿主挂载和无外网的临时容器中驱动真实下载窗口。仅容器内读取产物、执行 EPUBCheck。此项是授权响应离线重放，完整登录浏览器会话仍由人工验证。报告仅包含固定状态、身份、计数和耗时，无私有附件。
 6. 仅做 Stable 接入演练时以 `auth_drill=true` 调度 Stable 入口。此模式只构建隔离候选，跳过整套正式版验收并明确标为 `stable-drill`，不得作为发行依据。[固定范围](quality/stable.md#独立授权样本)的可读性、次序或资源检查失败时阻断。正式验收沿用默认的 `false`。
-7. 仅当 Alpha.6 的登录子流程缺失且产品字节完全一致时，可用 `gh workflow run alpha-acceptance.yml --ref dev -f auth_only=true`。先重新核验构建、固定的 Alpha.6 摘要和[原游客运行](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49487096640)的首轮签名提交、工作流、五个作业，再调用 AUTH01–03。此模式不产生新的游客结论。普通推送和手动验收默认运行全部原有作业。
+7. 仅当 2.7.1-alpha.6 的登录子流程缺失且产品字节完全一致时，可用 `gh workflow run alpha-acceptance.yml --ref dev -f auth_only=true`。先重新核验构建、固定的 2.7.1-alpha.6 摘要和[原游客运行](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49487096640)的首轮签名提交、工作流、五个作业，再调用 AUTH01–03。此模式不产生新的游客结论。普通推送和手动验收默认运行全部原有作业。
 
 ### 独立登录态预检
 

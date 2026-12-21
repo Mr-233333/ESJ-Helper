@@ -48,6 +48,13 @@ export function createDialogView(actions) {
       h2 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 650; }
       #esj-dialog-title:focus { outline: none; }
       button, input, select { font: inherit; }
+      dialog[data-probe] {
+        z-index:2147483646; pointer-events:none; inset:64px 0 208px;
+        max-height:calc(100% - 280px); max-height:calc(100dvh - 280px);
+      }
+      @media (max-height:480px) {
+        dialog[data-probe] { inset:38px 0 148px; max-height:calc(100% - 190px); }
+      }
       .esj-close {
         position: relative; display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 36px;
         padding: 0; border: 1px solid #d6d6d6; border-radius: 9px;
@@ -176,6 +183,12 @@ export function createDialogView(actions) {
         min-height: 36px; padding: 5px 10px; border: 1px solid #d6d6d6; border-radius: 9px;
         background: #fff; color: #46564c; font-size: 14px; cursor: pointer;
       }
+      .esj-result-actions { flex-wrap: wrap; gap: 4px; }
+      .esj-result-buttons { display: flex; gap: 6px; margin-left: auto; white-space: nowrap; }
+      @media (max-width: 370px) {
+        .esj-result-buttons { gap: 3px; }
+        .esj-result-buttons button { padding-inline: 4px; }
+      }
       .esj-progress-actions [data-cancel-download] { border-color: #c75151; color: #c75151; }
       .esj-tip {
         position: relative; display: grid; justify-items: center; align-items: center;
@@ -202,12 +215,15 @@ export function createDialogView(actions) {
         from { background-position: 100% 0; }
         to { background-position: 0% 0; }
       }
+      dialog[data-reduced] .esj-motion { transition:none !important; }
       @media (prefers-reduced-motion: reduce) {
         .esj-motion, .esj-motion[data-expanded] { transition: none; }
         .esj-tip[data-animating] .esj-tip-text { animation: none !important; }
         .esj-tip[data-animating] .esj-tip-text { color: inherit; }
       }
       .esj-status[data-error] { color: #a43131; }
+      dialog[data-probe] :is(.esj-status[data-error],.esj-warning,[role=alert],[data-cancel-download]) { color:var(--esj-danger,#dc3545); }
+      dialog[data-probe] [data-cancel-download] { border-color:currentColor; }
       .esj-elapsed {
         margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums;
       }
@@ -350,10 +366,13 @@ export function createDialogView(actions) {
                   <span class="esj-progress-capsule"></span>
                 </div>
               </div></div>
-              <div class="esj-progress-actions">
+              <div class="esj-progress-actions esj-result-actions">
                 <span class="esj-elapsed" hidden><span data-text="elapsedLabel"></span> <span role="timer" data-aria="elapsedTime" hidden></span></span>
                 <button type="button" data-cancel-download data-text="cancelDownload" hidden></button>
-                <button type="button" data-return-download data-text="returnDownload" hidden></button>
+                <span class="esj-result-buttons" hidden>
+                  <button type="button" data-save-report data-text="exportDiagnostic" hidden></button>
+                  <button type="button" data-return-download data-text="returnDownload" hidden></button>
+                </span>
               </div>
               <div class="esj-motion esj-tip-motion" inert aria-hidden="true"><div>
               <p class="esj-tip" aria-hidden="true">

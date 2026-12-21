@@ -1,3 +1,4 @@
+import { trace, measure } from '../../diagnostics.js';
 import { checkAbort } from '../../platform/abort.js';
 import { fetchImage, imageBudget, imageManager, requestExternalImage, sleep } from '../../platform/request.js';
 import { COVER_IMAGE } from './documents.js';
@@ -33,6 +34,7 @@ export async function downloadImage(absUrl, signal, budget = imageBudget(), cove
       if (!external || !['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
           (error.kind !== 'network' && !rangeFailed) || !imageManager()) throw error;
       budget.manager = true;
+      budget.first = error.kind;
       budget.range = false;
     }
   }
@@ -43,6 +45,8 @@ export function retryImage(error, budget) {
   if (!error?.retryable || budget.retryAt || !budget.requests) return false;
   const delay = Math.max(600, (error.retryAt || 0) - Date.now());
   if (delay >= budget.remaining) return false;
+  budget.first = error.kind;
+  budget.http = error.status;
   budget.remaining -= delay;
   budget.retryAt = Date.now() + delay;
   return true;
@@ -118,7 +122,7 @@ export async function prepareChapterImage(blob, url, signal) {
 
   // Apple Books 对正文插图的像素面积有限制。小图保留原文件，避免重复压缩。
   const input = extension ? blob.slice(0, blob.size, MIME[extension]) : blob;
-  const image = await createImageBitmap(input);
+  const image = await measure(signal, 'imageDecode', () => createImageBitmap(input));
   try {
     checkAbort(signal);
     const scale = Math.min(1, Math.sqrt(MAX_CHAPTER_IMAGE_PIXELS / (image.width * image.height)));
@@ -126,19 +130,20 @@ export async function prepareChapterImage(blob, url, signal) {
     const output = extension === 'jpg' ? 'jpg' : 'png';
     const width = Math.floor(image.width * scale);
     const height = Math.floor(image.height * scale);
-    return { blob: await encodeImage(image, MIME[output], width, height, signal), extension: output };
+    return { blob: await measure(signal, 'imageEncode', () => encodeImage(image, MIME[output], width, height, signal)), extension: output };
   } finally {
     image.close();
   }
 }
 
 async function coverAsJpeg(blob, signal) {
-  const image = await createImageBitmap(blob);
+  const image = await measure(signal, 'coverDecode', () => createImageBitmap(blob));
   try {
     checkAbort(signal);
     const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
-    const jpeg = await encodeImage(image, COVER_IMAGE.type, Math.round(image.width * scale), Math.round(image.height * scale), signal);
-    return new Uint8Array(await jpeg.arrayBuffer());
+    const jpeg = await measure(signal, 'coverEncode', () => encodeImage(image, COVER_IMAGE.type,
+      Math.round(image.width * scale), Math.round(image.height * scale), signal));
+    return new Uint8Array(await measure(signal, 'coverBytes', () => jpeg.arrayBuffer()));
   } finally {
     image.close();
   }
@@ -146,16 +151,22 @@ async function coverAsJpeg(blob, signal) {
 
 export async function loadBookCover(signal) {
   const urls = coverCandidates();
+  let index = 0;
   for (const url of urls) {
+    const alias = 'cover' + ++index;
     const budget = imageBudget();
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const data = await coverAsJpeg(await downloadImage(url, signal, budget, true), signal);
+        const data = await coverAsJpeg(await measure(signal, 'coverRead', () => downloadImage(url, signal, budget, true)), signal);
+        trace(signal, 'image', alias, null, budget, null, true);
         return { data, status: 'coverIncluded' };
       } catch (error) {
         checkAbort(signal);
-        if (attempt || !retryImage(error, budget)) break;
-        await sleep(budget.retryAt - Date.now(), signal);
+        if (attempt || !retryImage(error, budget)) {
+          trace(signal, 'image', alias, error, budget, null, true);
+          break;
+        }
+        await measure(signal, 'coverBackoff', () => sleep(budget.retryAt - Date.now(), signal));
       }
     }
   }

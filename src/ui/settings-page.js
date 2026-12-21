@@ -1,3 +1,4 @@
+import { mountTools, toolRoute } from './settings-tools.js';
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { whenDocumentNode } from '../site/startup.js';
 import { SCRIPT_VERSION } from '../updates.js';
@@ -8,15 +9,17 @@ const settingsPageId = 'esj-helper-settings-page';
 const settingsOpen = 'esj-helper-settings-open';
 const settingsRouteStyleId = 'esj-helper-settings-route-style';
 const settingsRouteStyles = `
-    :root.${settingsOpen} body > .offcanvas-wrapper > :not(#${settingsPageId}),
-    :root.${settingsOpen} body > .navbar > .customizer,
-    :root.${settingsOpen} body > .navbar > .customizer-backdrop,
-    :root.${settingsOpen} body > .scroll-to-top-btn,
-    :root.${settingsOpen} body > .scroll-to-end-btn { display: none !important; }
+    :root.${settingsOpen}:not(.esj-debug-running) body > .offcanvas-wrapper > :not(#${settingsPageId}),
+    :root.${settingsOpen}:not(.esj-debug-running) body > .navbar > .customizer,
+    :root.${settingsOpen}:not(.esj-debug-running) body > .navbar > .customizer-backdrop,
+    :root.${settingsOpen}:not(.esj-debug-running) body > .scroll-to-top-btn,
+    :root.${settingsOpen}:not(.esj-debug-running) body > .scroll-to-end-btn { display: none !important; }
 `;
 
+const isSettings = () => location.hash === settingsHash || !!toolRoute();
+
 export function prepareSettingsRoute() {
-  if (location.hash !== settingsHash) return;
+  if (!isSettings()) return;
   let root;
   let timeout;
   let waiting = true;
@@ -36,11 +39,11 @@ export function prepareSettingsRoute() {
   }
 
   function leaveRoute() {
-    if (location.hash !== settingsHash) recover();
+    if (!isSettings()) recover();
   }
 
   whenDocumentNode(() => document.documentElement, element => {
-    if (!waiting || location.hash !== settingsHash || document.getElementById(settingsRouteStyleId)) return;
+    if (!waiting || !isSettings() || document.getElementById(settingsRouteStyleId)) return;
     const css = document.createElement('style');
     css.id = settingsRouteStyleId;
     css.textContent = settingsRouteStyles;
@@ -116,13 +119,85 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-setting-switch:checked::before { transform: translateX(16px); }
     #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid #087dab; outline-offset: 2px; }
     #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
+    #${settingsPageId} .esj-tool-rows { display: grid; gap: 10px; }
+    #${settingsPageId} .esj-tool-rows > * { min-width: 0; }
+    #${settingsPageId} .esj-tool-rows strong { font-weight: 700; }
+    #${settingsPageId} .esj-more { border-bottom: 1px solid #e1e7ec; padding-bottom: 16px; margin-bottom: 12px; }
+    #${settingsPageId} .esj-more [data-open] {
+      background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: none; text-align: left; width: 100%; cursor: pointer;
+    }
+    #${settingsPageId} .esj-more [data-open] > :last-child { font-size: 24px; }
+    #${settingsPageId} [data-view] button:disabled, #${settingsPageId} .esj-more button:disabled {
+      cursor: default; opacity: .65; filter: grayscale(1);
+    }
+    #${settingsPageId} [data-check-result] { white-space: pre-line; margin: 0; }
+    #${settingsPageId} .esj-warning code { color: #087dab; background: transparent; padding: 0; }
+    #${settingsPageId} [data-cache] { white-space:nowrap; text-align: right; max-width: 45%; flex: 0 0 auto; }
+    #${settingsPageId} .esj-warning li { overflow-wrap: anywhere; }
+    #${settingsPageId} [data-check-result] { overflow-wrap: anywhere; }
+    #${settingsPageId} .esj-warning { box-sizing: border-box; width: min(420px, calc(100% - 38px)); font-size: 15px; line-height: 1.6; }
+    :root.esj-debug-running, :root.esj-debug-running body { overflow:hidden !important; overscroll-behavior:none; }
+    :root.esj-debug-running #${settingsPageId} { display:none !important; }
+    #${settingsPageId} [data-view=diagnostics] label.esj-setting-row { padding-bottom:12px; border-bottom:1px solid #88998d52; }
+    #${settingsPageId} .esj-muted { opacity:.52; filter:grayscale(1); }
+    #${settingsPageId} .esj-warning:is([data-warning=record],[data-warning=enable])[open] h2,
+    #${settingsPageId} .esj-warning b, #${settingsPageId} [data-check-result] b,
+    #${settingsPageId} [data-error] { color:var(--esj-error-text,#bc343b); }
+    #${settingsPageId} #esj-helper-settings-title:focus,
+    #${settingsPageId} .esj-reset-dialog h2[tabindex="-1"]:focus { outline:none; }
+    #${settingsPageId} [data-view=diagnostics] button:focus-visible,
+    #${settingsPageId} .esj-reset-dialog button:focus-visible { outline:2px solid #619675; outline-offset:2px; }
+    #${settingsPageId} .esj-warning :is(b,strong) { font-weight:700; }
+    #${settingsPageId} .esj-warning { overflow:auto; overscroll-behavior:contain; max-height:calc(100dvh - 32px); }
+    #${settingsPageId} .esj-warning li { margin:4px 0; }
+    #${settingsPageId} .esj-warning [value=confirm] { background:var(--esj-danger,#dc3545); color:white; border-color:transparent; }
+    #${settingsPageId} [data-warning=recover] [value=confirm] { background:#4f755d; }
+    #${settingsPageId} [data-warning=recover] button:first-child { color:var(--esj-danger,#dc3545); border-color:currentColor; }
+    @media (prefers-color-scheme:dark) {
+      #${settingsPageId} { --esj-error-text:#ff9395; }
+      #${settingsPageId} .esj-warning[open] { background:#252b28; color:#f4f7f5; }
+      #${settingsPageId} .esj-warning[open] :is(.card-header,.card-body,h2,p) { background:none; color:inherit; }
+      #${settingsPageId} .esj-warning[open] code { color:#98c6a9; }
+    }
+    #${settingsPageId} .esj-warning h2 { font-size: 20px; font-weight:600; margin: 0; text-align: center; }
+    #${settingsPageId} .esj-warning p { text-indent:0; text-align:left; font-size:15px; line-height:inherit; margin:0 0 12px; }
+    #${settingsPageId} .esj-warning li { list-style: disc; }
+    #${settingsPageId} [data-warning=debug][open] {
+      display:flex; flex-direction:column; max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px); overflow:hidden;
+    }
+    #${settingsPageId} [data-warning=debug] .card-body { display:flex; flex-direction:column; min-height:0; }
+    #${settingsPageId} [data-warning=debug] form { flex:none; }
+    #${settingsPageId} .esj-plan { min-height:0; overflow:auto; overscroll-behavior:contain; }
+    #${settingsPageId} [data-author] {
+      text-align:left; font-style:normal; overflow-wrap:anywhere; background:none; box-shadow:none;
+      padding-bottom:12px; margin-bottom:12px; border-bottom:1px solid #88998d52;
+    }
+    #${settingsPageId} [data-author] small { opacity:.78; font-size:13px; }
+    #${settingsPageId} [data-description] { white-space:pre-line; }
+    #${settingsPageId} [data-fold] {
+      display:flex; width:100%; min-height:44px; align-items:center; justify-content:space-between;
+      color:inherit; font:inherit; font-weight:600; cursor:pointer; padding:0 4px; background:none; border:0;
+    }
+    #${settingsPageId} [data-fold] span:last-child { font-size:14px; white-space:nowrap; }
+    #${settingsPageId} [data-fold] span:last-child::after {
+      content:""; display:inline-block; width:9px; height:9px; margin:0 4px 3px 10px;
+      border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg);
+    }
+    #${settingsPageId} [data-fold][aria-expanded=true] span:last-child::after { transform:rotate(225deg); margin-bottom:-1px; }
+    #${settingsPageId} #esj-interfaces { overflow-y:auto; overscroll-behavior:contain; margin:4px 0 0; padding-left:20px; max-height:32vh; }
+    #${settingsPageId} #esj-interfaces [data-high], #${settingsPageId} #esj-interfaces [data-high] code { font-weight:700; }
+    @media (max-height:430px) {
+      #${settingsPageId} [data-warning=debug] :is(.card-header,.card-body) { padding:6px 12px; }
+      #${settingsPageId} [data-warning=debug] :is(form,p,[data-author]) { margin:4px 0; }
+      #${settingsPageId} [data-warning=debug] { line-height:1.3; }
+    }
     .site-footer .footer-copyright .esj-footer-settings-link { color: inherit; font: inherit; text-decoration: none; }
     .site-footer .footer-copyright .esj-footer-settings-link:hover { text-decoration: underline; }
   `;
   document.head.append(css);
 }
 
-export function mountSettingsPage(updates, pageTitle, content, setNavigationActive) {
+export function mountSettingsPage(updates, pageTitle, content, setNavigationActive, siteReady) {
   const page = document.createElement('main');
   page.id = settingsPageId;
   page.hidden = true;
@@ -136,25 +211,31 @@ export function mountSettingsPage(updates, pageTitle, content, setNavigationActi
   page.setAttribute('aria-labelledby', 'esj-helper-settings-title');
 
   const heading = page.querySelector('h1');
-  const { loadPreferences, closeResetDialog } = mountSettingsControls(page.querySelector('.esj-settings-panels'), updates);
+  const panels = page.querySelector('.esj-settings-panels');
+  const { loadPreferences, closeResetDialog } = mountSettingsControls(panels, updates);
+  const showTools = mountTools(page, panels, showRoute, siteReady);
+  let route;
 
   function syncInterface() {
     const language = readInterfaceLanguage();
     page.lang = language;
-    heading.textContent = settingsLabel(language);
+    heading.textContent = showTools(route, language) || settingsLabel(language);
     if (!page.hidden) pageTitle.setViewTitle(heading.textContent + ' - ESJ Zone');
   }
 
   function showRoute() {
-    const showSettings = location.hash === settingsHash;
+    const showSettings = isSettings();
+    const changed = route !== toolRoute();
+    route = toolRoute();
+    syncInterface();
     document.documentElement.classList.toggle(settingsOpen, showSettings);
-    if (showSettings === !page.hidden) return;
+    if (!changed && showSettings === !page.hidden) return;
     if (!showSettings) closeResetDialog();
 
     page.hidden = !showSettings;
     setNavigationActive(showSettings);
     if (showSettings) {
-      void loadPreferences();
+      if (!route) void loadPreferences();
       pageTitle.setViewTitle(heading.textContent + ' - ESJ Zone');
       closeMobileMenu();
       document.querySelector('.customizer.open > .customizer-toggle')?.click();
@@ -165,7 +246,6 @@ export function mountSettingsPage(updates, pageTitle, content, setNavigationActi
     }
   }
 
-  syncInterface();
   content.append(page);
   try {
     showRoute();
@@ -199,11 +279,11 @@ export function mountSettingsPage(updates, pageTitle, content, setNavigationActi
 
   window.addEventListener('hashchange', showRoute);
   window.addEventListener('pageshow', event => {
-    if (event.persisted && !page.hidden) void loadPreferences();
+    if (event.persisted && !page.hidden && !route) void loadPreferences();
     showRoute();
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !page.hidden) void loadPreferences();
+    if (!document.hidden && !page.hidden && !route) void loadPreferences();
   });
   return copyright => {
     const link = document.createElement('a');

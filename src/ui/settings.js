@@ -1,9 +1,5 @@
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { SCRIPT_VERSION } from '../updates.js';
-import { checkFontSupport } from '../export/epub/fonts.js';
-import { dataStatus } from '../platform/data-cache.js';
-import { openccData } from '../platform/data-sources.js';
-import { getOpenCCConverter } from '../conversion/opencc.js';
 import { translations } from './messages.js';
 import { getSettingsUrl } from './settings-navigation.js';
 import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js';
@@ -88,18 +84,16 @@ export function mountSettingsFooter(updates, panel, toggle) {
       </style>
       <p class="version">ESJ Helper V${SCRIPT_VERSION}</p>
       <div class="actions">
-        <button type="button" id="diagnostics"></button>
+        <a id="more-settings"></a>
         <span class="separator" aria-hidden="true"></span>
         <button type="button" id="check-update"><span class="update-label"></span><span class="update-action-dot" aria-hidden="true" hidden></span></button>
       </div>
-      <div class="actions"><a id="more-settings"></a></div>
       <p class="result" role="status" hidden>
         <span></span>
         <a target="_blank" rel="noopener noreferrer" hidden>查看新版</a>
       </p>`;
   panel.appendChild(footer);
 
-  const diagnostics = root.getElementById('diagnostics');
   const checkUpdate = root.getElementById('check-update');
   const moreSettings = root.getElementById('more-settings');
   moreSettings.href = getSettingsUrl();
@@ -108,7 +102,6 @@ export function mountSettingsFooter(updates, panel, toggle) {
   const result = root.querySelector('.result');
   const resultText = result.querySelector('span');
   const updateLink = result.querySelector('a');
-  const controls = [diagnostics, checkUpdate];
   let renderResult;
   let showUpdateLink = false;
   updates.subscribe(refreshUpdateIndicators);
@@ -126,7 +119,6 @@ export function mountSettingsFooter(updates, panel, toggle) {
     const lang = readInterfaceLanguage();
     const simplified = lang === 'zh-Hans';
     footer.lang = readingHint.lang = lang;
-    diagnostics.textContent = simplified ? '诊断' : '診斷';
     moreSettings.textContent = translations.moreSettings[Number(simplified)];
     readingHintText.textContent = simplified ? '简繁转换已由插件接管' : '簡繁轉換已由外掛接管';
     refreshUpdateIndicators();
@@ -138,42 +130,16 @@ export function mountSettingsFooter(updates, panel, toggle) {
   async function runCheck(pending, work) {
     showUpdateLink = false;
     renderResult = pending;
-    controls.forEach(control => { control.disabled = true; });
+    checkUpdate.disabled = true;
     result.hidden = false;
     refresh();
     try {
       renderResult = await work();
     } finally {
       refresh();
-      controls.forEach(control => { control.disabled = false; });
+      checkUpdate.disabled = false;
     }
   }
-
-  const states = {
-    cached: ['快取已驗證', '缓存已验证'], memory: ['僅本次可用', '仅本次可用'],
-    native: ['原生可用', '原生可用'], failed: ['載入失敗', '加载失败'],
-    loading: ['載入中', '加载中'], empty: ['未快取', '未缓存']
-  };
-  function diagnosis(cc, font) {
-    return simple => simple
-      ? `网页注入已加载\nOpenCC 依赖库 · ${states[cc][1]}\n字体处理依赖库 · ${states[font][1]}`
-      : `網頁注入已載入\nOpenCC 依賴庫 · ${states[cc][0]}\n字型處理依賴庫 · ${states[font][0]}`;
-  }
-  diagnostics.addEventListener('click', () => runCheck(
-    diagnosis('loading', 'loading'),
-    async () => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
-      try {
-        const [cc, font] = await Promise.all([
-          getOpenCCConverter('simplified', true, controller.signal)
-            .then(convert => convert('軟體與滑鼠') === '软件与鼠标' ? dataStatus(openccData) : 'failed').catch(() => 'failed'),
-          checkFontSupport(controller.signal).catch(() => 'failed')
-        ]);
-        return diagnosis(cc, font);
-      } finally { clearTimeout(timer); }
-    }
-  ));
 
   checkUpdate.addEventListener('click', () => runCheck(
     simple => updatePending[Number(simple)],

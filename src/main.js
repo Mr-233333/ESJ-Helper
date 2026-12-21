@@ -79,7 +79,7 @@ function start(finishSettingsRoute) {
         }
         let addFooterLink;
         try {
-          addFooterLink = mountSettingsPage(updates, pageTitle, content, setNavigationActive);
+          addFooterLink = mountSettingsPage(updates, pageTitle, content, setNavigationActive, siteReady);
           watchMountTargets(content, [['.site-footer .footer-copyright', addFooterLink]]);
         } catch (error) {
           console.warn('ESJ Helper: settings page unavailable', error);

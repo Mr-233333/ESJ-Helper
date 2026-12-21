@@ -1,3 +1,4 @@
+import { trace } from '../diagnostics.js';
 import { checkAbort } from '../platform/abort.js';
 import { createCheckpoint } from '../platform/checkpoint.js';
 import { fetchChapter } from '../site/chapters.js';
@@ -52,28 +53,36 @@ async function parseText(el, convert, signal) {
   return convert ? convert(text) : text;
 }
 
-export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts } = {}) {
+export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts, deliver = downloadFile } = {}) {
   const head = [book.title,
     ...(book.author ? ['作者：' + book.author] : []),
     '共 ' + realCount + ' 章' + (pinnedCount ? '，附录 ' + pinnedCount + ' 个（图片/公告）' : ''),
     '来源：' + location.href, ''.padEnd(40, '=')].join('\n');
   let failedChapters = 0;
-  const parts = await runPool(chapters, runChapterTask, async (ch) => {
+  const parts = await runPool(chapters, runChapterTask, async (ch, index) => {
+    let parsing = false;
     const title = convert ? convert(ch.title) : ch.title;
     try {
-      const chapter = await fetchChapter(ch, signal, gate);
+      const chapter = await fetchChapter(ch, signal, gate, index + 1);
+      parsing = true;
       const bindings = new Map();
       const state = detectMappedText(chapter, bindings);
+      trace(signal, 'binding', state, bindings.size);
       if (state === 'mapped' || (state === 'uncertain' && (bindings.size || bindings.unresolved))) {
         if (counts) counts.fontSkipped++;
+        parsing = false;
+        trace(signal, 'font', 'fontSkip', index + 1);
         throw new Error('TXT 无法嵌入混淆字体');
       }
       const text = await parseText(chapter, state === 'normal' ? convert : null, signal);
       if (!text) throw new Error('未找到正文');
+      trace(signal, 'chapter', state !== 'normal' ? 'protected' : convert ? 'converted' : 'original');
       return title + '\n\n' + text;
     } catch (e) {
       checkAbort(signal);
       failedChapters++;
+      trace(signal, 'chapter', false);
+      if (parsing) trace(signal, 'request', 'parse', index + 1, false, 1);
       return title + '\n\n[抓取失败: ' + (e && e.message) + ' ' + ch.url + ']';
     }
   }, setProgress, signal);
@@ -89,6 +98,6 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
     const pause = checkpoint();
     if (pause) await pause;
   }
-  downloadFile(book.title + '.txt', new Blob(body, { type: 'text/plain;charset=utf-8' }), { signal, onHandoff });
+  deliver(book.title + '.txt', new Blob(body, { type: 'text/plain;charset=utf-8' }), { signal, onHandoff });
   return { failedChapters };
 }

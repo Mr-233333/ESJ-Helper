@@ -15,6 +15,7 @@ function easeInOut(progress) {
 
 export function createDownloadProgress(capsule) {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const motionReduced = () => reducedMotion.matches || !!capsule.closest('dialog[data-reduced]');
   let running = false;
   let frame;
   let lastFrame;
@@ -41,14 +42,14 @@ export function createDownloadProgress(capsule) {
   }
 
   function schedule() {
-    if (frame === undefined && running && !document.hidden && !reducedMotion.matches) {
+    if (frame === undefined && running && !document.hidden && !motionReduced()) {
       frame = requestAnimationFrame(tick);
     }
   }
 
   function tick(now) {
     frame = undefined;
-    if (!running || document.hidden || reducedMotion.matches) {
+    if (!running || document.hidden || motionReduced()) {
       lastFrame = undefined;
       return;
     }
@@ -85,7 +86,7 @@ export function createDownloadProgress(capsule) {
     if (!running) return;
     if (document.hidden) {
       pause();
-    } else if (reducedMotion.matches) {
+    } else if (motionReduced()) {
       pause();
       transition = undefined;
       phase = 0;

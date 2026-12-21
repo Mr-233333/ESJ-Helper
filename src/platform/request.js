@@ -1,3 +1,5 @@
+import { charge } from '../debug/session.js';
+import { trace } from '../diagnostics.js';
 import { checkAbort, waitWithSignal } from './abort.js';
 
 export const CHAPTER_TIMEOUT = 20000;
@@ -26,15 +28,17 @@ export async function readResponse(url, options, timeout, readBody) {
   signal?.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
+    const saved = charge();
+    if (saved) { await saved; checkAbort(signal); }
     const response = await fetch(url, { ...options, signal: controller.signal });
-    if (!response.ok) throw Object.assign(new Error('HTTP ' + response.status), { status: response.status, url: response.url });
+    if (!response.ok) throw Object.assign(new Error('HTTP ' + response.status), { status: response.status, url: response.url, challenge: response.headers?.get('cf-mitigated') === 'challenge' });
     // 保持计时直到正文读完，响应头抵达后正文也可能停住。
     const result = await readBody(response);
     checkAbort(signal);
     return result;
   } catch (error) {
     checkAbort(signal);
-    if (controller.signal.aborted) throw new Error('请求超时');
+    if (controller.signal.aborted) throw Object.assign(new Error('请求超时'), { kind: 'timeout' });
     throw error;
   } finally {
     clearTimeout(timer);
@@ -67,7 +71,9 @@ export function imageBudget() {
 async function timedImage(load, headers, signal, limit, budget, manager) {
   checkAbort(signal);
   if (!budget.requests || budget.remaining <= 0) throw imageError('budget');
+  charge();
   budget.requests--;
+  if (headers) budget.ranged = true;
   const start = performance.now();
   const controller = new AbortController();
   const hard = Math.min(limit, headers ? 45000 : 90000, budget.remaining);
@@ -82,6 +88,7 @@ async function timedImage(load, headers, signal, limit, budget, manager) {
   arm(manager ? 60000 : 20000);
   signal?.addEventListener('abort', abort, { once: true });
   try {
+    trace(signal, 'beginRead', 'image');
     return await waitWithSignal(load(headers, controller.signal, (ms = 15000) => arm(ms), hard), controller.signal);
   } catch (error) {
     checkAbort(signal);
@@ -91,7 +98,9 @@ async function timedImage(load, headers, signal, limit, budget, manager) {
     clearTimeout(timer);
     clearTimeout(idle);
     signal?.removeEventListener('abort', abort);
-    budget.remaining -= performance.now() - start;
+    const elapsed = performance.now() - start;
+    budget.remaining -= elapsed;
+    trace(signal, 'read', 'image', elapsed);
   }
 }
 

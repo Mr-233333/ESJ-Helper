@@ -6,7 +6,7 @@ const XMLNS = 'http://www.w3.org/2000/xmlns/';
 const chapterStartBlocks = 'p,div,center,blockquote,section,article';
 const chapterStartInline = 'span,b,strong,i,em,u,s,sub,sup,font';
 
-export function chapterHtml(element, trimStart = false, mapped = false) {
+export function chapterHtml(element, trimStart = false, mapped = false, probe) {
   // HTML 解析器会保留 width: 一类属性。先清理非法名称，再按 XML 规则序列化。
   for (const node of element.querySelectorAll('*')) {
     if (!XML_NAME.test(node.localName)) {
@@ -36,8 +36,9 @@ export function chapterHtml(element, trimStart = false, mapped = false) {
       rule.replaceWith(separator);
     }
   }
-  if (trimStart) trimChapterStart(element);
+  const start = trimStart && trimChapterStart(element);
   trimChapterEnd(element);
+  probe?.('clean', element, start?.reason, start?.blocked);
   const chapter = doc.createElement('div');
   chapter.className = 'chapter';
   if (mapped) {
@@ -78,7 +79,35 @@ function normalizeRuby(element) {
   }
 }
 
+// Check the whole blank paragraph before removing even its first break.
+// CSSOM alone drops invalid declarations, so fail closed on unknown input.
+function layoutOnly(node) {
+  for (const { name, value } of node.attributes) {
+    if (name === 'class') continue;
+    if (name === 'align' && /^(left|center|right|justify)$/i.test(value)) continue;
+    if (name !== 'style') return false;
+    for (const part of value.split(';')) {
+      if (!part.trim()) continue;
+      const property = part.split(':', 1)[0].trim().toLowerCase();
+      if (!/^(?:(?:margin|padding)(?:-top|-bottom|-left|-right)?|text-align|text-indent|line-height|font-size|font-family|font-weight|font-style|color|white-space|letter-spacing|word-spacing)$/.test(property) ||
+          !node.style.getPropertyValue(property)) return false;
+    }
+  }
+  return true;
+}
+
+function paragraphBlocker(node) {
+  if (node.nodeType === Node.TEXT_NODE) return /[^\s\u200b]/.test(node.data) ? node : null;
+  if (node.nodeType !== Node.ELEMENT_NODE || !node.matches('p,br,' + chapterStartInline) || !layoutOnly(node)) return node;
+  for (const child of node.childNodes) {
+    const blocker = paragraphBlocker(child);
+    if (blocker) return blocker;
+  }
+}
+
 function trimChapterStart(container) {
+  let blocked;
+  let reason = 'end';
   const pendingSpaces = [];
 
   function clearSpaces() {
@@ -91,6 +120,7 @@ function trimChapterStart(container) {
       next = node.nextSibling;
       if (node.nodeType === Node.TEXT_NODE) {
         if (!/^[\s\u200b]*$/.test(node.data)) {
+          reason = 'text';
           node.data = node.data.replace(/^[ \t\r\n\f\u200b]*[\r\n]/, '');
           return false;
         }
@@ -98,7 +128,25 @@ function trimChapterStart(container) {
         pendingSpaces.push(node);
         continue;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || node.attributes.length) return false;
+      if (node.localName === 'p') {
+        const blocker = paragraphBlocker(node);
+        if (!blocker) {
+          clearSpaces();
+          node.remove();
+          continue;
+        }
+        if (blocker.hasAttributes?.()) blocked = blocker;
+        else if (node.hasAttributes()) blocked = node;
+        if (blocked || blocker.nodeType !== Node.TEXT_NODE) {
+          reason = blocked ? 'attributes' : 'element';
+          return false;
+        }
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE || node.attributes.length) {
+        if (node.nodeType === Node.ELEMENT_NODE) blocked = node;
+        reason = blocked ? 'attributes' : 'other';
+        return false;
+      }
       const block = node.matches(chapterStartBlocks);
       if (block || node.matches('hr,pre,table,ul,ol,dl,figure,h1,h2,h3,h4,h5,h6')) clearSpaces();
       if (node.localName === 'br') {
@@ -106,7 +154,11 @@ function trimChapterStart(container) {
         node.remove();
         continue;
       }
-      if ((!block && !node.matches(chapterStartInline)) || !visit(node)) return false;
+      if (!block && !node.matches(chapterStartInline)) {
+        reason = node.localName === 'hr' ? 'hr' : 'element';
+        return false;
+      }
+      if (!visit(node)) return false;
       if (block) clearSpaces();
       if (block || !node.hasChildNodes()) node.remove();
       else pendingSpaces.push(node);
@@ -115,6 +167,7 @@ function trimChapterStart(container) {
   }
 
   if (visit(container)) clearSpaces();
+  return { reason, blocked };
 }
 
 // 从章末向前清理空行，遇到正文、图片或分隔线就停止。
@@ -139,11 +192,11 @@ function trimChapterEnd(container) {
 }
 
 // 提取正文 HTML 并为插图分配包内资源编号。
-export function parseChapterContent(body, imgCounter, imgMap, convert, mapped) {
-  return prepareContent(body, imgCounter, imgMap, convert, { trimStart: true, mapped });
+export function parseChapterContent(body, imgCounter, imgMap, convert, mapped, probe) {
+  return prepareContent(body, imgCounter, imgMap, convert, { trimStart: true, mapped, probe });
 }
 
-export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageStyle = false, trimStart = false, mapped = false } = {}) {
+export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageStyle = false, trimStart = false, mapped = false, probe } = {}) {
   const doc = el.ownerDocument;
   el.querySelectorAll('script,style').forEach(n => n.remove());
   if (convert) convertChapterText(el, convert);
@@ -167,5 +220,5 @@ export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageS
     }
     source.replaceWith(illustration);
   });
-  return { html: chapterHtml(el, trimStart, mapped), images };
+  return { html: chapterHtml(el, trimStart, mapped, probe), images };
 }

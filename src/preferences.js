@@ -1,3 +1,5 @@
+import { userscriptStorage } from './platform/userscript-storage.js';
+
 const storageKey = 'esj-helper-preferences';
 const earlyStyleKey = 'esj-helper-early-styles';
 const earlyStyleMaxAge = 30 * 60 * 1000;
@@ -25,16 +27,7 @@ export const defaultPreferences = Object.freeze({
   imageConcurrency: downloadConcurrencyTiers.imageConcurrency[1],
 });
 
-function userscriptStorage() {
-  if (typeof GM !== 'undefined' && typeof GM?.getValue === 'function' && typeof GM?.setValue === 'function') {
-    return { read: () => GM.getValue(storageKey, null), write: value => GM.setValue(storageKey, value) };
-  }
-  if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
-    return { read: () => GM_getValue(storageKey, null), write: value => GM_setValue(storageKey, value) };
-  }
-}
-
-const sharedStorage = userscriptStorage();
+const sharedStorage = userscriptStorage(storageKey);
 const preferenceChanges = new EventTarget();
 export const hasSharedPreferenceStorage = Boolean(sharedStorage);
 let unsavedPreferences;

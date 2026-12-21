@@ -115,13 +115,13 @@ export function rememberOriginalDetail() {
   if (!cachedOriginalDetail()) originalDetail = extractOriginalDetail(document);
 }
 
-export async function readOriginalDetail(signal, background = false) {
+export async function readOriginalDetail(signal, background = false, timeout) {
   checkAbort(signal);
   const cached = cachedOriginalDetail();
   if (cached) return cached;
   let page;
   try {
-    const pending = readOriginalPage(signal, background ? 'low' : 'auto');
+    const pending = readOriginalPage(signal, background ? 'low' : 'auto', timeout);
     // Register the foreground reader before releasing the idle reader.
     if (!background) stopPrefetch?.();
     page = await pending;
@@ -130,9 +130,10 @@ export async function readOriginalDetail(signal, background = false) {
     if (cachedOriginalDetail()) return originalDetail;
     originalDetail = undefined;
     discardOriginalPage(page);
-  } catch {
+  } catch (error) {
     checkAbort(signal);
     if (page) discardOriginalPage(page);
+    if (timeout !== undefined && error?.kind === 'timeout') throw error;
   }
   return null;
 }

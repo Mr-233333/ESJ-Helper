@@ -16,13 +16,15 @@ export function discardOriginalPage(page) {
   if (current?.page === page) current = undefined;
 }
 
-export function readOriginalPage(signal, priority = 'auto') {
+export function readOriginalPage(signal, priority = 'auto', timeout = SAMPLE_TIMEOUT) {
   const key = pageContext();
-  if (current?.key !== key) {
+  // A debug step cannot inherit an idle reader's shorter deadline.
+  // Keep settled pages and ordinary consumers on the shared path.
+  if (current?.key !== key || (!current.page && timeout > current.timeout)) {
     const url = new URL(location.pathname + location.search, location.origin);
-    const entry = { key };
+    const entry = { key, timeout };
     entry.read = shareRead(async reader => {
-      const read = () => readResponse(url, { credentials: 'same-origin', signal: reader, priority }, SAMPLE_TIMEOUT, async response => {
+      const read = () => readResponse(url, { credentials: 'same-origin', signal: reader, priority }, timeout, async response => {
         if (response.url && new URL(response.url).href !== url.href) throw new Error('Unexpected page URL');
         const page = new DOMParser().parseFromString(await response.text(), 'text/html');
         if (key !== pageContext() || (url.pathname.startsWith('/detail/') &&

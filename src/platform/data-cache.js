@@ -1,5 +1,6 @@
+import { trace } from '../diagnostics.js';
 import { checkAbort, waitWithSignal } from './abort.js';
-import { putVerified, readVerified, removeRecord } from './public-store.js';
+import { inspectRecord, putVerified, readVerified, removeRecord } from './public-store.js';
 import { downloadData } from './data-sources.js';
 
 const keyOf = spec => ['esj', spec.id, spec.version, spec.format, spec.sha].join(':');
@@ -17,6 +18,12 @@ function save(key, state) {
     localStorage.setItem(key, JSON.stringify(state));
     localOnly.delete(key);
   } catch { localOnly.set(key, state); }
+}
+
+export function inspectData(spec, signal) {
+  const key = keyOf(spec);
+  const bytes = memory.get(key)?.bytes;
+  return bytes ? { status: 'memory', bytes } : inspectRecord(key, spec, signal);
 }
 
 export function dataStatus(spec) {
@@ -93,7 +100,10 @@ async function load(spec, key, job) {
 export async function getData(spec, signal, background = false) {
   checkAbort(signal);
   const key = keyOf(spec);
-  if (memory.has(key)) return memory.get(key).bytes;
+  if (memory.has(key)) {
+    trace(signal, 'dependency', spec.id, 'memory', 0);
+    return memory.get(key).bytes;
+  }
   let job = pending.get(key);
   if (!job) {
     job = { controller: new AbortController(), clients: 0, foreground: !background };
@@ -104,8 +114,14 @@ export async function getData(spec, signal, background = false) {
     job.promote?.();
   }
   job.clients++;
-  try { return await waitWithSignal(job.promise, signal); }
-  finally {
+  try {
+    const bytes = await waitWithSignal(job.promise, signal);
+    trace(signal, 'dependency', spec.id, memory.get(key)?.status, job.attempts);
+    return bytes;
+  } catch (error) {
+    if (!signal?.aborted) trace(signal, 'dependency', spec.id, 'failed', job.attempts);
+    throw error;
+  } finally {
     if (!--job.clients && pending.get(key) === job) {
       pending.delete(key);
       job.controller.abort();

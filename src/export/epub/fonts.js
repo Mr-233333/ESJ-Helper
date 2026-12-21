@@ -1,3 +1,4 @@
+import { trace } from '../../diagnostics.js';
 import { brotliData } from '../../platform/data-sources.js';
 import { getData, dataStatus, retryTime } from '../../platform/data-cache.js';
 import { checkAbort, waitWithSignal } from '../../platform/abort.js';
@@ -39,7 +40,7 @@ async function checkOriginal(bytes, signal) {
   return { valid: true, glyphCount, cmap: await readTable(tables.get('cmap'), signal) };
 }
 
-function verifyText(body, nodes, overrides) {
+function verifyText(body, nodes, overrides, current) {
   let missing = 0;
   const used = new Set();
   const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
@@ -55,6 +56,7 @@ function verifyText(body, nodes, overrides) {
       continue;
     }
     const { item, fallback } = binding;
+    current(item);
     for (const char of node.data) {
       if (/[\s\p{Cf}]/u.test(char)) continue;
       if (!item.hasGlyph(char.codePointAt(0))) {
@@ -68,7 +70,7 @@ function verifyText(body, nodes, overrides) {
   return missing;
 }
 
-function fontProcessor(signal) {
+function fontProcessor(signal, offlineDictionary) {
   let worker, workerUrl, ready;
   function close() {
     worker?.terminate();
@@ -98,11 +100,14 @@ function fontProcessor(signal) {
     }
     if (!woff2 || ready) return ready;
     const result = await exchange({ probe: true });
-    if (result.native) return ready = 'native';
+    if (result.native) {
+      trace(signal, 'dependency', 'brotli', 'native', 0);
+      return ready = 'native';
+    }
     requireFont(result.native === false);
-    const dictionary = (await getData(brotliData, signal)).slice();
+    const dictionary = (await (offlineDictionary ? offlineDictionary() : getData(brotliData, signal))).slice();
     requireFont((await exchange({ dictionary }, [dictionary.buffer])).valid);
-    return ready = dataStatus(brotliData);
+    return ready = offlineDictionary ? 'dictionary' : dataStatus(brotliData);
   }
 
   return {
@@ -114,8 +119,8 @@ function fontProcessor(signal) {
   };
 }
 
-export async function checkFontSupport(signal) {
-  const processor = fontProcessor(signal);
+export async function checkFontSupport(signal, offlineDictionary) {
+  const processor = fontProcessor(signal, offlineDictionary);
   try { return await processor.start(true); }
   finally { processor.close(); }
 }
@@ -146,14 +151,17 @@ export function chapterFonts(mode, signal, counts) {
         dictionaryRetry = retryTime(brotliData);
         throw error;
       }
+      trace(signal, 'font', 'worker', slot, alias, 0, true);
       return checkOriginal(bytes, signal);
     }
   }
 
   // Font work is serialized per export. Only fixed stage names reach the placeholder.
-  let stage, fallbacks = 0;
+  let stage, slot, alias, serial = 0, fallbacks = 0;
+  const codes = { '字体绑定': 'binding', '字体解析': 'fontParse', Worker: 'worker', 'FontFace 加载': 'face', 'cmap 覆盖': 'cmap' };
   async function extract(source) {
     stage = '字体解析';
+    alias = 'font' + ++serial;
     checkAbort(signal);
     const encoded = source.slice(source.indexOf(',') + 1);
     requireFont(encoded.length <= 6 * 1024 * 1024);
@@ -162,7 +170,10 @@ export function chapterFonts(mode, signal, counts) {
     for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     const key = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-    if (cache.has(key)) return cache.get(key);
+    if (cache.has(key)) {
+      alias = cache.get(key).alias;
+      return cache.get(key);
+    }
     const magic = tag(bytes);
     const ext = magic === 'wOF2' ? 'woff2' : magic === 'wOFF' ? 'woff' : magic === 'OTTO' ? 'otf' : 'ttf';
     if (ext === 'woff2') requireFont(view(bytes).getUint32(16) <= limit);
@@ -187,10 +198,10 @@ export function chapterFonts(mode, signal, counts) {
         fontDirectory(reply.result);
         await bounded(new FontFace('ESJValidation', reply.result).load(), signal);
         data = reply.result;
-      } catch { checkAbort(signal); }
+      } catch { checkAbort(signal); trace(signal, 'font', 'face', slot, alias, 0, true); }
     }
     const id = 'font' + (cache.size + 1);
-    const item = { id, hasGlyph, href: 'fonts/' + id + '.' + ext, type: 'font/' + ext, optimized: data !== bytes, data };
+    const item = { id, alias, hasGlyph, href: 'fonts/' + id + '.' + ext, type: 'font/' + ext, optimized: data !== bytes, data };
     cache.set(key, item);
     return item;
   }
@@ -222,7 +233,9 @@ export function chapterFonts(mode, signal, counts) {
       }
     }
     stage = 'cmap 覆盖';
-    fallbacks += verifyText(body, nodes, bindings.overrides);
+    const missing = verifyText(body, nodes, bindings.overrides, item => { alias = item.alias; });
+    if (missing) trace(signal, 'font', 'glyphFallback', slot, fonts.size === 1 ? alias : undefined, missing, true);
+    fallbacks += missing;
     for (const carrier of bindings.carriers ?? []) carrier.remove();
     let css = '';
     for (const [node, { item, fallback }] of nodes) {
@@ -250,16 +263,26 @@ export function chapterFonts(mode, signal, counts) {
       for (const item of resources) item.hasGlyph = undefined;
       cache.clear();
     },
-    async prepare(body, convert) {
+    async prepare(body, convert, index) {
       const bindings = new Map();
       const state = detectMappedText(body, bindings);
+      trace(signal, 'binding', state, bindings.size);
       if (state === 'normal') return { convert };
       if (!bindings.size && !bindings.unresolved) return {}; // marker only
       if (mode === 'skip') {
+        trace(signal, 'font', 'fontSkip', index);
         counts.fontSkipped++;
         throw new Error('按设置跳过混淆章节');
       }
-      const result = queue.then(() => attach(body, bindings));
+      const result = queue.then(async () => {
+        slot = index;
+        alias = undefined;
+        try { return await attach(body, bindings); }
+        catch (error) {
+          if (!signal?.aborted) trace(signal, 'font', codes[stage], index, alias);
+          throw error;
+        }
+      });
       queue = result.catch(() => {});
       try { return { css: await result }; }
       catch {
