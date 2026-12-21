@@ -15,6 +15,21 @@ const jobs = ['Build checks', 'Unified acceptance result', 'AUTH beta ' + input.
   ({ name, run_attempt: 1, run_id: 14, head_sha: commit, conclusion: i < 2 ? 'success' : null, status: i < 2 ? 'completed' : 'in_progress' }));
 const signed = { sha: commit, author: actor, commit: { verification: { verified: true } } };
 
+test('Stable verifies header, runtime and debug versions against the isolated digest', () => {
+  const v = '2.7.2-beta.1';
+  const beta = '// @version ' + v + '\nvar x="' + v + '",u="https://update.sleazyfork.org/";' +
+    'function compile(p,v="' + v + '"){let old=p?.schemaVersion===1;}';
+  const stable = s => Buffer.from(s.replaceAll(v, '2.7.2'));
+  for (const level of ['stable', 'stable-drill']) {
+    const check = (s, digest = hash(stable(s))) => verifyCandidate({ ...input, level, digest }, Buffer.from(s));
+    assert.deepEqual(check(beta), stable(beta));
+    for (const bad of [beta.split('function')[0], beta + v, beta.replace('schemaVersion', 'other')]) {
+      assert.throws(() => check(bad));
+    }
+    assert.throws(() => check(beta + 'changed', hash(stable(beta))));
+  }
+});
+
 test('Reject forged runs, reports, attempts and candidate substitution', () => {
   verifySource(input, run, jobs, signed);
   verifyCandidate(input, bytes);

@@ -46,8 +46,14 @@ export function verifyCandidate(input, bytes) {
   const version = source.match(/^\/\/ @version\s+(\S+)$/m)?.[1];
   assert.match(version, level === 'alpha' ? /^\d+\.\d+\.\d+-alpha\.\d+$/ : /^\d+\.\d+\.\d+-beta\.\d+$/);
   if (level.startsWith('stable')) {
-    assert.equal(source.split(version).length, 3);
-    bytes = Buffer.from(source.replaceAll(version, version.split('-')[0]));
+    const fields = source.split(version);
+    assert.equal(fields.length, 4);
+    assert.match(fields[0], /\/\/ @version[ \t]+$/);
+    assert.match(fields[1], /\bvar [\w$]+="$/);
+    assert.match(fields[2], /^",[\w$]+="https:\/\/update\.sleazyfork\.org\//);
+    assert.match(fields[2], /function [\w$]+\([\w$]+,[\w$]+="$/);
+    assert.match(fields[3], /^"\)\{let [\w$]+=[\w$]+\?\.schemaVersion===1;/);
+    bytes = Buffer.from(fields.join(version.split('-')[0]));
   }
   assert.equal(hash(bytes), digest);
   return bytes;
