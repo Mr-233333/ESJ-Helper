@@ -1,7 +1,7 @@
 import { trace } from '../diagnostics.js';
 import { checkAbort } from '../platform/abort.js';
 import { createCheckpoint } from '../platform/checkpoint.js';
-import { fetchChapter } from '../site/chapters.js';
+import { chapterFailure, fetchChapter } from '../site/chapters.js';
 import { detectMappedText } from '../site/mapped-text.js';
 import { downloadFile } from '../platform/download.js';
 import { runPool } from '../platform/task-pool.js';
@@ -57,7 +57,7 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
   const head = [book.title,
     ...(book.author ? ['作者：' + book.author] : []),
     '共 ' + realCount + ' 章' + (pinnedCount ? '，附录 ' + pinnedCount + ' 个（图片/公告）' : ''),
-    '来源：' + location.href, ''.padEnd(40, '=')].join('\n');
+    '来源：' + (book.source || location.origin + location.pathname), ''.padEnd(40, '=')].join('\n');
   let failedChapters = 0;
   const parts = await runPool(chapters, runChapterTask, async (ch, index) => {
     let parsing = false;
@@ -83,7 +83,7 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
       failedChapters++;
       trace(signal, 'chapter', false);
       if (parsing) trace(signal, 'request', 'parse', index + 1, false, 1);
-      return title + '\n\n[抓取失败: ' + (e && e.message) + ' ' + ch.url + ']';
+      return title + '\n\n[抓取失败: ' + chapterFailure(e, ch.url) + ']';
     }
   }, setProgress, signal);
   setProgress(0, 0, 'writingTxt');

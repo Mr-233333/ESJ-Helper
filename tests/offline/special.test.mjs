@@ -473,20 +473,20 @@ test('O39 In-flight sampling, retries and lock ownership drain independently, ca
       retry.promise.then(fn);
     };
     window.fetch = async (url, options) => {
-      if (String(url).endsWith('/sample')) {
+      if (String(url).endsWith('/forum/9001/700.html')) {
         events.push('sample'); seen.resolve();
         await sample.promise;
         events.push('drain');
-      } else if (String(url).endsWith('/retry')) {
+      } else if (String(url).endsWith('/forum/9001/701.html')) {
         if (!events.includes('failed')) { events.push('failed'); throw new Error(); }
         events.push('retry');
       } else return fetch(url, options);
-      return new Response('<div class="forum-content"><p>正常章節</p></div>');
+      return Object.defineProperty(new Response('<div class="forum-content"><p>正常章節</p></div>'), 'url', { value:url });
     };
     try {
-      const reading = detectOriginalScript([{ url: location.origin + '/sample' }], task => task());
+      const reading = detectOriginalScript([{ url: location.origin + '/forum/9001/700.html' }], task => task());
       await seen.promise;
-      const chapter = fetchChapter({ url: location.origin + '/retry' });
+      const chapter = fetchChapter({ url: location.origin + '/forum/9001/701.html' });
       await sleeping.promise;
       const first = withChapterContext(null, () => events.push('first'));
       const second = withChapterContext(null, () => events.push('second'));

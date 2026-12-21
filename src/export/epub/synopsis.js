@@ -18,7 +18,7 @@ const paragraphTags = new Set('blockquote div dl figure figcaption h1 h2 h3 h4 h
 function resolveUrl(value, protocols) {
   if (!value?.trim()) return;
   try {
-    const url = new URL(value, document.baseURI);
+    const url = new URL(value, location.href);
     if (protocols.includes(url.protocol) && !url.username && !url.password) return url.href;
   } catch { /* Ignore malformed URLs in the source formatting. */ }
 }

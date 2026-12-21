@@ -25,8 +25,16 @@ test('O01 A response body can time out after headers arrive', async t => {
 
 test('O02 A chapter retries twice and surfaces the final error', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  globalThis.location = new URL('https://esjzone.one/detail/9001.html');
+  t.after(() => { delete globalThis.location; delete globalThis.DOMParser; });
+  const ch = { url: '/forum/9001/101.html' };
   const fetch = t.mock.method(globalThis, 'fetch', async () => ({ ok: false, status: 503 }));
-  const processed = assert.rejects(fetchChapter({ url: 'https://book.invalid/chapter' }), /HTTP 503/);
+  for (const url of ['https://book.invalid/forum/9001/1.html', 'https://u:p@esjzone.one/forum/1/1.html',
+    'https://esjzone.one:8080/forum/1/1.html', '/my/login', 'javascript:/forum/1/1.html']) {
+    await assert.rejects(fetchChapter({ url }));
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  const processed = assert.rejects(fetchChapter(ch), /HTTP 503/);
   await nextTurn();
   assert.equal(fetch.mock.callCount(), 1);
   t.mock.timers.tick(1_500);
@@ -35,6 +43,49 @@ test('O02 A chapter retries twice and surfaces the final error', async t => {
   t.mock.timers.tick(3_000);
   await processed;
   assert.equal(fetch.mock.callCount(), 3);
+  for (const status of [400, 404, 410, 401, 403, 429]) {
+    fetch.mock.resetCalls();
+    fetch.mock.mockImplementation(async () => ({ ok:false, status }));
+    await assert.rejects(fetchChapter(ch), { state:status === 401 ? 'login' :
+      [403,429].includes(status) ? 'restricted' : 'request-error' });
+    assert.equal(fetch.mock.callCount(), 1);
+  }
+  fetch.mock.resetCalls();
+  fetch.mock.mockImplementation(async () => ({ ok:true, url:'https://foreign.invalid' + ch.url,
+    text() { assert.fail('Unexpected body read'); } }));
+  await assert.rejects(fetchChapter(ch), { state:'missing' });
+  assert.equal(fetch.mock.callCount(), 1);
+  fetch.mock.mockImplementation(async () => ({ ok:true, status:200, url:'https://esjzone.one/my/login',
+    text() { assert.fail('Unexpected login body read'); } }));
+  await assert.rejects(fetchChapter(ch), { state:'login' });
+  fetch.mock.resetCalls();
+  fetch.mock.mockImplementation(async () => ({ ok:false, status:503 }));
+  const controller = new AbortController();
+  const stopped = assert.rejects(fetchChapter(ch, controller.signal), { name:'AbortError' });
+  await nextTurn();
+  controller.abort();
+  await stopped;
+  t.mock.timers.tick(1500);
+  assert.equal(fetch.mock.callCount(), 1);
+  const body = { querySelector: () => null };
+  globalThis.DOMParser = class {
+    parseFromString() { return { querySelector:q => q === '.forum-content' ? body : null,
+      createTreeWalker:() => ({ nextNode:() => true }) }; }
+  };
+  globalThis.NodeFilter = {};
+  t.after(() => { delete globalThis.NodeFilter; });
+  fetch.mock.resetCalls();
+  fetch.mock.mockImplementation(async (url, { signal }) => {
+    if (fetch.mock.callCount() === 0) return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    return { ok:true, status:200, url, text:async () => '' };
+  });
+  const recovered = fetchChapter(ch);
+  await nextTurn();
+  t.mock.timers.tick(20000);
+  await nextTurn();
+  t.mock.timers.tick(1500);
+  assert.equal(await recovered, body);
+  assert.equal(fetch.mock.callCount(), 2);
 });
 
 test('O03 A cross-origin image timeout aborts the manager request', async t => {

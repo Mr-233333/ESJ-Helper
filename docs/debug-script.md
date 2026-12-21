@@ -1,6 +1,6 @@
 # ESJ Helper 调试脚本规范
 
-适用于 2.7.2、2.7.2-beta.1 和 2.7.2-alpha.10。调试计划是声明式 JSON，按顺序调用 23 个内置接口。与[普通导出诊断](diagnostics.md)分开启用、分开保存。每次导入均需确认。
+适用于 2.7.3-alpha.1、2.7.2、2.7.2-beta.1 和 2.7.2-alpha.10。调试计划是声明式 JSON，按顺序调用 23 个内置接口。与[普通导出诊断](diagnostics.md)分开启用、分开保存。每次导入均需确认。
 
 ## 快速开始
 
@@ -26,7 +26,7 @@ Schema 验证结构。导入器另行核对字节数、重复字段、主备不�
 
 ## 接口
 
-每步产生状态和耗时，表中列出额外输出。无参数写作「—」。未标必填的参数可省略。时限列给出 `args.ms` 的默认来源，数值见[预算与权限](#预算与权限)。书号、章号均为首位非零的 1–12 位十进制字符串，不写入报告。
+每步产生状态和耗时，表中列出额外输出。无参数写作「—」。未标必填的参数可省略。时限列给出 `args.ms` 的默认来源，数值见[预算与权限](#预算与权限)。书号、章号均为首位非零的 1–12 位十进制字符串。2.7.3-alpha.1 起，报告 v2 可记录经目录核实的实际选区，旧报告缺少这些字段仍可读。
 
 所有接口都允许对 `durationMs`、`requests` 作数值断言。表中「断言」仅列额外字段，带 # 的字段用数值比较，其余为布尔标志。仅「重试」为「可」的接口接受步骤字段 `retry`，取 0–2，默认 0。其他接口连 `retry: 0` 也不能写。
 
@@ -38,12 +38,12 @@ Schema 验证结构。导入器另行核对字节数、重复字段、主备不�
 | `check.font` | Worker 可用，— | checkMs | 内置样本解码结果，按需读取已有字典 | — | 可 |
 | `inspect.catalog` | 详情页，— | checkMs | 原始目录正文章数和附加章数 | #chapters、#extras | 可 |
 | `panel.open` | 详情页面板关闭，— | panelMs | 清空选区，返回面板状态 | — | 否 |
-| `select.chapter` | 详情页且不在结果页，定位必填，`count` 默认 1 | checkMs | 选章数和是否使用备用章 | — | 否 |
+| `select.chapter` | 详情页且不在结果页，定位必填，`count` 默认 1 | checkMs | 选章数、是否使用备用章、实际 `bookId` 与 `selected` | — | 否 |
 | `sample.language` | `scope` 默认 catalog，selected 须先选章 | checkMs | 语言、有效样本、混淆数、缓存与请求数 | reuse、mapped | 否 |
 | `export.configure` | 不在结果页，参数见下文 | — | 本轮配置生效状态 | — | 否 |
-| `export.start` | 已选章，面板状态与模式相符。必填 `format` 为 txt 或 epub，`mode` 默认继承根模式，`keep` 默认 false | exportMs | 启动模式、格式 | — | 否 |
-| `export.wait` | 有导出任务，`stage` 默认 complete，另可选 preparing、chapterProgress、images、packing | exportMs | 阶段或结束统计 | — | 否 |
-| `export.cancel` | 有导出任务，— | — | 取消结果与统计，已完成时为 tooLate | — | 否 |
+| `export.start` | 已选章，面板状态与模式相符。必填 `format` 为 txt 或 epub，`mode` 默认继承根模式，`keep` 默认 false | exportMs | 启动模式、格式、选区快照 | — | 否 |
+| `export.wait` | 有导出任务，`stage` 默认 complete，另可选 preparing、chapterProgress、images、packing | exportMs | 选区快照、阶段或结束统计 | — | 否 |
+| `export.cancel` | 有导出任务，— | — | 选区快照、取消结果与统计，已完成时为 tooLate | — | 否 |
 | `wait.delay` | 任意页面，必填 `ms` 整数 1–2000 | 指定时长 | 等待状态 | — | 否 |
 | `panel.wait` | 面板已开，必填 `state` 为 ready、busy 或 result | panelMs | 达到目标时的面板状态 | — | 否 |
 | `panel.observe` | 面板已开，— | — | 就绪、结果、忙碌、进度、取消、提示和动画状态 | ready、result | 可 |
@@ -117,7 +117,7 @@ Schema 验证结构。导入器另行核对字节数、重复字段、主备不�
 
 已验证切书步骤的 `association` 为 session（原会话）或 fragment（会话缺失，已独立核对历史条目）。同书没有此字段。部分报告中如已确定关联方式，见 `pending.association`。原页等候超时使用 `sourceTimeout`。若同一任务的到达页另有拒绝原因，可在该页导出查看 `pending.arrival`。
 
-手动导出会重新核对本次任务并同步当前面板。若最近记录已换成其他任务，则保留原报告。`elapsedMs` 是快照时的耗时，不能用它推算等待时长。目标页核对超时后 `reason` 为 timeout，保留阶段并在 `summary.timeouts` 计入这次超时。地址不符且标签关联也丢失时另标 `pending.unlinked: true`。这些观察仅描述本页可确认的状态。报告不含任务关联值、原计划、票据、书章编号或 URL。
+手动导出会重新核对本次任务并同步当前面板。若最近记录已换成其他任务，则保留原报告。`elapsedMs` 是快照时的耗时，不能用它推算等待时长。目标页核对超时后 `reason` 为 timeout，保留阶段并在 `summary.timeouts` 计入这次超时。地址不符且标签关联也丢失时另标 `pending.unlinked: true`。这些观察仅描述本页可确认的状态。部分报告保留已执行的选章与导出快照。换书后以各次快照为准，待验证的导航目标不会写入报告。报告不含任务关联值、原计划、票据或 URL。
 
 ### 状态与原因
 
@@ -146,7 +146,11 @@ Schema 验证结构。导入器另行核对字节数、重复字段、主备不�
 
 抽样看 `cached`、`requested`、`valid`、`mappedCount` 和 `language`。导出完成或取消看 `mode`、`format`、`result`、`bytes`、`progress`、`regressed`、`ui`、`activity`、`binding`、`counts`、`dependencies`、`concurrency`、`cover`、`timings`、`stageMs`、`reads` 及 `details`。进度按阶段汇总首次时间、更新次数和最后值。UI 为真实控件的瞬时状态，动画数不证明整段观感。`title` 表示成品标题符合期望，`originalDiffers`、`pageDiffers` 和 `pageChanged` 分别比较成品与原始、成品与页面、页面与原始标题。缺少页面标题时省略相关标志。字体绑定只核对成品引用，不能证明阅读器渲染正确。
 
-请求异常、恢复和阶段字段与[普通诊断](diagnostics.md)共用分类。未观测的时间保持未知。保留终态和失败优先，每份最多 500 条步骤及明细，完整 UTF-8 JSON 不超过 512 KiB。报告不含原计划、真实书章编号、正文、标题、资源地址、凭据或原始报错。统计仍可能反映阅读行为，分享前请检查。
+请求异常、恢复和阶段字段与[普通诊断](diagnostics.md)共用分类。未观测的时间保持未知。保留终态和失败优先，每份最多 500 条步骤及明细，完整 UTF-8 JSON 不超过 512 KiB。每次确认运行前都会提示阅读记录风险。部分报告、手动保存和计划请求下载的文件均可能包含作品和章节编号，分享前请检查。报告不含原计划、正文、标题、资源地址、凭据或原始报错。
+
+1. 在对应步骤的 `data` 中查找 `bookId` 和 `selected`。前台和直接导出启动时均固定本次选区。列表按实际命中顺序保留至多三项，每项的 `chapterId` 为章号，`position` 为正文目录的一基序号，不计附录。未命中、未执行或内置字型样本不提供目标编号。
+2. 对照 `details` 的 `stage`、`code`、`outcome`。例如 `slot: 2` 对应同一快照的 `selected[1]`。共享插图可关联多个槽位。取消或超时时也检查 `interruption.data`。没有可靠槽位时只定位到任务，不能由失败总数猜测具体章节。
+3. 字体资源别名 `resource` 仅在本次导出内有效。已识别时附 `fontFormat` 和处理前的 `fontBytes`。区分成功、恢复、降级和失败。Worker 降级后成功保留原字体的章节不计缺章。裁剪时先保留失败明细及其选区，`dropped` 表示省略数量。
 
 ## 示例
 

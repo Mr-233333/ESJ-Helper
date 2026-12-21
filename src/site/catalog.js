@@ -1,8 +1,7 @@
+import { chapterAddress, SITE_HOSTS } from './chapter-url.js';
 import { checkAbort } from '../platform/abort.js';
 import { inspectChapter } from './chapter-status.js';
 import { discardOriginalPage, pageContext, readOriginalPage } from './original-page.js';
-
-const SITE_HOSTS = new Set(['www.esjzone.one', 'esjzone.one', 'www.esjzone.cc', 'esjzone.cc']);
 
 function getBookTags(page) {
   const tags = new Set();
@@ -59,14 +58,9 @@ export function collectChapters(page = document, originals = new Map()) {
   }
 
   const extraTitle = /^[【\[]?(?:人物插[图圖]|插[图圖]|封面|人物[设設]定|角色[设設]定|角色映像|公告)(?:[】\]\s：:（(]|$)/;
-  chapterList.querySelectorAll('a[href*="/forum/"]').forEach((a, position) => {
-    let url;
-    try { url = new URL(a.getAttribute('href'), location.href); } catch { return; }
-    url.hash = '';
-    // 目录里的另一站链接改用当前站点，沿用当前页面的登录状态。
-    const chapterUrl = SITE_HOSTS.has(url.hostname) && ['https:', 'http:'].includes(url.protocol)
-      ? location.origin + url.pathname + url.search
-      : url.href;
+  chapterList.querySelectorAll('a[href]').forEach((a, position) => {
+    const chapterUrl = chapterAddress(a.getAttribute('href'));
+    if (!chapterUrl) return;
     const original = originals.get(chapterUrl);
     const title = original?.title || (a.textContent.trim() || a.getAttribute('data-title') || '').trim();
     if (!title) return;
@@ -94,7 +88,7 @@ function extractOriginalDetail(page) {
   const entries = [...chapters, ...extras];
   const prefix = '/forum/' + location.pathname.match(/\d+/)[0] + '/';
   if (!entries.some(ch => ch.url.startsWith(location.origin + prefix)) ||
-      entries.length !== page.querySelectorAll('#chapterList a[href*="/forum/"]').length) return;
+      entries.length !== [...page.querySelectorAll('#chapterList a[href]')].filter(a => chapterAddress(a.getAttribute('href'))).length) return;
   const book = getBookInfo(page);
   if (page !== document) {
     const live = getBookInfo();

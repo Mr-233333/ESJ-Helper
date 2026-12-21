@@ -1,3 +1,4 @@
+import { setExpanded } from './dialog-view.js';
 import { switchDebug } from '../debug/navigation.js';
 import { switchDiagnostics } from '../diagnostic-store.js';
 import { defaultPreferences, downloadConcurrencyTiers, hasSharedPreferenceStorage, readPreferences, savePreferences } from '../preferences.js';
@@ -12,7 +13,33 @@ export function showSettingsDialog(dialog) {
   if (heading && !heading.matches(':focus')) heading.focus({ preventScroll:true });
 }
 
+// Consume the actual activation synchronously. requestSubmit() can itself
+// produce a trusted submit event, so a submit must never grant consent.
+export function trustedClick(button, action) {
+  button.addEventListener('click', event => {
+    if (!event.isTrusted) return event.preventDefault();
+    action(event);
+  });
+}
+
+export function confirmSettings(dialog, action) {
+  trustedClick(dialog.querySelector('[value=confirm], [value=reset]'), event => {
+    event.preventDefault();
+    if (!dialog.open) return;
+    dialog.close();
+    action();
+  });
+}
+
 const labels = {
+  exportHint: ['設定匯出時的簡繁轉換', '设置导出时的简繁转换'],
+  readingHint: ['設定閱讀時的簡繁轉換', '设置阅读时的简繁转换'],
+  appleBooks: ['Apple Books 相容', 'Apple Books 兼容'],
+  appleHint: ['管理閱讀器相容選項', '管理阅读器兼容选项'],
+  appleBooksToc: ['多級目錄相容', '多级目录兼容'],
+  tocHint: ['按需修復多級目錄顯示異常', '按需修复多级目录显示异常'],
+  randomSuffix: ['隨機檔名後綴', '随机文件名后缀'],
+  suffixHint: ['避免匯入時重複使用舊快取', '避免导入时复用旧缓存'],
   ...translations,
   fontHandling: ['混淆章節處理', '混淆章节处理'],
   optimizeMode: ['壓縮字型', '压缩字体'],
@@ -79,6 +106,15 @@ function concurrencyOptions(name) {
   return downloadConcurrencyTiers[name].map(value => `<option value="${value}">${value}</option>`).join('');
 }
 
+function fold(name, title, hint, mode = true) {
+  return `<button class="esj-setting-row esj-fold" type="button" aria-expanded="false" aria-controls="esj-${name}-panel">
+    <span><strong data-label="${title}"></strong><small data-label="${hint}"></small></span>
+    <span>${mode ? '<small data-mode></small>' : ''}
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </span></button>
+    <div id="esj-${name}-panel" class="esj-motion" inert aria-hidden="true"><div>`;
+}
+
 export function mountSettingsControls(container, updates) {
   container.innerHTML = `
     <section class="card esj-settings-card" aria-labelledby="esj-export-heading">
@@ -101,8 +137,9 @@ export function mountSettingsControls(container, updates) {
               <div class="esj-setting-modes">${modeOptions('fontMode', ['optimize', 'keep', 'skip'])}</div>
               <p class="esj-setting-hint" id="esj-font-hint"></p>
             </fieldset>
-            <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
-              <legend data-label="exportPreferences"></legend>
+            <div class="esj-embed-options">
+              ${fold('export', 'exportPreferences', 'exportHint')}
+              <fieldset class="esj-export-choices" aria-describedby="esj-export-mode-hint">
               <div class="esj-setting-modes">${modeOptions('exportMode')}</div>
               <p class="esj-setting-hint" id="esj-export-mode-hint"></p>
               <fieldset class="esj-setting-options" aria-label="" data-option-group hidden>
@@ -127,7 +164,20 @@ export function mountSettingsControls(container, updates) {
                   <input name="idioms" class="esj-setting-switch" type="checkbox" role="switch">
                 </label>
               </fieldset>
-            </fieldset>
+              </fieldset></div></div>
+            </div>
+            ${fold('apple', 'appleBooks', 'appleHint', false)}
+              <div class="esj-setting-options">
+                <label class="esj-setting-row esj-embed-row">
+                  <span><strong data-label="appleBooksToc"></strong><small data-label="tocHint"></small></span>
+                  <input name="appleBooksToc" class="esj-setting-switch" type="checkbox" role="switch">
+                </label>
+                <label class="esj-setting-row esj-embed-row">
+                  <span><strong data-label="randomSuffix"></strong><small data-label="suffixHint"></small></span>
+                  <input name="randomSuffix" class="esj-setting-switch" type="checkbox" role="switch">
+                </label>
+              </div>
+            </div></div>
           </fieldset>
           <p class="esj-setting-hint" role="status" data-save-status></p>
         </form>
@@ -148,8 +198,8 @@ export function mountSettingsControls(container, updates) {
                 <input name="hideSocialIcons" class="esj-setting-switch" type="checkbox" role="switch">
               </label>
             </div>
+            ${fold('reading', 'readingMode', 'readingHint')}
             <fieldset class="esj-reading-choices" aria-describedby="esj-reading-scope-hint">
-              <legend data-label="readingMode"></legend>
               <div class="esj-setting-modes">${modeOptions('readingScope', ['default', 'chapter', 'site'])}</div>
               <p class="esj-setting-hint" id="esj-reading-scope-hint"></p>
               <div class="esj-reading-details" data-reading-modes hidden>
@@ -169,7 +219,7 @@ export function mountSettingsControls(container, updates) {
                   <input name="readingIdioms" class="esj-setting-switch" type="checkbox" role="switch">
                 </label>
               </fieldset>
-            </fieldset>
+            </fieldset></div></div>
           </fieldset>
           <p class="esj-setting-hint" role="status" data-save-status></p>
         </form>
@@ -222,7 +272,7 @@ export function mountSettingsControls(container, updates) {
     </dialog>`;
 
   const form = container.querySelector('#esj-export-preferences');
-  const { embedSynopsis, embedContents, fontMode, exportMode, script, engine, idioms } = form.elements;
+  const { embedSynopsis, embedContents, appleBooksToc, randomSuffix, fontMode, exportMode, script, engine, idioms } = form.elements;
   const readingForm = container.querySelector('#esj-reading-preferences');
   const { hideComments, hideSocialIcons, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
   const networkForm = container.querySelector('#esj-network-preferences');
@@ -249,7 +299,18 @@ export function mountSettingsControls(container, updates) {
   let saveRevision = 0;
   let updateMessage;
 
+  for (const button of container.querySelectorAll('.esj-fold')) {
+    const panel = button.nextElementSibling;
+    button.addEventListener('click', () => {
+      const expanded = !panel.hasAttribute('data-expanded');
+      button.setAttribute('aria-expanded', String(expanded));
+      setExpanded(panel, expanded);
+    });
+  }
+
   function refreshOptions() {
+    form.querySelector('[data-mode]').textContent = labels[exportMode.value + 'Mode'][languageIndex];
+    readingForm.querySelector('[data-mode]').textContent = labels[readingScope.value + 'Mode'][languageIndex];
     const original = script.value === 'original';
     options.hidden = options.disabled = exportMode.value === 'default';
     engine.disabled = original;
@@ -285,6 +346,8 @@ export function mountSettingsControls(container, updates) {
     void persistPreferences({
       embedSynopsis: embedSynopsis.checked,
       embedContents: embedContents.checked,
+      appleBooksToc: appleBooksToc.checked,
+      randomSuffix: randomSuffix.checked,
       fontMode: fontMode.value,
       exportMode: exportMode.value,
       script: script.value,
@@ -324,6 +387,8 @@ export function mountSettingsControls(container, updates) {
   function applyPreferences(preferences) {
     embedSynopsis.checked = preferences.embedSynopsis;
     embedContents.checked = preferences.embedContents;
+    appleBooksToc.checked = preferences.appleBooksToc;
+    randomSuffix.checked = preferences.randomSuffix;
     fontMode.value = preferences.fontMode;
     exportMode.value = preferences.exportMode;
     script.value = preferences.script;
@@ -340,15 +405,11 @@ export function mountSettingsControls(container, updates) {
     refreshOptions();
   }
 
-  resetButton.addEventListener('click', () => {
+  trustedClick(resetButton, () => {
     showSettingsDialog(resetDialog);
   });
 
-  resetDialog.addEventListener('submit', event => {
-    event.preventDefault();
-    if (!resetDialog.open) return;
-    resetDialog.close();
-    if (event.submitter?.value !== 'reset') return;
+  confirmSettings(resetDialog, () => {
     void switchDiagnostics(false);
     void switchDebug(false).catch(() => {});
     applyPreferences(defaultPreferences);

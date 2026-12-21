@@ -12,6 +12,8 @@ export const downloadConcurrencyTiers = {
 export const defaultPreferences = Object.freeze({
   embedSynopsis: true,
   embedContents: true,
+  appleBooksToc: false,
+  randomSuffix: false,
   fontMode: 'optimize',
   exportMode: 'default',
   script: 'original',
@@ -54,6 +56,8 @@ function parsePreferences(value) {
     return {
       embedSynopsis: data.embedSynopsis !== false,
       embedContents: data.embedContents !== false,
+      appleBooksToc: data.appleBooksToc === true,
+      randomSuffix: data.randomSuffix === true,
       fontMode: ['keep', 'skip'].includes(data.fontMode) ? data.fontMode : defaultPreferences.fontMode,
       exportMode: ['override', 'auto'].includes(data.exportMode) ? data.exportMode : defaultPreferences.exportMode,
       script: ['simplified', 'traditional'].includes(data.script) ? data.script : defaultPreferences.script,

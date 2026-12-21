@@ -58,10 +58,10 @@ export function coverXhtml(bookTitle) {
 </html>`;
 }
 
-export function opfXml(uid, book, documents, images, hasCover) {
+export function opfXml(uid, book, documents, images, hasCover, ncxOnly = false) {
   const manifest = [
     '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
-    `<item id="${NAVIGATION.id}" href="${NAVIGATION.href}" media-type="application/xhtml+xml" properties="nav"/>`,
+    ...(ncxOnly ? [] : [`<item id="${NAVIGATION.id}" href="${NAVIGATION.href}" media-type="application/xhtml+xml" properties="nav"/>`]),
     ...documents.map(c => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"/>`),
     ...images.map(im => `<item id="${im.id}" href="${im.href}" media-type="${im.type}"${im.id === COVER_IMAGE.id ? ' properties="cover-image"' : ''}/>`)
   ].join('\n    ');
@@ -108,6 +108,20 @@ export function buildEpubNavigation(documents, convert) {
   return navigation;
 }
 
+// Apple Books can misindent a return to an intermediate level in preorder.
+export function needsNcxOnly(navigation) {
+  let previous = 0;
+  function visit(nodes, depth) {
+    for (const node of nodes) {
+      if (depth > 1 && depth < previous) return true;
+      previous = depth;
+      if (node.children && visit(node.children, depth + 1)) return true;
+    }
+    return false;
+  }
+  return visit(navigation, 1);
+}
+
 export function ncxXml(uid, bookTitle, navigation) {
   const playOrders = new Map();
   let id = 0;
@@ -142,7 +156,7 @@ ${navPoints}  </navMap>
 }
 
 export function escapeXml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+  return stripInvalidXmlCharacters(String(s)).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 }
 
 export function stripInvalidXmlCharacters(text) {

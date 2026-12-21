@@ -192,21 +192,21 @@ function trimChapterEnd(container) {
 }
 
 // 提取正文 HTML 并为插图分配包内资源编号。
-export function parseChapterContent(body, imgCounter, imgMap, convert, mapped, probe) {
-  return prepareContent(body, imgCounter, imgMap, convert, { trimStart: true, mapped, probe });
+export function parseChapterContent(body, imgCounter, imgMap, convert, mapped, probe, base) {
+  return prepareContent(body, imgCounter, imgMap, convert, { trimStart: true, mapped, probe, base });
 }
 
-export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageStyle = false, trimStart = false, mapped = false, probe } = {}) {
+export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageStyle = false, trimStart = false, mapped = false, probe, base = location.href } = {}) {
   const doc = el.ownerDocument;
   el.querySelectorAll('script,style').forEach(n => n.remove());
   if (convert) convertChapterText(el, convert);
   const images = [];
   el.querySelectorAll('img').forEach(img => {
     const source = img.closest('picture') || img;
-    const src = img.getAttribute('src') || img.getAttribute('data-src') || img.getAttribute('data-original');
+    const src = img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('src');
     if (!src) { source.remove(); return; }
     let abs;
-    try { abs = new URL(src, location.href).href; } catch (e) { source.remove(); return; }
+    try { abs = new URL(src, base).href; } catch (e) { source.remove(); return; }
     const id = imgMap[abs] ||= 'img' + ++imgCounter.n;
     images.push({ url: abs, id });
     // 只留下本地 src，避免 srcset、picture 或延迟加载属性覆盖它。

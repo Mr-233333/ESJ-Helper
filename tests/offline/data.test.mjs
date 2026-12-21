@@ -15,24 +15,34 @@ let browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
-test('O42 Three equal separators, bilingual settings and hidden export preferences retain values', async t => {
+test('O42 Four equal separators, bilingual settings and hidden export preferences retain values', async t => {
   const { page } = await fixturePage(t, browser, { candidate: true });
   await page.goto(origin + bookPath + settingsHash);
   const root = page.locator('#esj-helper-settings-page');
   const group = root.locator('[data-option-group]');
+  const fold = name => root.locator('[aria-controls=esj-' + name + '-panel]');
+  const apple = root.locator('[name=appleBooksToc]');
+  const suffix = root.locator('[name=randomSuffix]');
+  await page.addStyleTag({ content: '.card{background-color:#F4F5FB}' });
+  await page.evaluate(() => document.body.insertAdjacentHTML('beforeend','<div class="card" id="host-card"></div>'));
   const mode = key => root.locator('[name=exportMode][value=' + key + ']').check();
   await root.locator('[name=fontMode]:enabled').first().waitFor();
   for (const width of [1100, 768, 320]) {
     await page.emulateMedia({ colorScheme: width === 768 ? 'dark' : 'light' });
     await page.setViewportSize({ width, height: 780 });
+    if (width !== 768) {
+      assert(await root.locator('.esj-settings-card:visible').evaluateAll(cards =>
+        cards.length === 4 && cards.every(card => getComputedStyle(card).backgroundColor === 'rgb(255, 255, 255)')));
+      assert.equal(await page.locator('#host-card').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(244, 245, 251)');
+    }
     const lines = await root.locator('.esj-embed-options').evaluateAll(groups => groups.map(node => {
       const css = getComputedStyle(node);
       const bottom = node.getBoundingClientRect().bottom;
       return [bottom - node.lastElementChild.getBoundingClientRect().bottom - 1,
-        node.nextElementSibling.querySelector('legend').getBoundingClientRect().top - bottom,
+        (node.nextElementSibling.querySelector('legend') ?? node.nextElementSibling).getBoundingClientRect().top - bottom,
         css.borderBottomWidth, css.borderBottomColor];
     }));
-    assert.deepEqual(lines, Array(3).fill([16, 12, '1px', 'rgb(225, 231, 236)']));
+    assert.deepEqual(lines, Array(4).fill([16, 12, '1px', 'rgb(225, 231, 236)']));
     const type = await root.evaluate(node => {
       const fields = node.querySelectorAll('[data-preference-fields]');
       const styles = selector => [...fields].flatMap(field =>
@@ -55,7 +65,17 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
     }), true);
   };
   await hidden();
+  assert.equal(await root.locator('.esj-fold[aria-expanded=false]').count(),3);
+  assert(await apple.evaluate(el => { el.focus(); return !el.matches(':focus') && !!el.closest('[inert]'); }));
+  await fold('apple').press('Enter');
+  assert(!await apple.isChecked() && !await suffix.isChecked());
+  await apple.check();
+  await suffix.check();
+  await fold('apple').dblclick();
+  assert.equal(await fold('apple').getAttribute('aria-expanded'), 'true');
+  await fold('export').click();
   await mode('auto');
+  assert.equal(await fold('export').locator('[data-mode]').textContent(), '自動偵測');
   await group.locator('[name=script]').selectOption('traditional');
   await group.locator('[name=engine]').selectOption('opencc');
   await group.locator('[name=idioms]').check();
@@ -64,6 +84,12 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
   await page.reload();
   await root.locator('[name=fontMode]:enabled').first().waitFor();
   await hidden();
+  await page.emulateMedia({ reducedMotion:'reduce' });
+  await fold('apple').click();
+  assert(await apple.isChecked() && await suffix.isChecked());
+  assert.equal(await root.locator('#esj-apple-panel').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+  await fold('export').click();
+  await fold('reading').click();
   await mode('override');
   assert.equal(await group.locator('[name=script]').inputValue(), 'traditional');
   assert.equal(await group.locator('[name=engine]').inputValue(), 'opencc');
@@ -88,6 +114,9 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
     await checkGap('#esj-reading-mode-hint', reading);
   }
   await scope('site');
+  await fold('reading').click();
+  assert.equal(await fold('reading').locator('[data-mode]').textContent(), '全站覆寫');
+  await fold('reading').press('Space');
   assert.equal(await modes.isVisible(), false);
   await checkGap('#esj-reading-scope-hint', reading);
   for (const [label, option, pref, update] of [['混淆章節處理', '壓縮字型', '轉換偏好', '檢查更新'],
@@ -108,7 +137,12 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
     }
   }
   await root.locator('[data-reset-preferences]').click();
-  await root.locator('dialog button[value=reset]').click();
+  const reset = root.locator('dialog button[value=reset]');
+  await reset.evaluate(el => { el.click(); el.form.requestSubmit(el); });
+  assert(await apple.isChecked() && await suffix.isChecked());
+  await root.locator('[data-reset-preferences]').click();
+  await reset.press('Enter');
+  assert(!await apple.isChecked() && !await suffix.isChecked());
   await hidden();
   assert.equal(await reading.isVisible(), false);
   assert.equal(await modes.isVisible(), false);

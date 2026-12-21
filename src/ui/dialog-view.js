@@ -1,5 +1,20 @@
 import { uiFontFamily } from './typography.js';
 
+export function motionStyles(scope = '') {
+  return `
+    ${scope}.esj-motion {
+        display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden;
+        transition: grid-template-rows 290ms ease, opacity 180ms ease, visibility 0s 290ms;
+      }
+    ${scope}.esj-motion:not([data-expanded]) { pointer-events: none; }
+    ${scope}.esj-motion[data-expanded] {
+        grid-template-rows: 1fr; opacity: 1; visibility: visible;
+        transition: grid-template-rows 290ms ease, opacity 180ms ease, visibility 0s;
+      }
+    ${scope}.esj-motion > div { min-height: 0; overflow: hidden; }
+    ${scope}.esj-motion :focus-visible { outline-offset: -2px; }`;
+}
+
 export function setExpanded(element, expanded) {
   element.toggleAttribute('data-expanded', expanded);
   element.toggleAttribute('inert', !expanded);
@@ -158,18 +173,9 @@ export function createDialogView(actions) {
       .esj-input-slot:empty { border:1px solid #d6d6d6; border-radius:9px; }
       .esj-status-row { margin-top: 10px; }
       .esj-meta input:disabled { opacity: .68; }
-      .esj-motion {
-        display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden;
-        transition: grid-template-rows 290ms ease, opacity 180ms ease, visibility 0s 290ms;
-      }
-      .esj-motion:not([data-expanded]) { pointer-events: none; }
-      .esj-motion[data-expanded] {
-        grid-template-rows: 1fr; opacity: 1; visibility: visible;
-        transition: grid-template-rows 290ms ease, opacity 180ms ease, visibility 0s;
-      }
+      ${motionStyles()}
       .esj-motion.esj-engine-motion, .esj-motion.esj-idioms-motion { transition: none; }
-      .esj-motion > div { min-height: 0; overflow: hidden; }
-      .esj-motion :focus-visible { outline-offset: -2px; }
+
       .esj-progress-box { padding: 8px 1px 1px; }
       .esj-progress-track {
         --track-height: 8px; height: var(--track-height); margin-bottom: 10px; border-radius: var(--track-height); background: #e8ebe8; position: relative; overflow: hidden;

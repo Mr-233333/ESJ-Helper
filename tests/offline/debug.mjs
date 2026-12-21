@@ -68,6 +68,7 @@ export async function checkProtocol(t, browser) {
   const detail = await readFile(new URL('fixtures/detail.html', import.meta.url), 'utf8');
   const face = '<style>@font-face{font-family:"EncryptedFont";src:url("data:font/ttf;base64,' + shapes.ttf +
     '")}.forum-content{font-family:"EncryptedFont",sans-serif}</style>';
+  let workerSample, shared;
   let prefix = '', slow = false, journey = false;
   const gm = new Map();
   let resumed;
@@ -110,8 +111,9 @@ export async function checkProtocol(t, browser) {
       } else if (url.pathname.startsWith('/forum/')) {
         if (slow) await new Promise(resolve => setTimeout(resolve, 900));
         const id = url.pathname.split('/').pop().split('.')[0];
-        const mapped = (ids.length ? [a,b,d] : [b]).includes(id);
-        body = (mapped ? face : '') + '<div class="forum-content">' + prefix + '<p>' +
+        const mapped = (ids.length ? [a,b,d] : [b]).includes(id) || (workerSample && (id === '70006' || (shared && id === '70005')));
+        const font = workerSample ? face.replace(shapes.ttf, shapes[workerSample]).replace('font/ttf', 'font/' + workerSample) : face;
+        body = (mapped ? font : '') + '<div class="forum-content">' + prefix + '<p>' +
           (mapped ? '雲远' : '雲圖測試軟體與歸橋'.repeat(10)) + '</p></div>';
       } else return;
       await route.fulfill({ contentType: 'text/html;charset=utf-8', body });
@@ -189,6 +191,7 @@ export async function checkProtocol(t, browser) {
       return action.bottom <= innerHeight && el.querySelector('ul').scrollHeight > el.querySelector('ul').clientHeight;
     }));
   }
+  assert.match(await prompt.innerText(), /作品和章[節节][編编][號号]/);
   assert(!/\d{4}|https?:/.test(await prompt.innerText()));
   assert.equal(gm.get('esj-helper-debug-next'), undefined);
   await prompt.locator('[value=confirm]').click();
@@ -273,7 +276,13 @@ export async function checkProtocol(t, browser) {
     return JSON.parse(await readFile(await (await event).path()));
   }
   assert.equal(await page.locator('[data-enable]').isChecked(), true);
-  assert.equal(report.results.filter(r => r.step === 'export.start').length, 4);
+  const starts = report.results.filter(r => r.step === 'export.start');
+  assert.deepEqual(starts.map(r => r.data.bookId), ['9001','9001','9001','9002']);
+  for (const row of [...starts.slice(0,3), report.results.find(r => r.reason === 'expectedCancel')]) {
+    assert.equal(row.data.bookId, '9001');
+    assert.deepEqual(row.data.selected, [{ chapterId:'70001', position:1 }]);
+  }
+  assert.deepEqual(starts[3].data.selected, [{ chapterId:'70007', position:4 }]);
   assert.equal(report.results.filter(r => r.reason === 'verified').length, 5);
   assert(!report.results.find(r => r.step === 'export.wait')?.data?.structure);
   const sample = { op: 'inspect.cache', repeat: 3 };
@@ -284,6 +293,7 @@ export async function checkProtocol(t, browser) {
   const missing = await manual([{ op: 'select.chapter', args: { id: '99999' } }, ...direct]);
   assert.equal(missing.result, 'partial');
   assert.equal(missing.counts.skipped, 3);
+  assert.doesNotMatch(JSON.stringify(missing), /99999|bookId|chapterId/);
   assert(!downloads.some(name => name.endsWith('.txt')));
   const keep = await manual([{ op: 'select.chapter', args: { id: '99999', fallback: '70007' } }, ...direct]);
   assert(keep.results[0].data.fallback && keep.results[2].data.artifact.saveAttempted);
@@ -293,6 +303,47 @@ export async function checkProtocol(t, browser) {
   const language = await manual([{ op: 'site.language', args: { value: 'original' } }]);
   assert.equal(language.restored, true);
   assert.equal(gm.get('esj-helper-debug-next'), '');
+  const pair = [{ op:'select.chapter', args:{ id:'99999', fallback:'70005', count:2 } },
+    { op:'export.start', args:{ format:'epub' } }, { op:'export.wait' }];
+  await page.evaluate(() => { window.savedWorker = Worker; window.Worker = undefined; });
+  for (workerSample of ['woff2','ttf']) {
+    const failed = workerSample === 'woff2';
+    const sample = await manual(pair);
+    assert(sample.results[0].data.fallback);
+    for (const { data } of sample.results) {
+      assert.equal(data.bookId, other);
+      assert.deepEqual(data.selected, [{ chapterId:'70005', position:2 }, { chapterId:'70006', position:3 }]);
+    }
+    const data = sample.results[2].data;
+    const issue = data.details.find(d => d.code === 'worker');
+    assert.deepEqual([issue.stage,issue.outcome,issue.slot,issue.resource,issue.fontFormat,issue.fontBytes],
+      ['font',failed ? 'failed' : 'fallback',2,'font1',workerSample,Buffer.from(shapes[workerSample],'base64').length]);
+    assert.equal(data.counts.failedChapters, Number(failed));
+    assert.doesNotMatch(JSON.stringify(sample), /99999|fixture-secret|https?:|base64|EncryptedFont|雲圖/);
+    if (failed) {
+      const clipped = await page.evaluate(async sample => {
+        window.__ESJ_VERSION__ = sample.version;
+        const { interrupted } = await import('/__src/debug/runner.js');
+        const details = sample.results[2].data.details;
+        for (let i = 0; i < 500; i++) details.push({ stage:'image', outcome:'recovered', slots:[1,2] });
+        return interrupted({ state:{ report:sample, next:3, started:Date.now() }, plan:{ steps:[1,2,3] } });
+      },sample);
+      assert.equal(clipped.results[2].data.details.length + clipped.results.length, 500);
+      assert(Buffer.byteLength(JSON.stringify(clipped)) <= 524288);
+      const { selected, details } = clipped.results[2].data;
+      assert.deepEqual(selected[details.find(d => d.code === 'worker').slot - 1], { chapterId:'70006', position:3 });
+    }
+    if (failed && process.env.ESJ_DIAGNOSTIC_SAMPLES) {
+      await writeFile(process.env.ESJ_DIAGNOSTIC_SAMPLES + '/worker-sample.json', JSON.stringify(sample));
+    }
+  }
+  await page.evaluate(() => { window.Worker = window.savedWorker; });
+  shared = true;
+  const cached = (await manual(pair)).results[2].data;
+  assert.deepEqual(cached.details.filter(row => row.stage === 'font').map(row => [row.slot,row.resource,row.fontBytes]),
+    [1,2].map(slot => [slot,'font1',Buffer.from(shapes.ttf,'base64').length]));
+  workerSample = undefined;
+  assert(!await page.locator('[data-record]').isChecked());
   const structure = [];
   for (const head of ['<p>　<br></p>',
     '<p class="fixture-secret"><br style="line-height:1"></p><p style="margin:7px">　<br></p>',
@@ -306,7 +357,14 @@ export async function checkProtocol(t, browser) {
     assert.equal(output.result, 'pass');
     assert.equal(output.results[2].data.counts.chapters, 2);
     assert.equal(output.results[3].group, 5);
-    assert.doesNotMatch(JSON.stringify(output), /fixture-secret|7px|雲圖|70005|https?:|<p|class=|style=/);
+    for (const { step, data } of output.results) {
+      if (!['select.chapter','export.start','export.wait'].includes(step)) continue;
+      assert.equal(data.bookId, other);
+      assert.deepEqual(data.selected, [{ chapterId:'70005', position:2 }, { chapterId:'70006', position:3 }]);
+      delete data.bookId;
+      delete data.selected;
+    }
+    assert.doesNotMatch(JSON.stringify(output), /bookId|chapterId|fixture-secret|7px|雲圖|70005|https?:|<p|class=|style=/);
     structure.push(output.results[3].data);
   }
   const [plain, marked, rule, span, protectedNode, anchor] = structure;

@@ -5,7 +5,7 @@ import { debugOverlay } from './debug-overlay.js';
 import { execute, interrupted, recordRestore } from '../debug/runner.js';
 import { inspectCache } from '../debug-plan.js';
 import { saveDiagnostic } from '../platform/download.js';
-import { showSettingsDialog } from './settings-controls.js';
+import { showSettingsDialog, trustedClick, confirmSettings } from './settings-controls.js';
 import { settingsHash } from './settings-navigation.js';
 
 const labels = {
@@ -65,6 +65,7 @@ const labels = {
   unlinked: ['無法確認分頁歸屬，請在原任務結束或逾時後重新匯入','无法确认标签页归属，请在原任务结束或超时后重新导入'],
   interfaces: ['呼叫介面','调用接口'],
   expand: ['展開','展开'], collapse: ['收起','收起'],
+  reportNotice: ['報告可能包含作品和章節編號，可關聯閱讀記錄。分享前請核對。','报告可能包含作品和章节编号，可关联阅读记录。分享前请核查。'],
   authorNotice: ['腳本名稱與說明由作者提供，ESJ Helper 無法保證其真實性。','脚本名称与说明由作者提供，ESJ Helper 无法保证其真实性。'],
   verify: ['請核對下方介面，僅執行來源可信且用途明確的腳本。','请核对下方接口，仅运行来源可信且用途明确的脚本。'],
   invalid: ['調試檔案格式無效','调试文件格式无效'],
@@ -138,7 +139,7 @@ export function mountTools(page, main, showRoute, siteReady) {
         <div><strong></strong> <small data-version></small></div>
         <div data-description></div>
       </div>
-      <p><b>${label('authorNotice')}</b></p><p>${label('verify')}</p>
+      <p><b>${label('authorNotice')}</b></p><p>${label('verify')}${label('reportNotice')}</p>
       <button data-fold type="button" aria-controls="esj-interfaces"><span></span><span></span></button>
       <ul id="esj-interfaces"></ul></div>`, 'execute')}
     ${warning('recover', `<p>${label('recover')}</p>`, 'continue')}
@@ -186,23 +187,19 @@ export function mountTools(page, main, showRoute, siteReady) {
   for (const control of tools.querySelectorAll('[data-back]')) {
     control.onclick = () => history.state?.esjTools ? history.back() : location.replace(settingsHash);
   }
-  toggle.onchange = () => {
+  trustedClick(toggle, () => {
     if (toggle.checked) {
       toggle.checked = false;
       showSettingsDialog(prompt);
     } else void switchDiagnostics(false);
-  };
-  prompt.onsubmit = event => {
-    event.preventDefault();
-    if (prompt.open && event.submitter?.value === 'confirm') void switchDiagnostics(true);
-    prompt.close();
-  };
-  save.onclick = () => {
+  });
+  confirmSettings(prompt, () => void switchDiagnostics(true));
+  trustedClick(save, () => {
     const { latest } = diagnosticState();
     if (!latest) return refresh();
     try { saveDiagnostic(latest); }
     catch { find('[data-tool-label=export]').textContent = text('retry'); }
-  };
+  });
 
   function showCache() {
     for (const node of tools.querySelectorAll('[data-cache]')) {
@@ -373,37 +370,17 @@ export function mountTools(page, main, showRoute, siteReady) {
     on.disabled = false;
     render();
   }
-  on.onchange = () => {
+  trustedClick(on, () => {
     on.checked = active;
     if (!active) showSettingsDialog(enable);
     else void setActive(false);
-  };
-  let confirmed;
-  enable.onsubmit = event => {
-    event.preventDefault();
-    if (confirmed === enable && enable.open && event.submitter?.value === 'confirm') void setActive(true);
-    enable.close();
-  };
+  });
+  confirmSettings(enable, () => void setActive(true));
   debug.oncancel = () => reset();
-  for (const dialog of [enable, debug, recovery, finish]) {
-    dialog.querySelector('[value=confirm]').addEventListener('click', event => {
-      if (!event.isTrusted) return event.preventDefault();
-      confirmed = dialog;
-      setTimeout(() => { confirmed = undefined; }, 0);
-    });
-  }
-  debug.onsubmit = event => {
-    event.preventDefault();
-    if (confirmed !== debug || !debug.open || !inputPlan || event.submitter?.value !== 'confirm') return reset();
-    debug.close();
-    void start(inputPlan);
-  };
-  output.onclick = saveDebug;
-  finish.onsubmit = event => {
-    event.preventDefault();
-    if (confirmed === finish && finish.open && event.submitter?.value === 'confirm') saveDebug();
-    finish.close();
-  };
+  debug.onsubmit = event => { event.preventDefault(); reset(); };
+  confirmSettings(debug, () => { if (inputPlan) void start(inputPlan); });
+  trustedClick(output, saveDebug);
+  confirmSettings(finish, saveDebug);
   async function saveRestore(outcome) {
     if (!outcome || !results) return;
     recordRestore(results, outcome.status);
@@ -418,12 +395,9 @@ export function mountTools(page, main, showRoute, siteReady) {
     reset();
   }
   recovery.oncancel = endRecovery;
-  recovery.onsubmit = event => {
-    event.preventDefault();
-    if (confirmed !== recovery || !recovery.open || !inputPlan || event.submitter?.value !== 'confirm') return endRecovery();
-    recovery.close();
-    void start(inputPlan);
-  };
+  recovery.onsubmit = event => { event.preventDefault(); endRecovery(); };
+  confirmSettings(recovery, () => { if (inputPlan) void start(inputPlan); });
+
   async function showWaiting() {
     const controller = resuming;
     if (current !== 'diagnostics' || !controller || !busy) return;

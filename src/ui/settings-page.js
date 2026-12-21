@@ -1,3 +1,4 @@
+import { motionStyles } from './dialog-view.js';
 import { mountTools, toolRoute } from './settings-tools.js';
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { whenDocumentNode } from '../site/startup.js';
@@ -65,6 +66,23 @@ export function mountSettingsPageStyles() {
     #${settingsPageId}[hidden],
     #${settingsPageId} [hidden] { display: none !important; }
 
+    ${motionStyles('#' + settingsPageId + ' ')}
+    @media (prefers-color-scheme: light) {
+      #${settingsPageId} .esj-settings-card { background-color:#fff; }
+    }
+    #${settingsPageId} .esj-fold {
+      width:100%; background:none; color:inherit; font:inherit; border:0; padding:0; text-align:left; cursor:pointer;
+    }
+    #${settingsPageId} .esj-fold > :first-child { min-width:0; }
+    #${settingsPageId} .esj-fold > :last-child { display:flex; align-items:center; flex:none; gap:8px; }
+    #${settingsPageId} [data-mode] { margin:0; line-height:1; white-space:nowrap; }
+    #${settingsPageId} .esj-fold svg { transition:transform 180ms ease; }
+    #${settingsPageId} .esj-fold[aria-expanded=true] svg { transform:rotate(180deg); }
+    #${settingsPageId} .esj-settings-card .esj-motion > div > * { padding-top:12px; }
+    @media (prefers-reduced-motion:reduce) {
+      #${settingsPageId} .esj-motion, #${settingsPageId} .esj-motion[data-expanded],
+      #${settingsPageId} .esj-fold svg { transition:none; }
+    }
     #${settingsPageId} .page-title { margin-bottom: 32px; }
     #${settingsPageId} .esj-settings-panels { max-width: 830px; }
     #${settingsPageId} .esj-settings-card + .esj-settings-card { margin-top: 16px; }

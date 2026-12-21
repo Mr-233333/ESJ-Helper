@@ -123,6 +123,7 @@ export async function verifyStableReading(page, dialog, originals, converter, ru
   const reading = await run('SL04', async () => {
     await dialog.locator('.esj-close').click();
     const prefs = await openSettings(page);
+    await prefs.locator('[aria-controls="esj-reading-panel"]').click();
     await prefs.locator('input[name=readingScope][value=chapter]').check();
     await prefs.locator('input[name=readingMode][value=override]').check();
     await prefs.locator('select[name=readingScript]').selectOption('simplified');

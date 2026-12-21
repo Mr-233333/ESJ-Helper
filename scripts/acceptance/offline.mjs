@@ -53,6 +53,7 @@ async function runOfflineCases(root, check, measurements) {
           const reason = data.details.error?.cause?.message ?? data.details.error?.message;
           throw new Error((reason ?? 'Offline test failed').slice(0, 1100));
         }
+        if (id === 'O12') entry.details = JSON.parse(await readFile(process.env.ESJ_OFFLINE_QUALITY_EPUB + '.j1.json', 'utf8'));
         if (id === 'O29') entry.details = JSON.parse(await readFile(measurements, 'utf8'));
       });
     }

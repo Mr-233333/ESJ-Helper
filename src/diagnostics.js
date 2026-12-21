@@ -53,7 +53,7 @@ export function capabilities() {
 }
 
 export function summary(details, stages) {
-  const first = details.find(d => d.code !== 'glyphFallback');
+  const first = details.find(d => d.code !== 'glyphFallback' && d.outcome !== 'success');
   const slowest = Object.entries(stages).sort((a,b) => b[1] - a[1])[0];
   return {
     first: first && { stage:first.stage, code:first.code, outcome:first.outcome },
@@ -85,6 +85,7 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
   };
   const { details, conversion, activity } = report;
   void nativeBrotli().then(value => { report.capabilities.brotli = value; }).catch(() => {});
+  let fontSlot, fontInfo;
   let stage, since = started, prior, held;
   const running = { peakChapters: 0, peakImages: 0 };
   function wakeTime() {
@@ -181,10 +182,32 @@ function recorder(signal, version, txt, range, preferences, automatic, selected,
           history: d > 1 && Array.isArray(f) ? f.slice(0, 3).map(code => http(code) ? 'HTTP_' + code :
             choice(code, ['OK', 'TIMEOUT', 'NETWORK', 'MISSING', 'IDENTITY'])) : undefined });
         break;
-      case 'font':
-        if (a === 'glyphFallback') report.counts.glyphFallbacks += number(d);
-        detail('font', a, e ? 'fallback' : 'failed', { slot: number(b), resource: resource(c), count: number(d) || undefined, attempts: 1 });
+      case 'fontInfo':
+        if (probes.has(signal) && resource(b) && number(a)) {
+          // Font preparation is serial. Never infer success before attachment finishes.
+          if (fontSlot !== a) { fontSlot = a; fontInfo = new Map(); }
+          fontInfo.set(b, { fontFormat: ['ttf','otf','woff','woff2'].includes(c) ? c : undefined,
+            fontBytes: number(d) || undefined });
+        }
         break;
+      case 'fontReady':
+        if (fontInfo && fontSlot === a) {
+          for (const [name, info] of fontInfo) {
+            if (info.reported) continue;
+            if (details.length < 500) details.push({ stage:'font', slot:a, resource:name, outcome:'success', ...info });
+            else report.dropped++;
+          }
+          fontInfo.clear();
+        }
+        break;
+      case 'font': {
+        if (a === 'glyphFallback') report.counts.glyphFallbacks += number(d);
+        const info = b === fontSlot && fontInfo?.get(c);
+        if (info) info.reported = true;
+        detail('font', a, e ? 'fallback' : 'failed', { slot: number(b), resource: resource(c), count: number(d) || undefined, attempts: 1,
+          fontFormat:info?.fontFormat, fontBytes:info?.fontBytes });
+        break;
+      }
       case 'converterFailed': {
         const name = engine(a);
         const attempts = report.dependencies[name]?.attempts || 0;

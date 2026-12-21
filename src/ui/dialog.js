@@ -69,11 +69,12 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     saveReport.hidden = !currentReport(ticket);
   }
   observeDiagnostics(() => { if (!currentReport(ticket)) bindReport(); });
-  saveReport.onclick = () => {
+  saveReport.addEventListener('click', event => {
+    if (!event.isTrusted) return;
     const json = currentReport(ticket);
     if (!json) return bindReport();
     try { saveDiagnostic(json); } catch { /* Leave the report available for another attempt. */ }
-  };
+  });
   const returnDownload = dialog.querySelector('[data-return-download]');
   const tip = dialog.querySelector('.esj-tip');
   const tips = createDownloadTips(tip, () => locale);
@@ -608,7 +609,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       checkAbort(signal);
       if (probe) probe.convert = convert;
       const originalTitle = titleWasDefault ? titleDraft.trim() : title;
-      const exportBook = { title: convert ? convert(originalTitle) : originalTitle, author: authorInput.value.trim(), language: languageCodes[script] };
+      const exportBook = { source: bookInfo.source, title: convert ? convert(originalTitle) : originalTitle, author: authorInput.value.trim(), language: languageCodes[script] };
       const contentsLanguage = !txt && script === 'original'
         ? Promise.resolve(detected ?? detectRangeScript(range)).then(result => {
           trace(signal, 'detection', result);
@@ -626,9 +627,11 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       }, counts);
       const info = txt
         ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts, deliver: probe?.deliver })
-        : await exportEpub(selection, { ...exportBook, source: bookInfo.source }, convert, setProgress, {
+        : await exportEpub(selection, exportBook, convert, setProgress, {
           contentsLanguage,
           embedContents: preferences.embedContents,
+          appleBooksToc: preferences.appleBooksToc,
+          randomSuffix: preferences.randomSuffix,
           synopsis: preferences.embedSynopsis ? bookInfo.synopsis : null,
           descriptionSource: bookInfo.descriptionSource,
           tags: bookInfo.tags,

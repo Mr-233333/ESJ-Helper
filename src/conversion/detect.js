@@ -1,3 +1,4 @@
+import { chapterAddress, sameChapterResponse } from '../site/chapter-url.js';
 import { pageContext } from '../site/original-page.js';
 import { chapterRead } from '../site/chapter-network.js';
 import { checkAbort, shareRead } from '../platform/abort.js';
@@ -68,8 +69,8 @@ function readSample(pendingSamples, url, runChapterTask, tables, signal, timeout
       if (pendingSamples.get(url) === read) pendingSamples.delete(url);
     };
     read = shareRead(sampleSignal => runChapterTask(() => chapterRead(sampleSignal, () =>
-      readResponse(url, { credentials: 'same-origin', signal: sampleSignal }, timeout, async response => {
-        if (response.status !== 200 || (response.url && response.url !== url)) return null;
+      readResponse(url, { credentials: 'same-origin', mode: 'same-origin', signal: sampleSignal }, timeout, async response => {
+        if (response.status !== 200 || !sameChapterResponse(response, url)) return null;
         return classifyChapterScript(await response.text(), response, tables);
       })), sampleSignal).finally(remove), remove);
     pendingSamples.set(url, read);
@@ -98,10 +99,9 @@ export async function detectOriginalScript(chapters, runChapterTask, signal, slo
   const candidates = new Set();
   let complete = true;
   for (const chapter of chapters) {
-    const url = new URL(chapter.url, location.href);
-    if (url.origin !== location.origin || url.username || url.password) { complete = false; continue; }
-    url.hash = '';
-    candidates.add(url.href);
+    const url = chapterAddress(chapter.url);
+    if (!url) { complete = false; continue; }
+    candidates.add(url);
   }
   const urls = [...candidates];
   if (!urls.length) return 'originalUnknown';
