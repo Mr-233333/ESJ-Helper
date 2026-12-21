@@ -59,6 +59,7 @@ jobs:
       - run: node scripts/release.mjs publish
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_AUTHOR_TOKEN: ${{ secrets.RELEASE_AUTHOR_TOKEN }}
   channels:
     needs: publish
     if: github.actor == 'Mr-233333' && github.triggering_actor == 'Mr-233333'
