@@ -36,12 +36,16 @@ const artifactName = level => level + '-acceptance';
 const gh = (...args) => execFileSync('gh', args, { encoding:'utf8', timeout:60000 }).trim();
 let token;
 
-async function api(path, { method = 'GET', body, optional, raw, archive } = {}) {
-  token ??= process.env.GH_TOKEN || gh('auth', 'token', '--hostname', 'github.com');
-  const url = path === 'graphql' ? path : 'repos/' + repo + '/' + path;
-  let response = await fetch('https://api.github.com/' + url, {
-    method, redirect:'manual', signal:AbortSignal.timeout(30000), body:JSON.stringify(body),
-    headers:{ Authorization:'Bearer ' + token, 'Content-Type':'application/json',
+async function api(path, { method = 'GET', body, optional, raw, archive, author = false } = {}) {
+  const credential = author ? process.env.RELEASE_AUTHOR_TOKEN?.trim()
+    : (token ??= process.env.GH_TOKEN || gh('auth', 'token', '--hostname', 'github.com'));
+  assert(credential, 'Missing RELEASE_AUTHOR_TOKEN');
+  const binary = Buffer.isBuffer(body);
+  const host = binary ? 'uploads.github.com' : 'api.github.com';
+  const url = path === 'graphql' || path === 'user' ? path : 'repos/' + repo + '/' + path;
+  let response = await fetch('https://' + host + '/' + url, {
+    method, redirect:'manual', signal:AbortSignal.timeout(30000), body:binary ? body : JSON.stringify(body),
+    headers:{ Authorization:'Bearer ' + credential, 'Content-Type':binary ? 'application/javascript' : 'application/json',
       Accept:raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' }
   });
   if (optional && response.status === 404) return;
@@ -79,15 +83,13 @@ export function checkProduct(a, from, to) {
   assert.match(source.version, a.level === 'beta' ? /^\d+\.\d+\.\d+-alpha\.\d+$/ : /^\d+\.\d+\.\d+-beta\.\d+$/);
   assert.equal(source.version.split('-')[0], base);
   const fields = from.toString().split(source.version);
-  if (a.level === 'beta') {
-    // The debug compiler also embeds its default helper version.
-    assert.equal(fields.length, 4);
-    assert.match(fields[0], /\/\/ @version[ \t]+$/);
-    assert.match(fields[1], /\bvar [\w$]+="$/);
-    assert.match(fields[2], /^",[\w$]+="https:\/\/update\.sleazyfork\.org\//);
-    assert.match(fields[2], /function [\w$]+\([\w$]+,[\w$]+="$/);
-    assert.match(fields[3], /^"\)\{let [\w$]+=[\w$]+\?\.schemaVersion===1;/);
-  } else assert.equal(fields.length, 3);
+  // The debug compiler also embeds its default helper version.
+  assert.equal(fields.length, 4);
+  assert.match(fields[0], /\/\/ @version[ \t]+$/);
+  assert.match(fields[1], /\bvar [\w$]+="$/);
+  assert.match(fields[2], /^",[\w$]+="https:\/\/update\.sleazyfork\.org\//);
+  assert.match(fields[2], /function [\w$]+\([\w$]+,[\w$]+="$/);
+  assert.match(fields[3], /^"\)\{let [\w$]+=[\w$]+\?\.schemaVersion===1;/);
   assert(Buffer.from(fields.join(a.version)).equals(to), 'Product changed beyond the version fields');
 }
 
@@ -390,15 +392,8 @@ async function local(intent, previous) {
   await dispatch(a, send, console.log, Number(previous));
 }
 
-async function upload(a, bytes) {
-  temp(dir => {
-    const path = join(dir, candidateFile(a.level));
-    writeFileSync(path, bytes);
-    gh('release', 'upload', tag(a), path, '--repo', repo);
-  });
-}
-
 function releaseMatches(r, a, body) {
+  assert(r.author?.login === owner, 'Unexpected Release author');
   assert(r.tag_name === tag(a) && r.target_commitish === a.sha && r.body === body &&
     r.name === 'ESJ Helper ' + tag(a) && r.prerelease === (a.level === 'beta'), 'Conflicting release');
   if (r.assets.length) {
@@ -408,13 +403,15 @@ function releaseMatches(r, a, body) {
   }
   assert(r.draft || r.assets.length === 1);
 }
-export async function publish(a, { bytes, body }, log, request = api, attach = upload) {
+export async function publish(a, { bytes, body }, log, request = api) {
   authorize(a);
   assert.equal(hash(bytes), a.digest);
   assert.equal(bytes.length, a.bytes);
   assert.equal(hash(body), a.notes);
   const stable = a.level === 'stable';
   const name = tag(a);
+  const user = await request('user', { author:true });
+  assert(user.login === owner && user.type === 'User', 'Unexpected RELEASE_AUTHOR_TOKEN identity');
   const matching = (await request('releases?per_page=100')).filter(r => r.tag_name === name);
   let r = matching.length ? single(matching) : undefined;
   const currentTag = async () => (await request('git/ref/tags/' + name, { optional:true }))?.object.sha;
@@ -437,15 +434,16 @@ export async function publish(a, { bytes, body }, log, request = api, attach = u
   }
   await guard();
   if (!r) {
-    r = await request('releases', { method:'POST', body:{ tag_name:name, target_commitish:a.sha,
+    r = await request('releases', { author:true, method:'POST', body:{ tag_name:name, target_commitish:a.sha,
       name:'ESJ Helper ' + name, body, draft:true, prerelease:!stable } });
     releaseMatches(r, a, body);
     assert(r.draft);
     log('草稿已创建');
   }
+  assert(id(r.id));
   const endpoint = 'releases/' + r.id;
   if (!r.assets.length) {
-    await attach(a, bytes);
+    await request(endpoint + '/assets?name=' + candidateFile(a.level), { author:true, method:'POST', body:bytes });
     log('附件已上传');
   }
   r = await request(endpoint);
@@ -460,10 +458,10 @@ export async function publish(a, { bytes, body }, log, request = api, attach = u
   }
   const target = await currentTag();
   assert(!target || target === a.sha);
-  r = await request(endpoint, { method:'PATCH', body:{ draft:false, prerelease:!stable, make_latest:String(stable) } });
+  r = await request(endpoint, { author:true, method:'PATCH', body:{ draft:false, prerelease:!stable, make_latest:String(stable) } });
   assert.equal(r.draft, false);
-  log('已公开', true);
   releaseMatches(r, a, body);
+  log('已公开，发行作者已核对 ' + owner, true);
   assert.equal(await currentTag(), a.sha);
 }
 
@@ -474,6 +472,7 @@ async function channels(a, log) {
   assert.equal(main, stable ? a.main : a.base);
   assert.equal(await ref(tag(a)), a.sha);
   const release = await api('releases/tags/' + tag(a));
+  assert(release.author?.login === owner, 'Unexpected Release author');
   assert(!release.draft && release.prerelease === !stable);
   const asset = single(release.assets);
   assert.equal(asset.name, filename);

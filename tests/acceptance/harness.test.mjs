@@ -273,8 +273,8 @@ const installation = (v, debug) => Buffer.from('// ==UserScript==\n// @version '
 function promotion(level) {
   const stable = level === 'stable';
   const version = stable ? '3.0.0' : '3.0.0-beta.1';
-  const bytes = installation(version, !stable), body = '- 📚 Sample';
-  const from = installation(stable ? '3.0.0-beta.1' : '3.0.0-alpha.10', !stable);
+  const bytes = installation(version, true), body = '- 📚 Sample';
+  const from = installation(stable ? '3.0.0-beta.1' : '3.0.0-alpha.10', true);
   const a = { level, intent:stable ? 'Beta 人工验收通过，晋升 Stable' : 'Alpha 人工验收通过，晋升 Beta',
     version, latest:'v2.7.1', run:42, sourceRun:41, sha:git.sha, source:'2'.repeat(40), base:'3'.repeat(40),
     trust:'4'.repeat(40), digest:sha256(bytes), bytes:bytes.length, sourceDigest:sha256(from), notes:sha256(body) };
@@ -309,12 +309,10 @@ for (const level of ['beta','stable']) {
     await assert.rejects(dispatch({ ...a, intent:'测试通过' }, send, () => {}));
     assert.equal(calls.length, 2);
     checkProduct(a, from, bytes);
-    if (level === 'beta') {
-      for (const alter of [s => s.replace('schemaVersion','other'), s => s + s, s => s.split('function')[0]]) {
-        const input = Buffer.from(alter(from.toString()));
-        const output = Buffer.from(alter(bytes.toString()));
-        assert.throws(() => checkProduct({ ...a, sourceDigest:sha256(input), digest:sha256(output), bytes:output.length }, input, output));
-      }
+    for (const alter of [s => s.replace('schemaVersion','other'), s => s + s, s => s.split('function')[0]]) {
+      const input = Buffer.from(alter(from.toString()));
+      const output = Buffer.from(alter(bytes.toString()));
+      assert.throws(() => checkProduct({ ...a, sourceDigest:sha256(input), digest:sha256(output), bytes:output.length }, input, output));
     }
     const changed = Buffer.concat([bytes, Buffer.from('change')]);
     assert.throws(() => checkProduct({ ...a, digest:sha256(changed), bytes:changed.length }, from, changed));
@@ -334,13 +332,21 @@ for (const level of ['beta','stable']) {
     let draft, tag, uploads = 0, attempts = 0, published = 0, advances = 0;
     const heads = { main:a.base, dev:a.sha, 'ci-auth':a.trust };
     const request = async (path, options = {}) => {
+      assert.equal(!!options.author, path === 'user' || (path.startsWith('releases') && !!options.method));
+      if (path === 'user') return { login:'Mr-233333', type:'User' };
       if (path === 'releases?per_page=100') return draft ? [draft] : [];
       if (path.startsWith('git/ref/tags/')) return tag;
       if (path.startsWith('git/ref/heads/')) return { object:{ sha:heads[path.split('/').pop()] } };
       if (path === 'releases/latest') return { tag_name:a.latest };
       if (path === 'releases') {
         assert(!draft);
-        return draft = { ...options.body, id:77, assets:[] };
+        return draft = { ...options.body, id:77, author:{ login:'Mr-233333' }, assets:[] };
+      }
+      if (path === 'releases/77/assets?name=' + report.candidate.file) {
+        assert.equal(options.method, 'POST');
+        assert.deepEqual(options.body, bytes);
+        uploads++;
+        return draft.assets.push({ name:report.candidate.file, size:bytes.length, digest:'sha256:' + a.digest, state:'uploaded' });
       }
       if (path === 'git/refs/heads/main') {
         assert.equal(level,'stable');
@@ -358,20 +364,43 @@ for (const level of ['beta','stable']) {
       }
       return draft;
     };
-    const attach = async () => {
-      uploads++;
-      draft.assets.push({ name:report.candidate.file, size:bytes.length, digest:'sha256:' + a.digest, state:'uploaded' });
-    };
-    const run = () => publish(a, { bytes, body }, () => {}, request, attach);
+    const run = () => publish(a, { bytes, body }, () => {}, request);
     await assert.rejects(run(), /simulated interruption/);
+    draft.author.login = 'github-actions[bot]';
+    await assert.rejects(run(), /Release author/);
+    draft.author.login = 'Mr-233333';
     draft.assets[0].digest = 'sha256:' + candidateSha;
     await assert.rejects(run(), /conflict/);
     draft.assets[0].digest = 'sha256:' + a.digest;
-    await run();
+    await assert.rejects(publish(a, { bytes, body }, () => {}, async (path, options) => {
+      const result = await request(path, options);
+      return path === 'releases/77' && options?.method === 'PATCH' ? { ...result, author:null } : result;
+    }), /Release author/);
     await run();
     assert.deepEqual([uploads, published, advances], [1,1,level === 'stable' ? 1 : 0]);
   });
 }
+
+test('Release stops before writing when author credentials are missing or belong to another user', async t => {
+  const { a, bytes, body } = promotion('stable');
+  const saved = process.env.RELEASE_AUTHOR_TOKEN;
+  t.after(() => {
+    if (saved === undefined) delete process.env.RELEASE_AUTHOR_TOKEN;
+    else process.env.RELEASE_AUTHOR_TOKEN = saved;
+  });
+  const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.github.com/user');
+    assert.equal(options.headers.Authorization, 'Bearer sample');
+    return Response.json({ type:'User', login:'other' });
+  });
+  const run = () => publish(a, { bytes, body }, () => {});
+  delete process.env.RELEASE_AUTHOR_TOKEN;
+  await assert.rejects(run(), /Missing RELEASE_AUTHOR_TOKEN/);
+  assert.equal(request.mock.callCount(), 0);
+  process.env.RELEASE_AUTHOR_TOKEN = 'sample';
+  await assert.rejects(run(), /identity/);
+  assert.equal(request.mock.callCount(), 1);
+});
 
 test('Release rejects drills, mismatched runs and missing or unbound AUTH results', async () => {
   const { a } = promotion('stable');

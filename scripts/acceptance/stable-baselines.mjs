@@ -1,14 +1,14 @@
 // Public releases used by the Stable qualification. Update these pins when the
 // release base advances, along with its maintenance approval and CI evidence.
 export const previousStable = {
-  version: '2.7.0',
-  sha256: '040aded738cc62b16b19f9394820f87894241f22aa46710aebba63aa88d003fe',
+  version: '2.7.1',
+  sha256: 'be4d367b7c43bddb19ee575dd0a03c51610213136edb3a05897a3cb5af6d58e8',
 };
 export const acceptedBeta = {
-  version: '2.7.1-beta.1',
-  commit: '1366bc003b258817e009046ae4ad6a2853d601a8',
-  sha256: '8f2b1e6180a9907c9d322a7689c7c42b0db12d1cba701b775e07d1088e480144',
-  run: 49542477453,
+  version: '2.7.2-beta.1',
+  commit: '7d1b3ef9b6ce1c487ebfa6e7c3e3185a34a1b98a',
+  sha256: '792d9968e884f8a323c5b69a826e84c9b3c64c7cc11aefd339c043f608977475',
+  run: 50696316707,
 };
 // Rehearsals can build before the next public Beta is pinned. SP03 must still fail closed.
-export const stableVersion = '2.7.1';
+export const stableVersion = '2.7.2';

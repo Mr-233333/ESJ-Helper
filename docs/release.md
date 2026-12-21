@@ -4,8 +4,8 @@
 
 | 渠道 | 当前入口 |
 | --- | --- |
-| 正式版 | `2.7.1`，由 [GitHub 最新正式发行](https://github.com/Mr-233333/ESJ-Helper/releases/latest)与 [Sleazy Fork](https://sleazyfork.org/scripts/606727)分发。 |
-| Beta | `2.7.2-beta.1`（通过门禁并公开后可用），[GitHub 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.2-beta.1) · [安装脚本](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.7.2-beta.1/ESJ-Helper.beta.user.js)。 |
+| 正式版 | `2.7.2`，由 [GitHub 最新正式发行](https://github.com/Mr-233333/ESJ-Helper/releases/latest)与 [Sleazy Fork](https://sleazyfork.org/scripts/606727)分发。 |
+| Beta | `2.7.2-beta.1`，[GitHub 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.2-beta.1) · [安装脚本](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.7.2-beta.1/ESJ-Helper.beta.user.js)。 |
 | Alpha | 内部测试 `2.7.2-alpha.10`，[从 dev 获取 Alpha 候选脚本](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js)。 |
 
 更新本表时，以 GitHub 已发布的标签及文件为准。正式版关注 [main 的脚本元数据](https://github.com/Mr-233333/ESJ-Helper/blob/main/src/userscript-header.txt)，开发分支的正式构建声明可能仍来自该分支的基准。脚本内「检查更新」使用 [updates.js](../src/updates.js) 查询 Sleazy Fork 正式版元数据。Beta 由 GitHub 的预发布附件分发。
@@ -36,14 +36,14 @@ node scripts/release.mjs 'Alpha 人工验收通过，晋升 Beta'
 node scripts/release.mjs 'Beta 人工验收通过，晋升 Stable'
 ```
 
-[调度脚本](../scripts/release.mjs)对 Beta 核对脚本头、运行时、调试协议三处版本值，对 Stable 沿用两处版本校验。替换版本后安装脚本须逐字节一致。Stable 先从固定的 main 父提交准备独立的签名提交，分支 `promotion/v版本-候选前缀` 仅承载待快进的文件。对照允许同步的文件树，不把 dev 工作流和发布工具带入 main。签名、父提交或树不符即停止。
+[调度脚本](../scripts/release.mjs)对 Beta 和 Stable 均核对脚本头、运行时、调试协议三处版本值。替换版本后安装脚本须逐字节一致。Stable 先从固定的 main 父提交准备独立的签名提交，分支 `promotion/v版本-候选前缀` 仅承载待快进的文件。对照允许同步的文件树，不把 dev 工作流和发布工具带入 main。签名、父提交或树不符即停止。
 
 命令以维护者身份从 dev 运行 `beta-acceptance.yml`（`candidate=beta`）或 `stable-acceptance.yml`（`auth_drill=false`）。从调度响应取得精确运行 ID，随授权记录直接提交给 main 的 `release.yml`。提交后返回两条运行链接，标记为「已提交」。只有公开发行和渠道检查均完成后才能报告发布成功。
 
 ## 轻量化发布
 
 - `gate` 低频等候指定首轮验收。验收报告从该运行的唯一汇总附件取得。核对签名、源与目标版本、分支、工作流摘要、调用者、安装包大小与 SHA-256、必测清单、可信 AUTH 子运行和完成作业。Stable 复用[正式准入检查](../scripts/acceptance/stable-release.mjs)。维护者的条件授权单独记录在发布事件及 Summary，保留自动验收原有的人工状态字段。演练和无授权验收均无法放行。
-- `publish` 是唯一上传入口。Actions 从精确签名提交读取安装脚本和说明，创建或复用匹配草稿。仅当附件缺失时上传。核对名称、状态、大小及摘要，冲突立即停止。Beta 设为 Pre-release 且不更新 Latest。Stable 仅允许 main 从指定父提交非强制快进至已核验的独立签名提交，随后公开并设为 Latest。两类标签都指向受验 dev 候选。
+- `publish` 是唯一上传入口。写入前核对 [发行令牌](ci.md#常驻发布入口) 属于 `Mr-233333`。新建或复用草稿、公开发行和渠道复核均检查作者。令牌缺失、身份不符或写入失败立即停止，禁止改用机器人发布。Actions 从精确签名提交读取安装脚本和说明，创建或复用匹配草稿。仅当附件缺失时上传。核对名称、状态、大小及摘要，冲突立即停止。Beta 设为 Pre-release 且不更新 Latest。Stable 仅允许 main 从指定父提交非强制快进至已核验的独立签名提交，随后公开并设为 Latest。两类标签都指向受验 dev 候选。
 - 同一授权复用原提交、原验收和已核对的草稿或公开记录。若仅第二次调度失败，先核对是否已经创建对应发布运行。确认未创建时，在原命令末尾追加已返回的验收运行 ID，复用同一验收。禁止推测运行编号。
 - 失败先读 Summary，核查失败阶段、已执行操作和公开状态。仅对可恢复的问题重跑原发布工作流的失败作业。若验收失败、凭证阻塞、验收附件过期或身份不一致，先查清原因，不能改写报告、覆盖附件或绕开门禁。若 main 已快进而发行仍为草稿，核对其 SHA 后续跑，禁止回退或强推。
 

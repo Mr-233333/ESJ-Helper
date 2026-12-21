@@ -22,8 +22,9 @@ gh workflow run stable-acceptance.yml --ref dev -f online_platform=github
 
 [Conditional release](../.github/workflows/release.yml) 仅接受 `Mr-233333` 对 `main` 的主动调度。首次使用前须另获 main 注册授权。从已审阅提交同步 `.github/workflows/release.yml`、`scripts/release.mjs` 和 `scripts/acceptance/stable-release.mjs`，核对 main 的验收契约和用例清单与 dev 一致。使用有工作流写入权的维护者身份签名注册。仅 dev 有文件时入口不可用。注册后不做真实发布演练。
 
-- 调度端使用维护者的 GitHub CLI 登录，需要读取仓库与验收、创建签名提交和分支、调度 Actions 的权限。源验收仍由维护者发起，继续使用原可信流程。不得把个人凭据放入发布工作流。
-- 发布端仅检出触发该次运行的 main 提交，不保留检出凭据，不执行候选代码。只读作业使用 `contents: read`、`actions: read`。仅 `publish` 需要 `contents: write` 以上传附件、公开发行及非强制快进 main。仓库规则须允许预期的发版操作，权限受限时停止。保留 `ESJ_AUTH_TRUSTED_SHA`、可信分支、环境和工作流摘要约束，发布端不读取登录 Secret。
+- 调度端使用维护者的 GitHub CLI 登录，需要读取仓库与验收、创建签名提交和分支、调度 Actions 的权限。源验收仍由维护者发起，继续使用原可信流程。调度凭据不传给工作流。
+- 发布端仅检出触发该次运行的 main 提交，不保留检出凭据，不执行候选代码。只读作业使用 `contents: read`、`actions: read`。仅 `publish` 需要 `contents: write` 以读取草稿及非强制快进 main。仓库规则须允许预期的发版操作，权限受限时停止。保留 `ESJ_AUTH_TRUSTED_SHA`、可信分支、环境和工作流摘要约束，发布端不读取登录 Secret。
+- 仅 `publish` 的发布命令注入仓库 Secret `RELEASE_AUTHOR_TOKEN`。建议使用仅限本仓库、具有 Contents 读写权限的细粒度 PAT。仅用它核对 `GET /user`、创建草稿、上传附件和公开发行。其余 Actions 请求沿用 `GITHUB_TOKEN`。PAT 产生的发行和标签事件不会匹配现有工作流，发布只接受手动调度。
 - 发布运行串行。`gate` 每分钟核对指定源运行，最多等待约 55 分钟。失败先查看对应的 [Actions 运行](https://github.com/Mr-233333/ESJ-Helper/actions) 和[恢复办法](release.md#轻量化发布)。O96 使用合成报告和模拟 API 检查放行、拒绝、草稿续跑和防重复发布。
 
 ### 受保护的自动验收

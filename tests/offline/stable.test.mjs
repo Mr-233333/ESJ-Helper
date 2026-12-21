@@ -99,7 +99,7 @@ test('SP03 ' + stableOfflineCases.SP03, () => {
   assert.equal(metadata(stable).version?.[0], stableVersion);
   function normalize(script, version) {
     const parts = script.split(version);
-    assert.equal(parts.length, 3, 'Expected exactly two version fields');
+    assert.equal(parts.length, 4, 'Expected header, runtime and debug protocol versions');
     return parts.join('<release-version>');
   }
   assert(normalize(stable, stableVersion) === normalize(beta, acceptedBeta.version),

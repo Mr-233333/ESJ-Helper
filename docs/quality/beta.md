@@ -69,4 +69,6 @@ Playwright 的 Linux Chromium/WebKit 覆盖浏览器引擎。Safari Userscripts�
 
 ## 历史证据
 
+[2.7.2-beta.1 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.2-beta.1) · [完整验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/50696316707) · [发布与渠道核对](https://github.com/Mr-233333/ESJ-Helper/actions/runs/50696318592)
+
 [2.7.1-beta.1 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.1-beta.1) · [完整验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49542477453) · [登录验收](https://github.com/Mr-233333/ESJ-Helper/actions/runs/49543343331)

@@ -6,7 +6,7 @@ Stable 是正式发布前的自动化验收。它继承 [Alpha](alpha.md) 与 [B
 
 Stable 各 Job 使用 `ESJ_ACCEPTANCE_CANDIDATE=stable`。验收从同一 `dev` 提交复制源码到临时目录，写入[已验收 Beta](../../scripts/acceptance/stable-baselines.mjs)对应的正式版本，再执行现有 `npm run build` 生成 `ESJ-Helper.user.js` 与版本徽章。验收构建在临时目录进行，发布以通过验收的正式脚本与徽章的 SHA-256 为准。验收汇总核对实际注入文件、正式候选版本、提交、SHA-256 和执行平台。
 
-2.7.1 的 SP02 升级基准为 [v2.7.0](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.0)。SP03 已在[基准清单](../../scripts/acceptance/stable-baselines.mjs)固定 [2.7.1-beta.1 发布记录](beta.md#历史证据)中的提交、运行与摘要。
+2.7.2 的 SP02 升级基准为 [v2.7.1](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.1)。SP03 已在[基准清单](../../scripts/acceptance/stable-baselines.mjs)固定 [2.7.2-beta.1 发布记录](beta.md#历史证据)中的提交、运行与摘要。
 
 ## 独立授权样本
 

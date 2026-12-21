@@ -12,7 +12,7 @@
     <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 檢視原始碼"></a>
   </p>
   <p class="hero-meta">
-    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#271"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.7.1" width="105" alt="版本 2.7.1"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#272"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.7.2" width="105" alt="版本 2.7.2"></a>
     <a href="https://sleazyfork.org/zh-TW/scripts/606727/stats"><img src="assets/badges/installs.png" width="85" alt="Sleazy Fork 累計安裝量快照，點選查看即時統計"></a>
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="assets/badges/license.png" width="172" alt="查看專案與第三方授權"></a>
   </p>
@@ -130,7 +130,7 @@
 </p>
 <p align="center">
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/50598290405"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
-  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49542477453"><img src="assets/badges/beta.png" width="82" alt="Beta · PASS"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/50696316707"><img src="assets/badges/beta.png" width="82" alt="Beta · PASS"></a>
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49729557553"><img src="assets/badges/stable.png" width="97" alt="Stable · PASS"></a>
 </p>
 
@@ -141,8 +141,6 @@ ESJ Helper 採用 Alpha、Beta 和 Stable 分階段驗收，透過多環境自�
 ## 🌐 隱私與網路
 
 ESJ Helper 內建 OpenCC 轉換引擎，閒置時可從 PyPI 或鏡像下載並驗證詞庫。各站點分別快取資料，簡轉繁可重複使用已解壓縮的詞庫。瀏覽器缺少原生 Brotli 支援時，腳本還會下載標準字典。「更多設定 → 快取管理」唯讀查看目前網站的資源狀態。
-
-以下診斷與調試功能可在 [2.7.2-beta.1](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.2-beta.1) 發布後試用。
 
 [匯出診斷](docs/diagnostics.md)預設關閉。在「更多設定 → 診斷與調試」確認啟用後，從下一次 TXT 或 EPUB 匯出開始記錄。結果頁可直接儲存本次 JSON。設定頁可匯出最近一份報告，腳本管理器私有儲存可用時保留 24 小時，否則僅本頁有效。關閉診斷會清除記錄。報告不會自動上傳，分享前請檢查。
 
