@@ -135,7 +135,7 @@ test('O04 The timer uses elapsed monotonic time, preserves the final value and r
 test('O05 Legacy local settings migrate once and shared values win across mirrors', async t => {
   const key = 'esj-helper-preferences';
   const local = new Map([[key, JSON.stringify({ readingMode: 'override', readingScript: 'traditional',
-    embedTags: false, compressEpub: false, chapterConcurrency: 5, imageConcurrency: 2, hideComments: true })]]);
+    embedTags: false, compressEpub: false, chapterConcurrency: 5, imageConcurrency: 2, hideComments: true, hideSocialIcons: true })]]);
   let shared, writes = 0;
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -153,18 +153,29 @@ test('O05 Legacy local settings migrate once and shared values win across mirror
     else delete globalThis.localStorage;
   });
   const { defaultPreferences, readPreferences, savePreferences, readEarlyStylePreferences } = await import('../../src/preferences.js');
-  const migrated = { ...defaultPreferences, readingScope: 'chapter', readingMode: 'override', readingScript: 'traditional', hideComments: true };
+  const migrated = { ...defaultPreferences, readingScope: 'chapter', readingMode: 'override', readingScript: 'traditional', hideComments: true, hideSocialIcons: true };
   assert.deepEqual(await readPreferences(), migrated);
   assert.deepEqual(JSON.parse(shared), migrated);
   assert.equal(readEarlyStylePreferences().hideComments, true);
+  assert.equal(readEarlyStylePreferences().blockAds, false);
+  // Older cached preferences must keep the other switches.
+  local.set('esj-helper-early-styles', JSON.stringify({ hideComments: true, hideSocialIcons: false, expiresAt: Date.now() + 10000 }));
+  assert.equal(readEarlyStylePreferences().hideComments, true);
+  assert.equal(readEarlyStylePreferences().blockAds, false);
   local.clear();
   local.set(key, JSON.stringify({ embedTags: false, readingScript: 'simplified' }));
   assert.deepEqual(await readPreferences(), migrated);
   assert.equal(writes, 1);
+  shared = JSON.stringify({ ...migrated, blockAds: 'true' });
+  assert.deepEqual(await readPreferences(), migrated);
+  assert.equal(await savePreferences({ ...defaultPreferences, blockAds: true }), 'shared');
+  assert.equal(readEarlyStylePreferences().blockAds, true);
+  assert.equal((await readPreferences()).blockAds, true);
   assert.equal(await savePreferences(defaultPreferences), 'shared');
   assert.deepEqual(JSON.parse(shared), defaultPreferences);
   assert.deepEqual(await readPreferences(), defaultPreferences);
   assert.equal(readEarlyStylePreferences().hideComments, false);
+  assert.equal(readEarlyStylePreferences().blockAds, false);
 });
 
 test('O55 Image body limits fall back once to serial validated byte ranges', async t => {

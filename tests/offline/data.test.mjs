@@ -16,13 +16,38 @@ before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
 test('O42 Four equal separators, bilingual settings and hidden export preferences retain values', async t => {
-  const { page } = await fixturePage(t, browser, { candidate: true });
+  const detail = await readFile(new URL('./fixtures/detail.html', import.meta.url), 'utf8');
+  const adFixture = `
+    <style>.m-b-15 { margin-bottom: 15px; } .m-b-20 { margin-bottom: 20px; }</style>
+    <div id="ad-google-parent" class="m-b-15"><ins id="ad-google" class="adsbygoogle" data-ad-status="unfill-optimized" style="display:block;height:250px"></ins><script>window.fixtureAdInit = true;</script></div>
+    <div id="ad-scupio-parent" class="text-center m-b-20"><ins id="ad-scupio" class="scupioadslot" style="display:block;height:250px"></ins></div>
+    <div id="ad-mixed" class="text-center m-b-15"><ins class="adsbygoogle"></ins><a id="ad-legitimate" href="#book">Normal link</a></div>
+    <div id="ad-text" class="top-ad m-b-15">Normal text<ins class="adsbygoogle"></ins></div>
+    <div id="ad-unknown" class="text-center m-b-15 unknown"><ins class="scupioadslot"></ins></div>
+    <div class="forum-content"><p>Normal chapter</p></div><div class="comments-section">Comment</div>
+    <iframe id="ad-fallback" src="https://img.scupio.com/fixture.html"></iframe>
+    <iframe id="ad-lookalike" src="https://img.scupio.com.example.invalid/fixture.html"></iframe>
+  `;
+  const { page, requests } = await fixturePage(t, browser, { candidate: true, respond: async (route, url) => {
+    if (url.origin === origin && url.pathname === bookPath) {
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: detail.replace('<section id="book">', '<section id="book">' + adFixture) });
+      return true;
+    }
+    if (['img.scupio.com','img.scupio.com.example.invalid'].includes(url.hostname)) {
+      await route.fulfill({ contentType: 'text/html', body: '<p>Fixture</p>' });
+      return true;
+    }
+    return false;
+  } });
   await page.goto(origin + bookPath + settingsHash);
   const root = page.locator('#esj-helper-settings-page');
   const group = root.locator('[data-option-group]');
   const fold = name => root.locator('[aria-controls=esj-' + name + '-panel]');
   const apple = root.locator('[name=appleBooksToc]');
   const suffix = root.locator('[name=randomSuffix]');
+  const blockAds = root.locator('[name=blockAds]');
+  const adStyle = (selector, property) => page.locator(selector).evaluate((el, name) => getComputedStyle(el)[name], property);
+  const adClass = () => page.locator('html').evaluate(el => el.classList.contains('esj-block-ads'));
   // Model the site's inherited customizer color and the profile's later chat.css.
   const siteStyles = () => page.addStyleTag({ content: `
     .offcanvas-wrapper { color: black; }
@@ -69,7 +94,7 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
       }
       check(document.documentElement.scrollWidth <= innerWidth, 'page overflow');
       if (view === 'main') {
-        check(visible('.esj-embed-row').length === (expanded ? 6 : 4), 'switch rows');
+        check(visible('.esj-embed-row').length === (expanded ? 7 : 2), 'switch rows');
         check(visible('#esj-network-preferences select').length === 2, 'network');
         const version = visible('[data-label=installed] + strong')[0];
         const box = version.parentElement;
@@ -134,7 +159,44 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
     }), true);
   };
   await hidden();
-  assert.equal(await root.locator('.esj-fold[aria-expanded=false]').count(),3);
+  assert.equal(await root.locator('.esj-fold[aria-expanded=false]').count(),4);
+  assert(!await blockAds.isChecked() && !await adClass());
+  assert(await blockAds.evaluate(el => { el.focus(); return !el.matches(':focus') && !!el.closest('[inert]'); }));
+  assert.equal(await adStyle('#ad-google', 'display'), 'block');
+  await fold('blocking').press('Enter');
+  const comments = root.locator('[name=hideComments]');
+  const social = root.locator('[name=hideSocialIcons]');
+  await comments.check();
+  assert(!await social.isChecked() && !await adClass());
+  await social.check();
+  await comments.uncheck();
+  assert(await social.isChecked() && !await adClass());
+  await blockAds.check();
+  assert(await adClass());
+  // Leave the settings route so its own stylesheet is not hiding the book.
+  await page.evaluate(() => { location.hash = ''; });
+  await root.waitFor({ state:'hidden' });
+  for (const slot of ['#ad-google', '#ad-scupio', '#ad-fallback']) assert.equal(await adStyle(slot, 'display'), 'none');
+  assert.notEqual(await adStyle('#ad-lookalike', 'display'), 'none');
+  assert.equal(await adStyle('#ad-google-parent', 'marginBottom'), '0px');
+  for (const parent of ['#ad-mixed', '#ad-text', '#ad-unknown']) assert.equal(await adStyle(parent, 'marginBottom'), '15px');
+  for (const el of ['#ad-legitimate', '.forum-content p', '.comments-section']) assert(await page.locator(el).isVisible());
+  assert.equal(await adStyle('#ad-scupio-parent', 'marginBottom'), '0px');
+  await page.locator('#ad-scupio-parent').evaluate(parent => parent.append('Ordinary content'));
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#ad-scupio-parent')).marginBottom === '20px');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('google-anno-skip') && window.fixtureAdInit), true);
+  await page.evaluate(() => document.querySelector('#ad-mixed').insertAdjacentHTML('beforeend', '<ins id="late-ad" class="adsbygoogle"></ins>'));
+  assert.equal(await adStyle('#late-ad', 'display'), 'none');
+  await page.evaluate(hash => { location.hash = hash; }, settingsHash);
+  await blockAds.uncheck();
+  assert.equal(await adStyle('#late-ad', 'display'), 'inline');
+  assert(!await page.evaluate(() => document.body.classList.contains('google-anno-skip')));
+  await page.evaluate(() => document.body.classList.add('google-anno-skip'));
+  await blockAds.check();
+  await blockAds.uncheck();
+  assert(await page.evaluate(() => document.body.classList.contains('google-anno-skip')));
+  await blockAds.check();
+  await fold('blocking').click();
   assert(await apple.evaluate(el => { el.focus(); return !el.matches(':focus') && !!el.closest('[inert]'); }));
   await fold('apple').press('Enter');
   assert(!await apple.isChecked() && !await suffix.isChecked());
@@ -157,6 +219,12 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
   await hidden();
   await page.emulateMedia({ reducedMotion:'reduce' });
   await fold('apple').click();
+  await fold('blocking').click();
+  assert(await blockAds.isChecked() && await adClass());
+  assert.equal(await adStyle('#ad-google', 'display'), 'none');
+  assert(await social.isChecked() && !await comments.isChecked());
+  assert(await page.evaluate(() => window.fixtureAdInit && document.body.classList.contains('google-anno-skip')));
+  assert((requests.get('https://img.scupio.com/fixture.html') ?? 0) >= 2);
   assert(await apple.isChecked() && await suffix.isChecked());
   assert.equal(await root.locator('#esj-apple-panel').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
   await fold('export').click();
@@ -199,6 +267,10 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
     await root.getByText(label, { exact: true }).waitFor();
     assert.equal(await root.locator('[data-label=optimizeMode]').textContent(), option);
     assert.equal(await root.locator('[data-label=exportPreferences]').textContent(), pref);
+    const simplified = option === '压缩字体';
+    assert.equal(await fold('blocking').locator('strong').textContent(), simplified ? '屏蔽设置' : '隱藏設定');
+    assert.equal(await root.locator('[data-label=blockAdsHint]').textContent(), simplified ?
+      '隐藏已知广告，不拦截广告请求或追踪' : '隱藏已知廣告，不攔截廣告請求或追蹤');
     assert.equal(await root.locator('#esj-updates-heading').textContent(), '更多');
     for (const width of [320, 768, 384]) {
       await page.setViewportSize({ width, height:780 });
@@ -229,6 +301,11 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
   await root.locator('[data-reset-preferences]').click();
   await reset.press('Enter');
   assert(!await apple.isChecked() && !await suffix.isChecked());
+  assert(!await blockAds.isChecked() && !await adClass() && !await social.isChecked());
+  assert.equal(await page.locator('.esj-pure-ad-wrapper').count(), 0);
+  assert.equal(await adStyle('#ad-google', 'display'), 'block');
+  assert.equal(await adStyle('#ad-google-parent', 'marginBottom'), '15px');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('google-anno-skip')), false);
   await hidden();
   assert.equal(await reading.isVisible(), false);
   assert.equal(await modes.isVisible(), false);

@@ -21,6 +21,7 @@ export const defaultPreferences = Object.freeze({
   idioms: false,
   hideComments: false,
   hideSocialIcons: false,
+  blockAds: false,
   readingScope: 'default',
   readingMode: 'auto',
   readingScript: 'simplified',
@@ -65,6 +66,7 @@ function parsePreferences(value) {
       idioms: data.idioms === true,
       hideComments: data.hideComments === true,
       hideSocialIcons: data.hideSocialIcons === true,
+      blockAds: data.blockAds === true,
       readingScope: legacyReading ? 'chapter' : ['chapter', 'site'].includes(data.readingScope) ? data.readingScope : defaultPreferences.readingScope,
       readingMode: data.readingMode === 'override' ? 'override' : 'auto',
       readingScript: ['simplified', 'traditional'].includes(data.readingScript) ? data.readingScript : defaultPreferences.readingScript,
@@ -80,7 +82,11 @@ function readLocalPreferences() {
 }
 
 function earlyStyles(preferences) {
-  return { hideComments: preferences.hideComments, hideSocialIcons: preferences.hideSocialIcons };
+  return {
+    hideComments: preferences.hideComments,
+    hideSocialIcons: preferences.hideSocialIcons,
+    blockAds: preferences.blockAds === true,
+  };
 }
 
 export function readEarlyStylePreferences() {
@@ -89,6 +95,7 @@ export function readEarlyStylePreferences() {
     const cached = JSON.parse(localStorage.getItem(earlyStyleKey));
     const now = Date.now();
     if (typeof cached?.hideComments === 'boolean' && typeof cached.hideSocialIcons === 'boolean' &&
+        (cached.blockAds === undefined || typeof cached.blockAds === 'boolean') &&
         Number.isFinite(cached.expiresAt) && cached.expiresAt > now && cached.expiresAt <= now + earlyStyleMaxAge) {
       return { ...earlyStyles(cached), expiresAt: cached.expiresAt };
     }
@@ -99,7 +106,7 @@ export function readEarlyStylePreferences() {
 function cacheEarlyStyles(preferences) {
   if (!sharedStorage) return;
   try {
-    if (preferences?.hideComments || preferences?.hideSocialIcons) {
+    if (preferences?.hideComments || preferences?.hideSocialIcons || preferences?.blockAds) {
       localStorage.setItem(earlyStyleKey, JSON.stringify({ ...earlyStyles(preferences), expiresAt: Date.now() + earlyStyleMaxAge }));
     } else {
       localStorage.removeItem(earlyStyleKey);

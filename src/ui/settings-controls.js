@@ -72,6 +72,10 @@ const labels = {
   hideCommentsHint: ['隱藏小說詳情頁與章節頁的留言和回應', '隐藏小说详情页和章节页的评论及回复'],
   hideSocialIcons: ['隱藏社群圖示', '屏蔽社群图标'],
   hideSocialIconsHint: ['隱藏網站頂欄的 Discord 與 QQ 入口', '隐藏网站顶栏的 Discord 和 QQ 入口'],
+  blockingSettings: ['隱藏設定', '屏蔽设置'],
+  blockingHint: ['留言區、社群圖示與廣告', '评论区、社群图标和广告'],
+  blockAds: ['隱藏廣告', '屏蔽广告'],
+  blockAdsHint: ['隱藏已知廣告，不攔截廣告請求或追蹤', '隐藏已知广告，不拦截广告请求或追踪'],
   readingLanguage: ['閱讀語言', '阅读语言'],
   readingAutoHint: ['辨識章節原文的簡繁，與閱讀語言不同時用 OpenCC 轉換', '识别章节原文的简繁，与阅读语言不同时用 OpenCC 转换'],
   readingOverrideHint: ['用 OpenCC 將每章正文轉為下方設定的語言', '用 OpenCC 将每章正文转为下方设置的语言'],
@@ -188,15 +192,23 @@ export function mountSettingsControls(container, updates) {
       <div class="card-body">
         <form id="esj-reading-preferences">
           <fieldset data-preference-fields disabled>
-            <div class="esj-setting-options esj-embed-options">
-              <label class="esj-setting-row esj-embed-row">
-                <span><strong data-label="hideComments"></strong><small data-label="hideCommentsHint"></small></span>
-                <input name="hideComments" class="esj-setting-switch" type="checkbox" role="switch">
-              </label>
-              <label class="esj-setting-row esj-embed-row">
-                <span><strong data-label="hideSocialIcons"></strong><small data-label="hideSocialIconsHint"></small></span>
-                <input name="hideSocialIcons" class="esj-setting-switch" type="checkbox" role="switch">
-              </label>
+            <div class="esj-embed-options">
+              ${fold('blocking', 'blockingSettings', 'blockingHint', false)}
+                <div class="esj-setting-options">
+                  <label class="esj-setting-row esj-embed-row">
+                    <span><strong data-label="hideComments"></strong><small data-label="hideCommentsHint"></small></span>
+                    <input name="hideComments" class="esj-setting-switch" type="checkbox" role="switch">
+                  </label>
+                  <label class="esj-setting-row esj-embed-row">
+                    <span><strong data-label="hideSocialIcons"></strong><small data-label="hideSocialIconsHint"></small></span>
+                    <input name="hideSocialIcons" class="esj-setting-switch" type="checkbox" role="switch">
+                  </label>
+                  <label class="esj-setting-row esj-embed-row">
+                    <span><strong data-label="blockAds"></strong><small data-label="blockAdsHint"></small></span>
+                    <input name="blockAds" class="esj-setting-switch" type="checkbox" role="switch">
+                  </label>
+                </div>
+              </div></div>
             </div>
             ${fold('reading', 'readingMode', 'readingHint')}
             <fieldset class="esj-reading-choices" aria-describedby="esj-reading-scope-hint">
@@ -274,7 +286,7 @@ export function mountSettingsControls(container, updates) {
   const form = container.querySelector('#esj-export-preferences');
   const { embedSynopsis, embedContents, appleBooksToc, randomSuffix, fontMode, exportMode, script, engine, idioms } = form.elements;
   const readingForm = container.querySelector('#esj-reading-preferences');
-  const { hideComments, hideSocialIcons, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
+  const { hideComments, hideSocialIcons, blockAds, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
   const networkForm = container.querySelector('#esj-network-preferences');
   const { chapterConcurrency, imageConcurrency } = networkForm.elements;
   const preferenceFields = container.querySelectorAll('[data-preference-fields]');
@@ -355,6 +367,7 @@ export function mountSettingsControls(container, updates) {
       idioms: idioms.checked,
       hideComments: hideComments.checked,
       hideSocialIcons: hideSocialIcons.checked,
+      blockAds: blockAds.checked,
       readingScope: readingScope.value,
       readingMode: readingMode.value,
       readingScript: readingScript.value,
@@ -396,6 +409,7 @@ export function mountSettingsControls(container, updates) {
     idioms.checked = preferences.idioms;
     hideComments.checked = preferences.hideComments;
     hideSocialIcons.checked = preferences.hideSocialIcons;
+    blockAds.checked = preferences.blockAds;
     readingScope.value = preferences.readingScope;
     readingMode.value = preferences.readingMode;
     readingScript.value = preferences.readingScript;

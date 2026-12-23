@@ -178,6 +178,7 @@ export async function verifyStableReading(page, dialog, originals, converter, ru
 async function openSettings(page) {
   await page.evaluate(hash => { location.hash = hash; }, settingsHash);
   const settings = page.locator(settingsSelector);
+  await settings.locator('[aria-controls="esj-blocking-panel"]:enabled').click();
   await settings.locator('[name=hideComments]:enabled').waitFor();
   return settings;
 }
