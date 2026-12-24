@@ -1060,6 +1060,8 @@ test('O25 Chinese ruby annotations convert both ways while Japanese readings and
     const result = await page.evaluate(({ chapter, sample, base, first, last }) => {
       const parser = new DOMParser();
       const original = parser.parseFromString(sample, 'text/html').querySelector('#ruby-sample');
+      // The Ruby sample is also the chapter's final paragraph.
+      original.setAttribute('style', 'margin-bottom: 0px;');
       original.firstChild.data = base;
       const annotations = original.querySelectorAll('rt');
       annotations[0].querySelector('strong').textContent = first[0];
