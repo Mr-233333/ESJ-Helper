@@ -93,7 +93,7 @@
 | 偏好保存 | 设置自动保存，可在兼容的脚本管理器中跨镜像共享，也可恢复默认设置。 |
 | 检查更新 | 支持自动检测和手动检查。 |
 
-**2.7.3-alpha.3 内测**中，转换偏好、Apple Books 兼容、屏蔽设置和阅读简繁转换默认折叠。两个 EPUB 兼容选项可独立开启，默认均关闭。
+[2.7.3-beta.1](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.3-beta.1) 中，转换偏好、Apple Books 兼容、屏蔽设置和阅读简繁转换默认折叠。两个 EPUB 兼容选项可独立开启，默认均关闭。
 
 - 多级目录兼容仅在目录回到中间层时采用 J1，保留 NCX，省略 EPUB 3 必需的 NAV。这类文件不符合 EPUB 3 规范。书内目录页仍由原开关控制。
 - 随机文件名后缀可减少导入时复用旧缓存的机会，无法保证清除缓存，改名后可能不继承阅读进度。
@@ -135,7 +135,7 @@
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48560278651"><img src="assets/badges/circleci.png" width="44%" alt="Verified on CircleCI"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/50598290405"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/51548892885"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/50696316707"><img src="assets/badges/beta.png" width="82" alt="Beta · PASS"></a>
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49729557553"><img src="assets/badges/stable.png" width="97" alt="Stable · PASS"></a>
 </p>
@@ -156,7 +156,7 @@ ESJ Helper 内置 OpenCC 转换引擎，空闲时可从 PyPI 或镜像下载并�
 
 [导出诊断](docs/diagnostics.md)默认关闭。在「更多设置 → 诊断与调试」确认启用后，从下一次 TXT 或 EPUB 导出开始记录。结果页可直接保存本次 JSON。设置页可导出最近一份报告，脚本管理器私有存储可用时保留 24 小时，否则仅本页有效。关闭诊断会清除记录。报告不会自动上传，分享前请检查。
 
-[调试脚本](docs/debug-script.md#快速开始)有独立开关，每次导入都需要确认。运行中点「结束调试」可继续或确认结束，跨页续跑需要同一标签页和脚本管理器私有存储。连续切书后，返回设置会留在目标作品。关闭调试将清除调试报告和待恢复任务。2.7.3-alpha.1 起，主动调试报告可能包含作品和章节编号，可关联阅读记录。分享前请核查。
+[调试脚本](docs/debug-script.md#快速开始)有独立开关，每次导入都需要确认。运行中点「结束调试」可继续或确认结束，跨页续跑需要同一标签页和脚本管理器私有存储。连续切书后，返回设置会留在目标作品。关闭调试将清除调试报告和待恢复任务。2.7.3 起，主动调试报告可能包含作品和章节编号，可关联阅读记录。分享前请核查。
 
 请仅导出有权保存的内容，并遵守网站规则及作品版权。
 
