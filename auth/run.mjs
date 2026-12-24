@@ -92,6 +92,11 @@ export function report(input, trusted, status, elapsed, counters = {}) {
     epubs: ranges.filter(x => x.format === 'epub').length };
 }
 
+export function failureStatus(error) {
+  if (error.network) return 'NETWORK_ERROR';
+  return ['BLOCKED', 'AUTH_REQUIRED', 'NETWORK_ERROR'].includes(error.status) ? error.status : 'FAIL';
+}
+
 if (import.meta.main) {
   const start = Date.now();
   const state = process.env.ESJ_TEST_STORAGE_STATE;
@@ -109,7 +114,7 @@ if (import.meta.main) {
   const status = await run(input, state, counters, progress).catch(error => {
     if (error.status === 'BLOCKED') progress.reason = error.reason;
     if (error.status === 'BLOCKED' && safeHost(error.imageHost)) counters.imageHost = error.imageHost;
-    return error.network ? 'NETWORK_ERROR' : ['BLOCKED', 'AUTH_REQUIRED'].includes(error.status) ? error.status : 'FAIL';
+    return failureStatus(error);
   });
   progress.phase();
   const result = report(input, process.env.GITHUB_SHA, status, Date.now() - start, counters);

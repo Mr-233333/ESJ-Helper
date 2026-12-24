@@ -3,7 +3,7 @@ import test from 'node:test';
 import { hash, identity, verifyCandidate, verifySource } from './identity.mjs';
 import { origin, plan } from './plan.mjs';
 import { readOnly } from './reader.mjs';
-import { blockedAt, report } from './run.mjs';
+import { blockedAt, failureStatus, report } from './run.mjs';
 
 const commit = 'a'.repeat(40), trusted = 'b'.repeat(40);
 const bytes = Buffer.from('// @version 2.7.1-beta.1\nconst v="2.7.1-beta.1"');
@@ -91,6 +91,20 @@ test('An unexpected address, challenge, timeout or expired account stops the pre
     assert.equal(output.status, expected);
     assert(!JSON.stringify(output).includes('NEVER_LOG_BODY'));
   }
+});
+
+test('Preflight failures keep their classification without crediting any AUTH checks', async () => {
+  const { prepare } = await import('./prepare.mjs');
+  for (const [status, expected] of [[408, 'NETWORK_ERROR'], [503, 'NETWORK_ERROR'], [403, 'BLOCKED'], [401, 'AUTH_REQUIRED']]) {
+    await assert.rejects(prepare({ evaluate: async () => {} }, async () => ({ status }), []), error => {
+      const result = report(input, trusted, failureStatus(error), 1);
+      assert.equal(result.status, expected);
+      assert.deepEqual(result.passed, []);
+      return true;
+    });
+  }
+  assert.equal(failureStatus({ network: true }), 'NETWORK_ERROR');
+  for (const error of [new Error(), { status: 'unknown' }, { status: 'PASS' }]) assert.equal(failureStatus(error), 'FAIL');
 });
 
 test('Fixed groups and positions, no intervening or locked chapters, bounded anonymous images', async () => {
