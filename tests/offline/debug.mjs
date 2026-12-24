@@ -371,10 +371,13 @@ export async function checkProtocol(t, browser) {
   assert.deepEqual([plain.source.empty,plain.source.spaces,plain.source.br,plain.clean.empty,plain.xhtml.empty], [1,1,1,0,0]);
   assert.equal(plain.origin.empty, 'source');
   assert.deepEqual([marked.source.empty,marked.source.br,marked.source.attributes], [2,2,3]);
-  for (const phase of [marked.clean, marked.xhtml]) assert.deepEqual([phase.empty,phase.br,phase.attributes], [0,0,0]);
+  // The cleaned prefix is unchanged. The single remaining paragraph gains its bottom margin at serialization.
+  assert.deepEqual([marked.clean.empty, marked.clean.br, marked.clean.attributes, marked.clean.spacing], [0,0,0,0]);
+  assert.deepEqual([marked.xhtml.empty, marked.xhtml.br, marked.xhtml.attributes, marked.xhtml.spacing], [0,0,1,1]);
+  assert.deepEqual([marked.origin.attributes, marked.origin.spacing], ['packed','packed']);
   assert.deepEqual([protectedNode.stop,protectedNode.blockedAttributes,protectedNode.xhtml.empty,protectedNode.xhtml.spacing],
-    ['attributes',['class','style','id','other'],1,1]);
-  assert.deepEqual([anchor.blockedAttributes,anchor.xhtml.br,anchor.xhtml.attributes], [['id'],1,2]);
+    ['attributes',['class','style','id','other'],1,2]);
+  assert.deepEqual([anchor.blockedAttributes,anchor.xhtml.br,anchor.xhtml.attributes], [['id'],1,3]);
   assert.deepEqual([rule.stop,rule.xhtml.hr,rule.origin.hr,rule.xhtml.empty], ['hr',1,'retained',1]);
   assert.deepEqual([span.source.hr,span.clean.separator,span.xhtml.border,span.origin.separator], [1,1,1,'cleaned']);
   prefix = '';

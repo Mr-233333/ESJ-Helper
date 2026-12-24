@@ -387,6 +387,15 @@ test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and e
   assert.match(epub.xml('chapter1.xhtml'), /images\/img1\.png/);
   assert.match(epub.xml('chapter3.xhtml'), /images\/img1\.png/);
   assert.match(epub.xml('chapter3.xhtml'), /\[图片下载失败\]外鏈圖後的文字。/);
+  // Check the actual ZIP after both image resolution and the image-free path.
+  const margins = await page.evaluate(files => files.map(xml => {
+    const body = new DOMParser().parseFromString(xml, 'application/xhtml+xml').querySelector('.chapter');
+    return [...body.querySelectorAll('p')].map(p => p.style.marginBottom);
+  }), [1,2,3,4].map(i => epub.xml('chapter' + i + '.xhtml')));
+  for (const values of margins) {
+    assert.equal(parseFloat(values.at(-1)), 0);
+    assert(values.slice(0,-1).every(value => value === ''));
+  }
   assert.equal(requests.get('/images/shared.png'), 1);
   assert.deepEqual(await page.evaluate(() => window.fixtureImageRequests),
     [null, 'bytes=0-4194303', null, 'bytes=0-4194303'].map(range => ({ url: 'https://art.invalid/fail.png', anonymous: true, range })));
@@ -519,7 +528,39 @@ test('O13 EPUB trims only edge whitespace and preserves indentation, images, rul
   assert.match(chapters[0], /<\/p>\s*<p><br \/><\/p><p>還有/);
   assert.match(chapters[1], /class="chapter"><img src="images\/img1"[^>]*\/><hr \/>/);
   assert.match(chapters[1], /<p style="margin-top: 1em"><br \/>橋樑/);
-  assert.match(chapters[2], /class="chapter"><hr \/><p>這是最後一章。 😀<\/p><\/div>$/);
+  const tail = await page.evaluate(async xml => {
+    const { chapterHtml } = await import('/__src/export/epub/chapter.js');
+    const parse = html => new DOMParser().parseFromString(html, 'text/html').body.firstElementChild;
+    const direct = parse(xml);
+    const nested = parse('<div class="chapter" lang="zh-Hant" style="font-variant:normal">' +
+      '<div><p style="margin-bottom:2em">早段</p></div><article><section><blockquote style="margin-bottom:3em">' +
+      '<p style="margin:1em 2em .48em 4em !important;line-height:1.6;color:red"><span>末段</span>' +
+      '<a href="#note"><strong>註</strong></a><ruby>字<rt>じ</rt></ruby></p></blockquote></section></article><p><br></p></div>');
+    const first = chapterHtml(nested, true, true);
+    const output = parse(first);
+    const p = output.querySelector('blockquote > p');
+    const css = p.style;
+    const stops = ['尾文', '<img alt="end">', '<hr>', '<a id="note"></a>', '<p><img alt="end"></p>',
+      '<table><tbody><tr><td><p>表</p></td></tr></tbody></table>', '<ul><li><p>項</p></li></ul>', '<aside><p>尾</p></aside>'];
+    const untouched = stops.every(end => {
+      const src = parse('<div class="chapter"><p style="margin-bottom:1em">保留</p>' + end + '</div>');
+      const before = src.innerHTML;
+      return parse(chapterHtml(src)).innerHTML === before;
+    });
+    return {
+      direct: [direct.className, ...[...direct.childNodes].map(el => el.nodeName), direct.lastChild.textContent,
+        parseFloat(direct.lastChild.style.marginBottom)],
+      margins: [output.querySelector('p').style.marginBottom, p.parentElement.style.marginBottom,
+        css.marginTop, css.marginRight, parseFloat(css.marginBottom), css.marginLeft, css.getPropertyPriority('margin-bottom')],
+      inline: [css.lineHeight, css.color, p.querySelector('span').textContent, p.querySelector('a strong').textContent,
+        p.querySelector('ruby rt').textContent, output.lang, output.style.fontVariant, output.querySelectorAll('p').length],
+      untouched, stable: first === chapterHtml(output, false, true)
+    };
+  }, chapters[2]);
+  assert.deepEqual(tail.direct, ['chapter','HR','P','這是最後一章。 😀',0]);
+  assert.deepEqual(tail.margins, ['2em','3em','1em','2em',0,'4em','important']);
+  assert.deepEqual(tail.inline, ['1.6','red','末段','註','じ','zh-Hant','normal',2]);
+  assert(tail.untouched && tail.stable);
 });
 
 test('O14 EPUB converts an idiom across bold and italic without removing their markup', async t => {
@@ -607,7 +648,7 @@ test('O15 EPUB metadata cleans XML controls, deduplicates converted tags and hon
   const dirty = '卷\u0001\u000b &amp; &lt;標題&gt; 𠮷😀';
   const detail = (await readFile(new URL('fixtures/detail.html',import.meta.url),'utf8'))
     .replaceAll('同名篇', dirty).replace('第一章：雲端', dirty)
-    .replace('data-src="/images/shared.png"', 'data-src="images/rel.png"');
+    .replace('data-src="/images/shared.png" alt="metadata-alt">', 'data-src="images/rel.png" alt="metadata-alt"><p style="margin:1em 2em;color:red"><span>簡介末段</span></p>');
   const requested = [];
   const { page: images } = await checkout(t, { candidate:true, async respond(route,url) {
     if (url.pathname.endsWith('/images/rel.png')) {
@@ -628,6 +669,13 @@ test('O15 EPUB metadata cleans XML controls, deduplicates converted tags and hon
   const zip = openEpub(await download(images,'epub'));
   const data = await inspectEpub(images, zip);
   assert.equal(data.title,'卷 & <標題> 𠮷😀');
+  assert.equal(data.description, '雲端 & 地圖 😀\n\n第二段\n——\n跨越山嶺 <入口> (^_^)\n\n簡介末段');
+  assert.deepEqual(await images.evaluate(([intro, chapter]) => {
+    const parse = xml => new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+    const last = parse(intro).querySelector('.chapter div > p:last-child');
+    return [last.textContent, last.style.marginTop, last.style.marginLeft, parseFloat(last.style.marginBottom),
+      last.style.color, parse(chapter).querySelector('.chapter p').style.marginBottom];
+  }, [zip.xml('synopsis.xhtml'), zip.xml('chapter1.xhtml')]), ['簡介末段','1em','2em',0,'red','']);
   for (const file of ['package.opf','cover.xhtml','navigation.xhtml','contents.xhtml','toc.ncx','chapter1.xhtml']) {
     assert.match(zip.xml(file), /卷 &amp; &lt;標題&gt; 𠮷😀/);
     assert.doesNotMatch(zip.xml(file), /&amp;amp;|&amp;lt;|[\u0001\u000b]/);

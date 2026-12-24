@@ -3,7 +3,8 @@ import { stripInvalidXmlCharacters } from './documents.js';
 
 const XML_NAME = /^[\p{L}_][\p{L}\p{N}\p{M}_.\u00b7\u203f\u2040-]*$/u;
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
-const chapterStartBlocks = 'p,div,center,blockquote,section,article';
+const chapterContainers = 'div,center,blockquote,section,article';
+const chapterStartBlocks = 'p,' + chapterContainers;
 const chapterStartInline = 'span,b,strong,i,em,u,s,sub,sup,font';
 
 export function chapterHtml(element, trimStart = false, mapped = false, probe) {
@@ -39,6 +40,7 @@ export function chapterHtml(element, trimStart = false, mapped = false, probe) {
   const start = trimStart && trimChapterStart(element);
   trimChapterEnd(element);
   probe?.('clean', element, start?.reason, start?.blocked);
+  clearFinalParagraphMargin(element);
   const chapter = doc.createElement('div');
   chapter.className = 'chapter';
   if (mapped) {
@@ -189,6 +191,15 @@ function trimChapterEnd(container) {
     }
     node.remove();
   }
+}
+
+// Only follow the cleaned tail. A trailing image, anchor or bare text ends the search.
+function clearFinalParagraphMargin(container) {
+  let node = container.lastChild;
+  while (node?.matches?.(chapterContainers)) node = node.lastChild;
+  if (node?.localName !== 'p' || !/[^\s\u200b]/u.test(stripInvalidXmlCharacters(node.textContent))) return;
+  const { style } = node;
+  style.setProperty('margin-bottom', '0', style.getPropertyPriority('margin-bottom'));
 }
 
 // 提取正文 HTML 并为插图分配包内资源编号。
