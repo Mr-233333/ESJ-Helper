@@ -294,6 +294,87 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
     separate: true, sameAncestor: true, full: [101, 109, 102, 103].map(chapterPath), selected: [102, 103].map(chapterPath),
   });
 
+  const nested = await readFile(new URL('fixtures/catalog-nested.html', import.meta.url), 'utf8');
+  const paths = await page.evaluate(async html => {
+    const { collectChapters, selectChapters } = await import('/__src/site/catalog.js');
+    const parse = source => new DOMParser().parseFromString(source, 'text/html');
+    const doc = parse(html.replaceAll('/forum/101/', '/forum/9001/'));
+    const catalog = collectChapters(doc);
+    const originals = new Map(catalog.chapters.map(c => [c.url, c]));
+    const list = doc.querySelector('#chapterList');
+    for (const group of list.querySelectorAll('details')) group.open = !group.open;
+    const flat = list.lastElementChild;
+    flat.textContent = 'changed';
+    list.prepend(flat);
+    const reversed = collectChapters(doc, originals);
+    const selected = selectChapters(reversed, { start:1, end:2 }, 'epub');
+    return [catalog.chapters.map(c => c.sections.map(s => s.title)), catalog.supplements.map(s => s.title),
+      reversed.chapters.length, selected.selection.map(c => c.title), selected.supplements,
+      collectChapters(parse('<title>Forum</title>')).missing, !!collectChapters(parse('<div id="chapterList"></div>')).missing];
+  }, nested);
+  assert.deepEqual(paths, [[['旧译'], ['新译'], ['新译','第一部','第一组'], ['新译','第一部'], ['新译'], []],
+    ['以下是说明文本。'], 6, ['无组章','同名章'], [], true, false]);
+
+  // Numeric labels in a real chapter row are independent of the response's adjacent heading.
+  const raw = await readFile(new URL('fixtures/detail.html', import.meta.url), 'utf8');
+  const outside = '<details><summary>外站舊譯</summary>' +
+    '<a data-title="舊譯" href="https://example.com/old?a=1&amp;b=2"><p>舊譯</p></a></details>';
+  const rows = outside + '<p class="non"><br></p><details><summary>第一卷</summary>' +
+    '<p class="non">分組甲</p><a href="/forum/9001/101.html" data-title="別名"><p>1 </p></a>' +
+    '<p class="non">分組乙</p><a href="https://www.esjzone.cc/forum/9001/102.html#note" data-title="1"><p class="active"></p></a>' +
+    '<a href="/forum/9001/103.html">2</a></details>' +
+    '<p class="non">說明<a data-title="禁止" href="https://example.com/reference">參考</a></p>' +
+    '<a data-title="禁止" href="https://u:p@example.com/">禁止</a><a href="https://example.com/">禁止</a>' +
+    '<a data-title="禁止" href="javascript:void(0)">禁止</a><a href="/forum/999/101.html">禁止</a>';
+  const { page: reader, requests } = await checkout(t, { candidate:true, preferences:{ embedContents:true },
+    async respond(route, url) {
+      if (url.origin !== origin) return;
+      let body;
+      if (url.pathname === bookPath) body = raw.replace(/(<div id="chapterList">)[\s\S]*?(<\/div>)/, '$1' + rows + '$2');
+      else if (url.pathname === chapterPath(103)) {
+        await route.fulfill({ status:404, body:'missing' });
+        return true;
+      } else if ([chapterPath(101),chapterPath(102)].includes(url.pathname)) {
+        const title = url.pathname === chapterPath(101) ? '<h2> 雲層 &amp; 地圖 </h2>' : '<h2>錯誤</h2><hr>';
+        body = '<title>錯誤</title>' + title + '<div class="forum-content mt-3"><p>正文</p></div><h2>錯誤</h2>';
+      } else return;
+      await route.fulfill({ contentType:'text/html;charset=utf-8', body });
+      return true;
+    } });
+  await openExport(reader);
+  assert.equal(await exportField(reader,'[name=end]').inputValue(), '3');
+  const txt = await readBomTxt(await download(reader,'txt'));
+  assert.match(txt,/雲層 & 地圖\n\n正文\n\n\n1\n\n正文\n\n\n2\n\n\[抓取失败/);
+  assert.match(txt,/仅链接，未下载）\n舊譯 https:\/\/example.com\/old\?a=1&b=2$/);
+  assert.doesNotMatch(txt,/禁止|錯誤|reference/);
+  await setScript(reader,'simplified','opencc');
+  const file = await download(reader, 'epub');
+  const zip = openEpub(file);
+  const contents = zip.xml('contents.xhtml');
+  assert.match(contents,/外站旧译.*href="https:\/\/example.com\/old\?a=1&amp;b=2">旧译<\/a>（仅链接，未下载）/);
+  assert.match(contents,/分组甲.*chapter1.xhtml">1<.*分组乙.*chapter2.xhtml">1<.*chapter3.xhtml">2</);
+  assert.doesNotMatch(contents,/禁止|reference|錯誤|云层/);
+  for (const name of ['navigation.xhtml','toc.ncx','package.opf']) {
+    const doc = zip.xml(name);
+    assert.doesNotMatch(doc,/example\.com|旧译|分组|云层|chapter4/);
+    if (name !== 'package.opf') assert.deepEqual([...doc.matchAll(/>([12])</g)].map(m => m[1]), ['1','1','2']);
+  }
+  assert.match(zip.xml('chapter1.xhtml'), /<title>云层 &amp; 地图<\/title>[\s\S]*<h1>云层 &amp; 地图<\/h1>/);
+  assert.match(zip.xml('chapter2.xhtml'), /<h1>1<\/h1>/);
+  assert.match(zip.xml('chapter3.xhtml'), /<h1>2<\/h1>[\s\S]*抓取失败/);
+  const entry = {};
+  const directory = await mkdtemp(join(tmpdir(), 'esj-catalog-'));
+  t.after(() => rm(directory, { recursive:true, force:true }));
+  const exported = join(directory, 'catalog.epub');
+  await copyFile(file, exported);
+  const issue = await checkEpubCompliance(exported, entry);
+  assert.equal(issue, undefined, JSON.stringify(entry.details));
+  await returnToDownloadSettings(reader);
+  await exportField(reader,'[name=end]').fill('1');
+  assert.doesNotMatch(await readBomTxt(await download(reader,'txt')), /example\.com|仅链接/);
+  assert.doesNotMatch(openEpub(await download(reader,'epub')).xml('contents.xhtml'), /example\.com|仅链接/);
+  assert(![...requests.keys()].some(key => key.includes('example.com') || key.startsWith('/forum/999/')));
+
   const checks = await page.evaluate(async () => {
     const { readOriginalDetail } = await import('/__src/site/catalog.js');
     const fetch = window.fetch;

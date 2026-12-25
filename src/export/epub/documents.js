@@ -7,10 +7,13 @@ export const NAVIGATION = { id: 'navigation', href: 'navigation.xhtml' };
 
 export function tocXhtml(navigation, title, language, { navigationDocument = false } = {}) {
   function list(items) {
-    return '<ol>' + items.map(item =>
-      `<li><a href="${escapeXml(item.href)}">${escapeXml(item.title)}</a>` +
-      (item.children ? list(item.children) : '') + '</li>'
-    ).join('') + '</ol>';
+    return '<ol>' + items.map(item => {
+      const label = escapeXml(item.title);
+      const link = item.href || item.url;
+      const entry = link ? '<a href="' + escapeXml(link) + '">' + label + '</a>' : label;
+      const note = item.url ? (title === '目錄' ? '（僅連結，未下載）' : '（仅链接，未下载）') : '';
+      return '<li>' + entry + note + (item.children ? list(item.children) : '') + '</li>';
+    }).join('') + '</ol>';
   }
   const entries = navigationDocument ? navigation : navigation.filter(item => item.id !== CONTENTS.id);
   const content = `<h1>${escapeXml(title)}</h1>${list(entries)}`;
@@ -101,6 +104,8 @@ export function buildEpubNavigation(documents, convert) {
         parent = { section, title, href: document.href, children: [] };
         siblings.push(parent);
       }
+      // A contents-only note may precede the first downloadable chapter.
+      parent.href ??= document.href;
       siblings = parent.children;
     }
     siblings.push(document);

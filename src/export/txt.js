@@ -1,7 +1,7 @@
 import { trace } from '../diagnostics.js';
 import { checkAbort } from '../platform/abort.js';
 import { createCheckpoint } from '../platform/checkpoint.js';
-import { chapterFailure, fetchChapter } from '../site/chapters.js';
+import { chapterFailure, chapterHeading, fetchChapter } from '../site/chapters.js';
 import { detectMappedText } from '../site/mapped-text.js';
 import { downloadFile } from '../platform/download.js';
 import { runPool } from '../platform/task-pool.js';
@@ -53,7 +53,7 @@ async function parseText(el, convert, signal) {
   return convert ? convert(text) : text;
 }
 
-export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts, deliver = downloadFile } = {}) {
+export async function exportTxt(chapters, book, realCount, pinnedCount, convert, setProgress, runChapterTask, { supplements = [], signal, onHandoff, gate, counts, deliver = downloadFile } = {}) {
   const head = [book.title,
     ...(book.author ? ['作者：' + book.author] : []),
     '共 ' + realCount + ' 章' + (pinnedCount ? '，附录 ' + pinnedCount + ' 个（图片/公告）' : ''),
@@ -77,7 +77,7 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
       const text = await parseText(chapter, state === 'normal' ? convert : null, signal);
       if (!text) throw new Error('未找到正文');
       trace(signal, 'chapter', state !== 'normal' ? 'protected' : convert ? 'converted' : 'original');
-      return title + '\n\n' + text;
+      return chapterHeading(chapter, title, convert) + '\n\n' + text;
     } catch (e) {
       checkAbort(signal);
       failedChapters++;
@@ -97,6 +97,11 @@ export async function exportTxt(chapters, book, realCount, pinnedCount, convert,
     body.push(new Blob([part]));
     const pause = checkpoint();
     if (pause) await pause;
+  }
+  const links = supplements.filter(item => item.url);
+  if (links.length) {
+    body.push('\n\n\n站外章节（仅链接，未下载）');
+    for (const { title, url } of links) body.push('\n' + (convert ? convert(title) : title) + ' ' + url);
   }
   deliver(book.title + '.txt', new Blob(body, { type: 'text/plain;charset=utf-8' }), { signal, onHandoff });
   return { failedChapters };

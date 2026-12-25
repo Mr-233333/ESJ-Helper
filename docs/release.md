@@ -6,7 +6,7 @@
 | --- | --- |
 | 正式版 | `2.7.2`，由 [GitHub 最新正式发行](https://github.com/Mr-233333/ESJ-Helper/releases/latest)与 [Sleazy Fork](https://sleazyfork.org/scripts/606727)分发。 |
 | Beta | `2.7.3-beta.1`，[GitHub 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.3-beta.1) · [安装脚本](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.7.3-beta.1/ESJ-Helper.beta.user.js)。 |
-| Alpha | 内部测试 `2.7.3-alpha.4`，[从 dev 获取 Alpha 候选脚本](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js)。 |
+| Alpha | 内部测试 `2.7.3-alpha.5`，[从 dev 获取 Alpha 候选脚本](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js)。 |
 
 更新本表时，以 GitHub 已发布的标签及文件为准。正式版关注 [main 的脚本元数据](https://github.com/Mr-233333/ESJ-Helper/blob/main/src/userscript-header.txt)，开发分支的正式构建声明可能仍来自该分支的基准。脚本内「检查更新」使用 [updates.js](../src/updates.js) 查询 Sleazy Fork 正式版元数据。Beta 由 GitHub 的预发布附件分发。
 
@@ -16,17 +16,19 @@
 
 ## 一次授权与候选准备
 
-维护者对当前实测通过的候选发出下列指令。每句话仅授权一次对应晋升。
+维护者可在实测后授权，也可在开发前明确本轮范围、版本系列、目标渠道及放行条件。一次授权仅适用于一个对应候选。明确要求自动验收后发布时，用下表的中性指令，保留真实人工状态，不能据此记录人工通过。若要求实机验收，仅等待该结果，不重复询问发布授权。Stable 必须独立授权，Beta 授权不包含正式发布或修改 main。
 
 | 指令 | 来源 | 目标 |
 | --- | --- | --- |
 | Alpha 人工验收通过，晋升 Beta | 已签名、已验收的 Alpha | 同一产品版本的下一 Beta 预发布 |
+| 自动验收通过后发布 Beta | 已签名、已验收的 Alpha | 同一产品版本的下一 Beta 预发布 |
+| 自动验收通过后发布 Stable | 已签名、完整验收通过的公开 Beta | 同一产品版本的正式发行及 main 快进 |
 | Beta 人工验收通过，晋升 Stable | 已签名、完整验收通过的公开 Beta | 同一产品版本的正式发行及 main 快进 |
 
-普通推送、测试通过、单独运行验收均不授权发布。受托维护者先核实指令指向的版本和提交，再准备下列内容。产品内容、版本、来源、目标或授权范围有变化时停止，不能把旧授权移给另一候选。
+仅开发指令、历史无关授权、普通推送、测试通过、单独运行验收均不授权发布。受托维护者先核实指令指向的版本和提交，再准备下列内容。范围、版本系列、来源、渠道或关键风险变化以及必测失败时暂停，不能把旧授权移给另一候选。约定范围内正常构建、验收和可恢复故障按原授权续办。
 
 1. 检查[常驻工作流的注册与权限](ci.md#常驻发布入口)。核实 `dev`、已通过的来源提交、Latest、可信 SHA 和上一公开版本。不得改动验收工作流或可信配置来满足发布条件。
-2. 准备版本、[更新日志](#更新日志)、简繁 README 和本页安装入口。CHANGELOG 使用独立的 `## X.Y.Z-beta.N` 或 `## X.Y.Z` 标题，正文仅含逐行 emoji 项目符号。脚本从该节提取发行说明并绑定摘要。质量徽章只能引用已经通过的记录。
+2. 准备版本、[更新日志](#更新日志)和本页安装入口。README.md 和 README.zh-TW.md 是长期介绍，开发、验收和晋升仅允许必要的版本号、安装入口、链接与徽章机械更新。功能文案、表格、截图及布局须维护者另行明确要求才能改动。CHANGELOG 使用独立的 `## X.Y.Z-beta.N` 或 `## X.Y.Z` 标题，正文仅含逐行 emoji 项目符号。脚本从该节提取发行说明并绑定摘要。质量徽章只能引用已经通过的记录。
 3. **Beta** 在已通过的 Alpha 提交上修改 `scripts/build.mjs` 的 Beta 版本，运行 `npm run build:beta`，提交 `ESJ-Helper.beta.user.js`。保留正式安装脚本、版本徽章和正式渠道。候选的唯一父提交须为对应 Alpha。
 4. **Stable** 保留已验收的 Beta 文件，先运行 `node scripts/release.mjs prepare-stable`。它检查 Latest 与 Beta 的公开标签、签名、附件和 Beta 验收，更新 [SP02 与 SP03 基准](../scripts/acceptance/stable-baselines.mjs)。将 `src/userscript-header.txt` 的版本改为该 Beta 对应的正式版。执行 `npm run build`，核对正式脚本、版本徽章、两份 README 的版本链接和缓存参数。
 5. 按[开发指南](../DEVELOPMENT.md#github-自动签名)将候选一次签名提交至 `dev`。从该提交运行下列**对应一条**命令。参数由受托维护者根据原指令传入，用户无需另外提供报告、参数或二次确认。
@@ -34,6 +36,8 @@
 ```sh
 node scripts/release.mjs 'Alpha 人工验收通过，晋升 Beta'
 node scripts/release.mjs 'Beta 人工验收通过，晋升 Stable'
+node scripts/release.mjs '自动验收通过后发布 Beta'
+node scripts/release.mjs '自动验收通过后发布 Stable'
 ```
 
 [调度脚本](../scripts/release.mjs)对 Beta 和 Stable 均核对脚本头、运行时、调试协议三处版本值。替换版本后安装脚本须逐字节一致。Stable 先从固定的 main 父提交准备独立的签名提交，分支 `promotion/v版本-候选前缀` 仅承载待快进的文件。对照允许同步的文件树，不把 dev 工作流和发布工具带入 main。签名、父提交或树不符即停止。
@@ -50,6 +54,8 @@ node scripts/release.mjs 'Beta 人工验收通过，晋升 Stable'
 ## 发布后核对
 
 只读 `channels` 核对公开发行、标签、main 和安装附件。Beta 复核 Latest 不变，以及官网 `/install/beta`、`/releases/beta` 两个 302 目标。Stable 复用 SR01/SR02，复核 Latest、公开安装脚本、版本徽章与 Sleazy Fork 更新元数据。仅渠道缓存滞后时每分钟复核一次，最多六次。公开后渠道异常只重跑该作业。
+
+仅当 Stable 已公开且只读渠道核对成功时，独立的 `cleanup` 作业才可写入。复核 Latest 和 main，精确检查 `promotion/v<版本>-<候选 SHA 前 12 位>` 仍指向本次已快进到 main 的晋升提交后删除该分支。不存在视为完成，变化或删除失败只报告。Beta 不清理，渠道未通过时保留分支，不扫描历史分支。清理异常不得重发版本。
 
 可在对应版本仓库使用以下命令对同一正式验收报告做只读复核。
 
@@ -73,4 +79,4 @@ npm run badges:update -- --output-dir /tmp/esj-badge-preview
 
 [CHANGELOG.md](../CHANGELOG.md)和 GitHub 发行说明按实际变化整理。正式版以上一正式版为基准。Beta 以上一同系列的公开 Beta 为基准，同系列首次 Beta 以上一正式版为基准。
 
-发行说明每条用相关 emoji 开头，只写用户可感知的功能变化、修复和兼容性改进。构建来源、晋升过程、验收用例及校验值放在可追溯的开发与验收记录中。发布前逐条比对基准与实际改动，两份 README 的面向用户说明保持一致。
+发行说明每条用相关 emoji 开头，Alpha 与 Beta 沿用用户可感知的功能、修复和兼容性说明。Stable 先写这些变化，必要时在末尾补一至两条简短技术摘要，保留风险与限制。版本节内不加子标题或空行。构建来源、晋升过程、验收用例及校验值放在可追溯的开发与验收记录中。发布前逐条比对基准与实际改动，避免将技术细节或内部版本流水账写入发行说明。

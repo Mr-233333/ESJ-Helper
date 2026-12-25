@@ -1,6 +1,6 @@
 import { trace, linkImage, measure } from '../../diagnostics.js';
 import { chapterFonts } from './fonts.js';
-import { chapterFailure, fetchChapter } from '../../site/chapters.js';
+import { chapterFailure, chapterHeading, fetchChapter } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
 import { checkAbort } from '../../platform/abort.js';
 import { imageBudget, sleep } from '../../platform/request.js';
@@ -27,7 +27,7 @@ function resolveImages({ html, images, css }, imageAssets) {
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, embedContents, appleBooksToc, randomSuffix, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, structure, deliver = downloadFile, counts = {}, fontMode = 'optimize'
+  contentsLanguage, supplements = [], embedContents, appleBooksToc, randomSuffix, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, structure, deliver = downloadFile, counts = {}, fontMode = 'optimize'
 }) {
   const fonts = chapterFonts(fontMode, signal, counts);
   const runImageTask = createTaskPool(() => imageConcurrency);
@@ -62,7 +62,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
         const parsed = parseChapterContent(chapter, imgCounter, imgMap, prepared.convert, Boolean(prepared.css), probe, ch.url);
         parsed.images.forEach(im => { im.slot = index + 1; allImages.push(im); });
         trace(signal, 'chapter', !('convert' in prepared) ? 'protected' : prepared.convert ? 'converted' : 'original');
-        return { title, ...parsed, css: prepared.css };
+        return { title, heading: chapterHeading(chapter, title, convert), ...parsed, css: prepared.css };
       } catch (e) {
         checkAbort(signal);
         failedChapters++;
@@ -152,8 +152,8 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     const chapterItems = [];
     for (const [i, ep] of episodes.entries()) {
       const fname = 'chapter' + (i + 1) + '.xhtml';
-      zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.title, resolveImages(ep, imageAssets), ep.css)));
-      chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
+      zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.heading ?? ep.title, resolveImages(ep, imageAssets), ep.css)));
+      chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections, position: chapters[i].position });
       episodes[i] = null;
       const pause = checkpoint();
       if (pause) await pause;
@@ -172,7 +172,20 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     const resources = (cover.data ? [COVER_IMAGE] : []).concat(imgItems, fonts.resources);
     const navigation = buildEpubNavigation(documents, convert);
     // 侧栏导航单独存档，「目录」入口指向阅读顺序中的普通页面。
-    if (embedContents) zip.add('OEBPS/' + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
+    if (embedContents) {
+      let contents = navigation;
+      if (supplements.length) {
+        // Insert annotations only on the contents page. Keep appendix and spine order intact.
+        const items = [];
+        let next = 0;
+        for (const item of supplements) {
+          while (next < chapterItems.length && chapterItems[next].position < item.position) items.push(chapterItems[next++]);
+          items.push({ ...item, title: convert ? convert(item.title) : item.title });
+        }
+        contents = buildEpubNavigation([...documents.slice(0, -chapterItems.length), ...items, ...chapterItems.slice(next)], convert);
+      }
+      zip.add('OEBPS/' + CONTENTS.href, utf8.encode(tocXhtml(contents, contentsTitle, book.language)));
+    }
     const ncxOnly = appleBooksToc === true && needsNcxOnly(navigation);
     if (!ncxOnly) zip.add('OEBPS/' + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language, { navigationDocument: true })));
     zip.add('OEBPS/toc.ncx', utf8.encode(ncxXml(uid, book.title, navigation)));

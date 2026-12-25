@@ -27,6 +27,13 @@ export function chapterFailure(error, url) {
   return reason + (target ? ' ' + target.split('?')[0] : '');
 }
 
+// The heading belongs to the verified response, including an independent unlock reread.
+export function chapterHeading(body, fallback, convert) {
+  const heading = body.previousElementSibling;
+  const title = heading?.matches('h2:not([hidden])') && heading.textContent.trim();
+  return title ? (convert ? convert(title) : title) : fallback;
+}
+
 export async function fetchChapter(ch, signal, gate, slot) {
   const url = chapterAddress(ch.url);
   if (!url) {

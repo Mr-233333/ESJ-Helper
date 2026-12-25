@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { createHash } from 'node:crypto';
-import { checkProduct, dispatch, publish, verifyJobs, verifyReport, verifyRun, verifyTrusted } from '../../scripts/release.mjs';
+import { checkProduct, cleanupPromotion, dispatch, publish, verifyJobs, verifyReport, verifyRun, verifyTrusted } from '../../scripts/release.mjs';
 import { betaOnlineIds, betaSamples } from '../../scripts/acceptance/beta-online-cases.mjs';
 import { acceptanceCases, advisoryCaseIds, allCaseIds } from '../../scripts/acceptance/cases.mjs';
 import { validateBetaBundle } from '../../scripts/acceptance/beta-contract.mjs';
@@ -308,6 +308,10 @@ for (const level of ['beta','stable']) {
     assert.deepEqual(calls[1], ['release','main',{ acceptance:'42', authorization:JSON.stringify(a) }]);
     await assert.rejects(dispatch({ ...a, intent:'测试通过' }, send, () => {}));
     assert.equal(calls.length, 2);
+    const intent = '自动验收通过后发布 ' + (level === 'stable' ? 'Stable' : 'Beta');
+    await dispatch({ ...a, intent }, send, () => {});
+    assert.equal(JSON.parse(calls[3][2].authorization).intent, intent);
+    await assert.rejects(dispatch({ ...a, level:level === 'stable' ? 'beta' : 'stable', intent }, send, () => {}), /instruction/);
     checkProduct(a, from, bytes);
     for (const alter of [s => s.replace('schemaVersion','other'), s => s + s, s => s.split('function')[0]]) {
       const input = Buffer.from(alter(from.toString()));
@@ -400,6 +404,43 @@ test('Release stops before writing when author credentials are missing or belong
   process.env.RELEASE_AUTHOR_TOKEN = 'sample';
   await assert.rejects(run(), /identity/);
   assert.equal(request.mock.callCount(), 1);
+});
+
+test('Release cleans only the matching Stable branch after successful channel checks', async () => {
+  const { a } = promotion('stable');
+  const name = 'promotion/v3.0.0-' + a.sha.slice(0,12);
+  const calls = [];
+  let staging = a.main, latest = 'v3.0.0', main = a.main, fail = false;
+  const request = async (path, options = {}) => {
+    calls.push([path, options]);
+    if (path === 'releases/latest') return { tag_name:latest, draft:false, prerelease:false };
+    if (path === 'git/ref/heads/main') return { object:{ sha:main } };
+    if (path === 'git/ref/heads/' + name) return staging && { object:{ sha:staging } };
+    if (fail) throw Error('denied');
+    staging = undefined;
+  };
+  const run = () => cleanupPromotion(a, 'success', request);
+  await cleanupPromotion(promotion('beta').a, 'success', request);
+  await cleanupPromotion(a, 'failure', request);
+  assert.deepEqual(calls, []);
+  main = a.base;
+  assert.match(await run(), /保留/);
+  main = a.main;
+  latest = a.latest;
+  assert.match(await run(), /保留/);
+  latest = 'v3.0.0';
+  staging = a.base;
+  assert.match(await run(), /保留/);
+  assert(!calls.some(([, options]) => options.method));
+  staging = a.main;
+  fail = true;
+  assert.match(await run(), /未确认/);
+  assert.equal(staging, a.main);
+  fail = false;
+  assert.equal(await run(), '已清理 ' + name);
+  assert.match(await run(), /不存在/);
+  const deletion = ['git/refs/heads/' + name, { method:'DELETE' }];
+  assert.deepEqual(calls.filter(([, options]) => options.method), [deletion, deletion]);
 });
 
 test('Release rejects drills, mismatched runs and missing or unbound AUTH results', async () => {

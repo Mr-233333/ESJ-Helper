@@ -12,6 +12,15 @@ export function chapterAddress(value) {
   } catch { /* Malformed catalog entry. */ }
 }
 
+// Only a link in an export. Never pass this address to a request.
+export function externalAddress(value) {
+  try {
+    const url = new URL(value, location.href);
+    if (!SITE_HOSTS.has(url.hostname) && ['https:', 'http:'].includes(url.protocol) &&
+        !url.username && !url.password) return url.href;
+  } catch { /* Malformed catalog entry. */ }
+}
+
 export function sameChapterResponse(response, expected) {
   if (!response.url) return false;
   const url = new URL(response.url);
