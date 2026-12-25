@@ -43,30 +43,43 @@ export function getBookInfo(page = document) {
 export function collectChapters(page = document, originals = new Map()) {
   const chapters = [];
   const extras = [];
-  const chapterList = page.getElementById('chapterList');
+  const source = page.getElementById('chapterList');
   const supplements = [];
-  if (!chapterList) return { chapters, extras, supplements, missing: true };
+  if (!source) return { chapters, extras, supplements, missing: true };
+  // A detached, inert list keeps rich labels and order together, without loading its images.
+  const chapterList = document.implementation.createHTMLDocument().importNode(source, true);
   const bookId = location.pathname.match(/^\/detail\/(\d+)\.html$/)?.[1];
-  const restored = new Map();
+  const labels = new Map();
+  const restored = new Set();
   const sectionPaths = new Map();
 
   function getSectionPath(details) {
     if (!details || !chapterList.contains(details)) return [];
     if (!sectionPaths.has(details)) {
       const ancestors = getSectionPath(details.parentElement.closest('details'));
-      const title = details.querySelector(':scope > summary')?.textContent.trim();
-      sectionPaths.set(details, title ? [...ancestors, { title }] : ancestors);
+      const node = details.querySelector(':scope > summary');
+      const title = node?.textContent.trim();
+      sectionPaths.set(details, title ? [...ancestors, { title, node }] : ancestors);
     }
     return sectionPaths.get(details);
   }
 
   const extraTitle = /^[【\[]?(?:人物插[图圖]|插[图圖]|封面|人物[设設]定|角色[设設]定|角色映像|公告)(?:[】\]\s：:（(]|$)/;
-  chapterList.querySelectorAll('a[href], p.non').forEach((node, position) => {
+  chapterList.querySelectorAll('details, a[href], p.non').forEach((node, position) => {
     if (node.closest('summary') || node.parentElement.closest('p.non, a')) return;
-    const path = getSectionPath(node.closest('details'));
+    const parent = node.parentElement.closest('details');
+    if (node.matches('details')) {
+      labels.delete(parent);
+      return;
+    }
+    const path = getSectionPath(parent);
     const label = node.textContent.trim();
     if (node.matches('p.non')) {
-      if (label) supplements.push({ title: label, position, sections: path });
+      if (/[^\s\u200b]/.test(label)) {
+        const group = { title: label, node };
+        labels.set(parent, group);
+        supplements.push(group);
+      }
       return;
     }
     const href = node.getAttribute('href');
@@ -77,17 +90,24 @@ export function collectChapters(page = document, originals = new Map()) {
     const original = originals.get(url);
     const title = original?.title || label || node.getAttribute('data-title')?.trim();
     if (!title) return;
-    const sections = original?.sections ?? path;
-    // Give notes in the same live group the restored ancestors, even in reverse order.
-    if (original && path.length === sections.length) path.forEach((group, i) => restored.set(group, sections[i]));
-    if (!local) {
-      supplements.push({ title, url, sections, position });
-      return;
+    const sections = labels.has(parent) ? [...path, labels.get(parent)] : path;
+    // Restore rich text by chapter identity, never replay the snapshot's old order.
+    if (original?.node) {
+      node.replaceChildren(...original.node.cloneNode(true).childNodes);
+      const headings = original.sections.filter(group => group.node.localName === 'summary');
+      for (const [i, group] of sections.entries()) {
+        if (restored.has(group)) continue;
+        const old = group.node.localName === 'summary' ? headings[i] : original.sections.find(g => g.node.localName === 'p');
+        if (!old) continue;
+        group.title = old.title;
+        group.node.replaceChildren(...old.node.cloneNode(true).childNodes);
+        if (group.node.localName === 'summary') group.node.parentElement.open = old.node.parentElement.open;
+        restored.add(group);
+      }
     }
-    const group = extraTitle.test(title) ? extras : chapters;
-    group.push({ title, url, sections, position });
+    const group = !local ? supplements : extraTitle.test(title) ? extras : chapters;
+    group.push({ title, url, sections, position, node });
   });
-  if (restored.size) for (const item of supplements) item.sections = item.sections.map(group => restored.get(group) ?? group);
   return chapters.length ? { chapters, extras, supplements } : { chapters: extras, extras: [], supplements };
 }
 
@@ -107,7 +127,7 @@ function extractOriginalDetail(page) {
   const entries = [...chapters, ...extras];
   const prefix = '/forum/' + location.pathname.match(/\d+/)[0] + '/';
   if (!entries.some(ch => ch.url.startsWith(location.origin + prefix)) ||
-      entries.length !== [...page.querySelectorAll('#chapterList a[href]')].filter(a => chapterAddress(a.getAttribute('href'))?.startsWith(location.origin + prefix)).length) return;
+      entries.length !== [...page.querySelectorAll('#chapterList a[href]')].filter(a => !a.closest('summary, p.non') && chapterAddress(a.getAttribute('href'))?.startsWith(location.origin + prefix)).length) return;
   const book = getBookInfo(page);
   if (page !== document) {
     const live = getBookInfo();

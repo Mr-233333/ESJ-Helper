@@ -7,7 +7,7 @@ const chapterContainers = 'div,center,blockquote,section,article';
 const chapterStartBlocks = 'p,' + chapterContainers;
 const chapterStartInline = 'span,b,strong,i,em,u,s,sub,sup,font';
 
-export function chapterHtml(element, trimStart = false, mapped = false, probe) {
+export function chapterHtml(element, trimStart = false, mapped = false, probe, catalog = false) {
   // HTML 解析器会保留 width: 一类属性。先清理非法名称，再按 XML 规则序列化。
   for (const node of element.querySelectorAll('*')) {
     if (!XML_NAME.test(node.localName)) {
@@ -38,9 +38,9 @@ export function chapterHtml(element, trimStart = false, mapped = false, probe) {
     }
   }
   const start = trimStart && trimChapterStart(element);
-  trimChapterEnd(element);
+  if (!catalog) trimChapterEnd(element);
   probe?.('clean', element, start?.reason, start?.blocked);
-  clearFinalParagraphMargin(element);
+  if (!catalog) clearFinalParagraphMargin(element);
   const chapter = doc.createElement('div');
   chapter.className = 'chapter';
   if (mapped) {
@@ -194,9 +194,12 @@ function trimChapterEnd(container) {
 }
 
 // Only follow the cleaned tail. A trailing image, anchor or bare text ends the search.
-function clearFinalParagraphMargin(container) {
+export function clearFinalParagraphMargin(container, containers = chapterContainers) {
   let node = container.lastChild;
-  while (node?.matches?.(chapterContainers)) node = node.lastChild;
+  while (node?.matches?.(containers)) {
+    node = node.lastChild;
+    while (node?.nodeType === 3 && !node.data.trim()) node = node.previousSibling;
+  }
   if (node?.localName !== 'p' || !/[^\s\u200b]/u.test(stripInvalidXmlCharacters(node.textContent))) return;
   const { style } = node;
   style.setProperty('margin-bottom', '0', style.getPropertyPriority('margin-bottom'));
@@ -207,7 +210,7 @@ export function parseChapterContent(body, imgCounter, imgMap, convert, mapped, p
   return prepareContent(body, imgCounter, imgMap, convert, { trimStart: true, mapped, probe, base });
 }
 
-export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageStyle = false, trimStart = false, mapped = false, probe, base = location.href } = {}) {
+export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageStyle = false, catalog = false, trimStart = false, mapped = false, probe, base = location.href } = {}) {
   const doc = el.ownerDocument;
   el.querySelectorAll('script,style').forEach(n => n.remove());
   if (convert) convertChapterText(el, convert);
@@ -231,5 +234,5 @@ export function prepareContent(el, imgCounter, imgMap, convert, { preserveImageS
     }
     source.replaceWith(illustration);
   });
-  return { html: chapterHtml(el, trimStart, mapped, probe), images };
+  return { html: chapterHtml(el, trimStart, mapped, probe, catalog), images };
 }

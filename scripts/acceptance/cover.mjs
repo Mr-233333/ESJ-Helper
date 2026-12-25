@@ -248,13 +248,17 @@ export async function verifyCover(page, state, archive, pkg, status, details) {
     details.coverStage = 'epub-cover';
     assert.equal(status, 'included', 'The candidate retrieved a decodable cover but did not embed it');
     const cover = pkg.manifest.find(item => item.properties.includes('cover-image'));
-    assert(cover?.id === 'cover-image' && cover.type === 'image/jpeg' && pkg.coverMeta === cover.id &&
+    const webp = input.toString('hex', 0, 4) === '52494646' && input.toString('hex', 8, 12) === '57454250' &&
+      Math.max(original.width, original.height) <= 1600;
+    assert(cover?.id === 'cover-image' && cover.type === (webp ? 'image/webp' : 'image/jpeg') &&
+      cover.href === (webp ? 'images/cover.webp' : 'images/cover.jpg') && pkg.coverMeta === cover.id &&
       pkg.links.some(link => link.path === 'OEBPS/cover.xhtml' && link.resource && link.href === cover.href),
-    'Cover metadata or cover XHTML does not point to the embedded JPEG');
+    'Cover metadata or cover XHTML does not point to the expected cover');
     const output = archive.entry('OEBPS/' + cover.href);
-    assert(output.length > 3 && output[0] === 255 && output[1] === 216 && output[2] === 255, 'Invalid cover JPEG signature');
+    if (webp) assert(output.equals(input), 'WebP cover differs from its source bytes');
+    else assert(output.length > 3 && output[0] === 255 && output[1] === 216 && output[2] === 255, 'Invalid cover JPEG signature');
     let packaged;
-    try { packaged = await pixels(page, output, cover.type); } catch { assert.fail('Embedded cover JPEG could not be decoded'); }
+    try { packaged = await pixels(page, output, cover.type); } catch { assert.fail('Embedded cover could not be decoded'); }
     const scale = Math.min(1, 1600 / Math.max(original.width, original.height));
     if (packaged.width !== Math.round(original.width * scale) || packaged.height !== Math.round(original.height * scale)) continue;
     const difference = packaged.sample.reduce((sum, pixel, index) => sum + Math.abs(pixel - original.sample[index]), 0) / packaged.sample.length;

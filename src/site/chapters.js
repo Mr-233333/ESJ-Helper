@@ -29,7 +29,8 @@ export function chapterFailure(error, url) {
 
 // The heading belongs to the verified response, including an independent unlock reread.
 export function chapterHeading(body, fallback, convert) {
-  const heading = body.previousElementSibling;
+  let heading = body.previousElementSibling;
+  if (heading?.matches('div.entry-navigation')) heading = heading.previousElementSibling;
   const title = heading?.matches('h2:not([hidden])') && heading.textContent.trim();
   return title ? (convert ? convert(title) : title) : fallback;
 }

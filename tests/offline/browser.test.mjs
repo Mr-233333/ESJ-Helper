@@ -18,6 +18,7 @@ let browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
+const fixture = name => readFile(new URL('fixtures/' + name + '.html', import.meta.url), 'utf8');
 const chapterPath = id => `/forum/9001/${id}.html`;
 const checkout = (t, options) => fixturePage(t, browser, options);
 const timer = page => exportField(page, '[role=timer]');
@@ -65,7 +66,8 @@ async function inspectEpub(page, epub, ncxOnly = false) {
       spine: Array.from(opf.querySelectorAll('spine > itemref'), node => node.getAttribute('idref')),
       manifest: Array.from(opf.querySelectorAll('manifest > item'), node => node.getAttribute('href')),
       tree: nav ? list(nav.querySelector('nav > ol')) : null,
-      contents: contents ? list(contents.querySelector('body > ol')) : null,
+      contents: contents ? [...contents.querySelectorAll('a[href]')].map(a =>
+        [a.textContent.trim(), a.getAttribute('href')]) : null,
       ncx: points(ncx.querySelector('navMap')),
       playOrder: Array.from(ncx.querySelectorAll('navPoint'), node =>
         [node.getAttribute('id'), node.getAttribute('playOrder'), node.querySelector('content').getAttribute('src')]),
@@ -312,20 +314,20 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
       reversed.chapters.length, selected.selection.map(c => c.title), selected.supplements,
       collectChapters(parse('<title>Forum</title>')).missing, !!collectChapters(parse('<div id="chapterList"></div>')).missing];
   }, nested);
-  assert.deepEqual(paths, [[['旧译'], ['新译'], ['新译','第一部','第一组'], ['新译','第一部'], ['新译'], []],
-    ['以下是说明文本。'], 6, ['无组章','同名章'], [], true, false]);
+  assert.deepEqual(paths, [[['舊譯'], ['新譯'], ['新譯','第一部','以下是說明文字。'], ['新譯','第一部','明確子組'],
+    ['新譯','第一部'], ['新譯'], []], ['以下是說明文字。'], 7, ['無組章','同名章'], [], true, false]);
 
-  // Numeric labels in a real chapter row are independent of the response's adjacent heading.
-  const raw = await readFile(new URL('fixtures/detail.html', import.meta.url), 'utf8');
-  const outside = '<details><summary>外站舊譯</summary>' +
-    '<a data-title="舊譯" href="https://example.com/old?a=1&amp;b=2"><p>舊譯</p></a></details>';
-  const rows = outside + '<p class="non"><br></p><details><summary>第一卷</summary>' +
-    '<p class="non">分組甲</p><a href="/forum/9001/101.html" data-title="別名"><p>1 </p></a>' +
-    '<p class="non">分組乙</p><a href="https://www.esjzone.cc/forum/9001/102.html#note" data-title="1"><p class="active"></p></a>' +
-    '<a href="/forum/9001/103.html">2</a></details>' +
-    '<p class="non">說明<a data-title="禁止" href="https://example.com/reference">參考</a></p>' +
-    '<a data-title="禁止" href="https://u:p@example.com/">禁止</a><a href="https://example.com/">禁止</a>' +
-    '<a data-title="禁止" href="javascript:void(0)">禁止</a><a href="/forum/999/101.html">禁止</a>';
+  const raw = await fixture('detail');
+  const heading = await fixture('chapter-title');
+  const external = (await fixture('C-external')).split('<div id="chapterList">')[1].split('<p class="non" style=')[0]
+    .replace('old-1/', 'old-1/?a=1&amp;b=2');
+  const numeric = (await fixture('A-numeric-and-empty')).split('<div id="chapterList">')[1].split('</div>')[0]
+    .replaceAll('/forum/100/20', '/forum/9001/10').replace('margin:0.5em 0 1em;', 'margin:0.5em 0 1em!important;')
+    .replace('data-title="1 " target=', 'data-title="別名" target=')
+    .replace('<p>1 </p>', '<p></p>');
+  const rows = numeric.replace('<details>', external + '<details>') + '<a data-title="禁止" href="https://u:p@example.com/">禁止</a>' +
+    '<a href="https://example.com/">禁止</a><a data-title="禁止" href="javascript:void(0)">禁止</a>' +
+    '<a href="/forum/999/101.html">禁止</a>';
   const { page: reader, requests } = await checkout(t, { candidate:true, preferences:{ embedContents:true },
     async respond(route, url) {
       if (url.origin !== origin) return;
@@ -335,8 +337,8 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
         await route.fulfill({ status:404, body:'missing' });
         return true;
       } else if ([chapterPath(101),chapterPath(102)].includes(url.pathname)) {
-        const title = url.pathname === chapterPath(101) ? '<h2> 雲層 &amp; 地圖 </h2>' : '<h2>錯誤</h2><hr>';
-        body = '<title>錯誤</title>' + title + '<div class="forum-content mt-3"><p>正文</p></div><h2>錯誤</h2>';
+        body = url.pathname === chapterPath(101) ? heading :
+          '<title>錯誤</title><h2>錯誤</h2><hr><div class="forum-content mt-3"><p>正文</p></div><h2>錯誤</h2>';
       } else return;
       await route.fulfill({ contentType:'text/html;charset=utf-8', body });
       return true;
@@ -344,22 +346,36 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
   await openExport(reader);
   assert.equal(await exportField(reader,'[name=end]').inputValue(), '3');
   const txt = await readBomTxt(await download(reader,'txt'));
-  assert.match(txt,/雲層 & 地圖\n\n正文\n\n\n1\n\n正文\n\n\n2\n\n\[抓取失败/);
-  assert.match(txt,/仅链接，未下载）\n舊譯 https:\/\/example.com\/old\?a=1&b=2$/);
+  assert.match(txt,/貧民窟的天使\(2\)\n\n僅供測試的合成內容。\n\n\n1\n\n正文\n\n\n2\n\n\[抓取失败/);
+  assert.match(txt,/仅链接，未下载）\n旧译一 https:\/\/example.com\/old-1\/\?a=1&b=2\n旧译二 https:\/\/example.com\/old-2\/$/);
   assert.doesNotMatch(txt,/禁止|錯誤|reference/);
   await setScript(reader,'simplified','opencc');
   const file = await download(reader, 'epub');
   const zip = openEpub(file);
   const contents = zip.xml('contents.xhtml');
-  assert.match(contents,/外站旧译.*href="https:\/\/example.com\/old\?a=1&amp;b=2">旧译<\/a>（仅链接，未下载）/);
-  assert.match(contents,/分组甲.*chapter1.xhtml">1<.*分组乙.*chapter2.xhtml">1<.*chapter3.xhtml">2</);
-  assert.doesNotMatch(contents,/禁止|reference|錯誤|云层/);
+  assert.match(contents,/href="https:\/\/example.com\/old-1\/\?a=1&amp;b=2">.*旧译一.*仅链接，未下载/);
+  assert.doesNotMatch(contents,/禁止|reference|錯誤|<ol|<li\b|active|target=|cover\.xhtml|synopsis\.xhtml/);
+  const parsed = await inspectEpub(reader, zip);
+  assert.deepEqual(parsed.tree, parsed.ncx);
+  assert.deepEqual(parsed.tree.slice(3), [['第一卷','chapter1.xhtml',[
+    ['1.序章','chapter1.xhtml',[['1','chapter1.xhtml',[]]]],
+    ['2.贫民窟的天使','chapter2.xhtml',[['1','chapter2.xhtml',[]],['2','chapter3.xhtml',[]]]]
+  ]]]);
+  assert.deepEqual(parsed.contents.slice(2), [['1','chapter1.xhtml'],['1','chapter2.xhtml'],['2','chapter3.xhtml']]);
+  assert.equal(parsed.contents.length, 5);
+  assert.deepEqual(parsed.spine.slice(3), ['chapter1','chapter2','chapter3']);
+  assert.deepEqual(await reader.evaluate(xml => {
+    const doc = new DOMParser().parseFromString(xml,'application/xhtml+xml');
+    const groups = [...doc.querySelectorAll('details')];
+    const last = groups[1].lastElementChild.querySelector('p').style;
+    return [doc.querySelector('h1').textContent, groups.map(d => d.open), doc.querySelectorAll('br').length,
+      doc.querySelector('summary span').style.color, [...doc.querySelectorAll('hr')].map(hr => hr.style.backgroundImage.startsWith('linear-gradient(')),
+      last.marginTop, last.marginBottom, last.getPropertyPriority('margin-bottom'), last.color];
+  }, contents), ['目录',[false,false],0,'rgb(0, 168, 133)',[true,true],'0.5em','0px','important','rgb(204, 102, 0)']);
   for (const name of ['navigation.xhtml','toc.ncx','package.opf']) {
-    const doc = zip.xml(name);
-    assert.doesNotMatch(doc,/example\.com|旧译|分组|云层|chapter4/);
-    if (name !== 'package.opf') assert.deepEqual([...doc.matchAll(/>([12])</g)].map(m => m[1]), ['1','1','2']);
+    assert.doesNotMatch(zip.xml(name),/example\.com|旧译|chapter4/);
   }
-  assert.match(zip.xml('chapter1.xhtml'), /<title>云层 &amp; 地图<\/title>[\s\S]*<h1>云层 &amp; 地图<\/h1>/);
+  assert.match(zip.xml('chapter1.xhtml'), /<title>贫民窟的天使\(2\)<\/title>[\s\S]*<h1>贫民窟的天使\(2\)<\/h1>/);
   assert.match(zip.xml('chapter2.xhtml'), /<h1>1<\/h1>/);
   assert.match(zip.xml('chapter3.xhtml'), /<h1>2<\/h1>[\s\S]*抓取失败/);
   const entry = {};
@@ -372,7 +388,9 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
   await returnToDownloadSettings(reader);
   await exportField(reader,'[name=end]').fill('1');
   assert.doesNotMatch(await readBomTxt(await download(reader,'txt')), /example\.com|仅链接/);
-  assert.doesNotMatch(openEpub(await download(reader,'epub')).xml('contents.xhtml'), /example\.com|仅链接/);
+  const partial = openEpub(await download(reader,'epub')).xml('contents.xhtml');
+  assert.doesNotMatch(partial, /example\.com|仅链接|贫民窟|chapter2/);
+  assert.match(partial, /1\.序章[\s\S]*chapter1.xhtml/);
   assert(![...requests.keys()].some(key => key.includes('example.com') || key.startsWith('/forum/999/')));
 
   const checks = await page.evaluate(async () => {
@@ -445,6 +463,143 @@ test('O10 TXT candidate download matches the complete golden text and UTF-8 BOM'
   assert.match(converted, /开头文字/);
 });
 
+async function checkRichExport(t) {
+  const media = async name => readFile(new URL('fixtures/media/' + name + '.webp', import.meta.url));
+  const [still, animated, cover, movingCover] = await Promise.all(['static','animated','static-cover','animated-cover'].map(media));
+  assert.equal(animated.toString('latin1').split('ANMF').length - 1, 4);
+  const rows = (await fixture('catalog-nested')).split('<div id="chapterList">')[1].split('</div>')[0]
+    .replaceAll('/forum/101/', '/forum/9001/').replace('<p>同名章', '<p><span id="簡體" style="color:red">同名章</span>');
+  const rich = (await fixture('B-rich-synopsis')).split('<div class="description">')[1].split('</div></div>')[0]
+    .replace('/forum/101/', '/forum/9001/').replace('src="https://example.com/test/animated.webp"', 'data-src="/media/animation"')
+    .replace('</script>', '</script><hr style="background-image:linear-gradient(red,var(--bad))">' +
+      '<hr style="background:linear-gradient(red,blue),url(https://example.com/never-request.png)">' +
+      '<p style="display:fixed;padding:var(--bad);position:fixed"><img data-src="/media/still"></p>');
+  const raw = (await fixture('detail')).replace(/(<div id="chapterList">)[\s\S]*?(<\/div>)/, '$1' + rows + '$2')
+    .replace(/(<div class="description">).*?(<\/div>)/, '$1' + rich + '$2');
+  // A translated live page has a different chapter order and no original rich labels.
+  const live = raw.replace('trans active','trans').replace('trans" data-encode="1','trans active" data-encode="1')
+    .replace(/background[^;"]*url\([^)]+\)/g, 'color:red')
+    .replaceAll('同名章','已转换').replace('新譯','已转换').replace('以下是說明文字。','已转换');
+  let current = movingCover, illustration = still;
+  const { page, requests } = await checkout(t, { candidate:true, preferences:{ embedSynopsis:true, embedContents:true },
+    async respond(route, url) {
+      if (url.origin !== origin) return;
+      const path = url.pathname;
+      let body;
+      if (path === bookPath) body = route.request().isNavigationRequest() ? live : raw;
+      else if (path.startsWith('/forum/9001/')) {
+        const pictures = path === chapterPath(301) ? '<img src="/media/animation"><img src="/media/still">' +
+          '<img src="/media/fake.webp"><img src="/media/bad">' : '';
+        body = '<h2>章節' + path.slice(-8,-5) + '</h2><div class="forum-content"><p>第一段。</p>' + pictures + '</div>';
+      } else {
+        const bytes = new Map([['/images/cover.png',current],['/media/animation',animated],['/media/still',illustration],
+          ['/media/fake.webp', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNQMHAAIgYIBQAPTgJB4qnmPgAAAABJRU5ErkJggg==','base64')],
+          ['/media/bad',Buffer.from('RIFF0000WEBPbroken')] ]).get(path);
+        if (!bytes) return;
+        await route.fulfill({ contentType:path.endsWith('.webp') ? 'image/webp' : 'application/octet-stream', body:bytes });
+        return true;
+      }
+      await route.fulfill({ contentType:'text/html;charset=utf-8', body });
+      return true;
+    } });
+  await page.goto(origin + bookPath);
+  await page.evaluate(() => {
+    const list = document.querySelector('#chapterList');
+    list.prepend(list.lastElementChild);
+  });
+  await showExport(page);
+  await setScript(page, 'original');
+  const file = await download(page, 'epub');
+  const zip = openEpub(file);
+  const data = await inspectEpub(page, zip);
+  assert.deepEqual(data.tree, data.ncx);
+  assert.equal(data.tree[3][0], '無組章');
+  assert.deepEqual(data.contents.map(x => x[1]), Array.from({ length:7 }, (_,i) => 'chapter' + (i+1) + '.xhtml'));
+  assert.deepEqual(data.tree[5][2][1][2].map(n => n[0]), ['以下是說明文字。','明確子組','退出子組']);
+  assert.match(data.description,/可摺疊的正文/);
+  assert.doesNotMatch(data.description, /<|void\(0\)|https:|animation/);
+  const synopsis = zip.xml('synopsis.xhtml');
+  const contents = zip.xml('contents.xhtml');
+  assert.doesNotMatch(contents + synopsis, /已转换|onclick|javascript:|<script|url\(|var\(|position:|never-request/);
+  assert.match(contents, /id="簡體"[^>]*>同名章/);
+  assert.match(zip.xml('chapter2.xhtml'), /<h1>章節301<\/h1>/);
+  assert.match(zip.xml('chapter2.xhtml'), /图片下载失败/);
+  assert.match(synopsis, /href="chapter3.xhtml"[^>]*>公告章連結/);
+  assert.match(synopsis, /href="https:\/\/example.com\/reference"/);
+  const formatting = await page.evaluate(([intro,toc]) => {
+    const parse = xml => new DOMParser().parseFromString(xml,'application/xhtml+xml');
+    const doc = parse(intro);
+    const box = doc.querySelector('a').parentElement.parentElement.style;
+    const button = doc.querySelector('a[href^="https"]').style;
+    const image = doc.querySelector('details img').style;
+    return [[...parse(toc).querySelectorAll('details')].map(d => d.open),doc.querySelector('details').open,
+      box.padding, box.borderLeftWidth, /^rgba\(57, 133, 121, 0\.06[57]\)$/.test(box.backgroundColor), button.display, button.borderRadius,
+      button.padding, image.display, image.marginLeft, image.marginRight, doc.querySelector('hr + p').style.borderTopWidth,
+      [...doc.querySelectorAll('hr')].map(hr => hr.style.backgroundImage.startsWith('linear-gradient('))];
+  }, [synopsis,contents]);
+  assert.deepEqual(formatting, [[false,true,false,false,false],false,'15px 18px 10px','3px',true,
+    'inline-block','20px','5px 16px','block','auto','auto','1px',[true,false,false]]);
+  const opf = zip.xml('package.opf');
+  assert.match(opf, /id="cover-image" href="images\/cover.webp" media-type="image\/webp" properties="cover-image"/);
+  assert.match(opf, /<meta name="cover" content="cover-image"/);
+  assert.match(zip.xml('cover.xhtml'), /src="images\/cover.webp"/);
+  assert.deepEqual(zip.entry('OEBPS/images/cover.webp'), movingCover);
+  for (const [i,bytes] of [animated,still].entries()) {
+    const href = 'images/img' + (i+1) + '.webp';
+    assert.deepEqual(zip.entry('OEBPS/' + href), bytes);
+    assert(opf.includes('href="' + href + '" media-type="image/webp"'));
+    for (const xml of [synopsis,zip.xml('chapter2.xhtml')]) assert(xml.includes('src="' + href + '"'));
+  }
+  assert.match(opf,/href="images\/img\d+.png" media-type="image\/png"/);
+  assert.equal(requests.get('/media/animation'), 1);
+  assert.equal(requests.get('/media/still'), 1);
+  assert.equal(requests.get('/media/bad'), 1);
+  const directory = await mkdtemp(join(tmpdir(), 'esj-webp-'));
+  t.after(() => rm(directory, { recursive:true, force:true }));
+  const exported = join(directory, 'rich.epub');
+  await copyFile(file, exported);
+  const entry = {};
+  const issue = await checkEpubCompliance(exported, entry);
+  assert.equal(issue, undefined, JSON.stringify(entry.details));
+  current = cover;
+  await returnToDownloadSettings(page);
+  await exportField(page, '[name=end]').fill('2');
+  await setScript(page,'simplified','opencc');
+  const second = openEpub(await download(page,'epub'));
+  assert.deepEqual(second.entry('OEBPS/images/cover.webp'), cover);
+  assert.match(second.xml('contents.xhtml'), /无组章[\s\S]*旧译[\s\S]*id="簡體"/);
+  assert.doesNotMatch(second.xml('contents.xhtml'), /已转换|新译|chapter3/);
+  assert.match(second.xml('synopsis.xhtml'), /href="https:\/\/www.esjzone.one\/forum\/9001\/302.html"[^>]*>公告章连结/);
+  assert.match(second.xml('chapter1.xhtml'), /<h1>章节307<\/h1>/);
+
+  await returnToDownloadSettings(page);
+  await setScript(page, 'traditional', 'opencc');
+  current = illustration = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3000;
+    canvas.height = 2000;
+    return canvas.toDataURL('image/webp').split(',')[1];
+  }), 'base64');
+  assert.equal(current.toString('ascii', 8, 12), 'WEBP');
+  const large = openEpub(await download(page, 'epub'));
+  assert.match(large.xml('chapter1.xhtml'), /<h1>章節307<\/h1>/);
+  assert.match(large.xml('contents.xhtml'), /無組章/);
+  assert.match(large.xml('package.opf'), /id="cover-image" href="images\/cover.jpg" media-type="image\/jpeg"/);
+  assert.match(large.xml('package.opf'), /href="images\/img2.png" media-type="image\/png"/);
+  const jpg = large.entry('OEBPS/images/cover.jpg');
+  const png = large.entry('OEBPS/images/img2.png');
+  assert.deepEqual([...jpg.subarray(0,3)], [255,216,255]);
+  assert.deepEqual([...png.subarray(0,4)], [137,80,78,71]);
+  assert(png.readUInt32BE(16) * png.readUInt32BE(20) <= 5_600_000);
+  assert.equal(await page.evaluate(async bytes => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+    const width = bitmap.width;
+    bitmap.close();
+    return width;
+  }, [...jpg]), 1600);
+  assert.equal(requests.get(bookPath), 2);
+}
+
 test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and expected metadata', async t => {
   const { page, requests } = await checkout(t, { candidate: true });
   await openExport(page, bookPath + '?preview=1#sample');
@@ -455,14 +610,17 @@ test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and e
   const expected = JSON.parse(await golden('book-epub.json'));
   assert.deepEqual(actual, expected);
   assert.deepEqual(ncx, expected.tree);
-  assert.deepEqual(contents, expected.tree.filter(item => item[1] !== 'contents.xhtml'));
+  const leaves = tree => tree.flatMap(([label, href, children]) =>
+    children.length ? leaves(children) : [[label, href]]);
+  assert.deepEqual(contents, leaves(expected.tree.slice(3)));
   assert.equal(bodyRoot, 'OEBPS/package.opf');
   for (const href of manifest) assert.ok(epub.entries.includes('OEBPS/' + href), 'Manifest points at missing file: ' + href);
   assert.deepEqual(epub.entries.filter(path => path.startsWith('OEBPS/images/')).sort(),
     ['OEBPS/images/cover.jpg', 'OEBPS/images/img1.png']);
   assert.deepEqual(epub.entry('OEBPS/images/cover.jpg').subarray(0, 3), Buffer.from([0xff, 0xd8, 0xff]));
   assert.match(epub.xml('package.opf'), /properties="cover-image"/);
-  assert.match(epub.xml('contents.xhtml'), /list-style-position: inside/);
+  assert.doesNotMatch(epub.xml('contents.xhtml'), /<(?:ol|li)\b|cover\.xhtml|synopsis\.xhtml/);
+  assert.equal((epub.xml('contents.xhtml').match(/<details open="open"/g) || []).length, 3);
   assert.match(epub.xml('synopsis.xhtml'), /color: red/);
   assert.match(epub.xml('synopsis.xhtml'), /images\/img1\.png/);
   assert.match(epub.xml('chapter1.xhtml'), /images\/img1\.png/);
@@ -484,6 +642,7 @@ test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and e
   for (const href of new Set(playOrder.map(point => point[2]))) {
     assert.equal(new Set(playOrder.filter(point => point[2] === href).map(point => point[1])).size, 1);
   }
+  await checkRichExport(t);
 });
 
 test('O12 EPUB range starts at the first selected chapter and keeps duplicate section names separate', async t => {

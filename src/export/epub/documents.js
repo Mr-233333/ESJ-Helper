@@ -5,30 +5,16 @@ export const CONTENTS = { id: 'contents', href: 'contents.xhtml' };
 export const SYNOPSIS = { id: 'synopsis', href: 'synopsis.xhtml' };
 export const NAVIGATION = { id: 'navigation', href: 'navigation.xhtml' };
 
-export function tocXhtml(navigation, title, language, { navigationDocument = false } = {}) {
+export function tocXhtml(navigation, title, language) {
   function list(items) {
-    return '<ol>' + items.map(item => {
-      const label = escapeXml(item.title);
-      const link = item.href || item.url;
-      const entry = link ? '<a href="' + escapeXml(link) + '">' + label + '</a>' : label;
-      const note = item.url ? (title === '目錄' ? '（僅連結，未下載）' : '（仅链接，未下载）') : '';
-      return '<li>' + entry + note + (item.children ? list(item.children) : '') + '</li>';
-    }).join('') + '</ol>';
+    return '<ol>' + items.map(item =>
+      '<li><a href="' + escapeXml(item.href) + '">' + escapeXml(item.title) + '</a>' +
+      (item.children ? list(item.children) : '') + '</li>').join('') + '</ol>';
   }
-  const entries = navigationDocument ? navigation : navigation.filter(item => item.id !== CONTENTS.id);
-  const content = `<h1>${escapeXml(title)}</h1>${list(entries)}`;
-  const body = navigationDocument ? `<nav epub:type="toc">${content}</nav>` : content;
-  // Apple Books can clip list markers positioned outside the page content.
-  const style = navigationDocument ? '' : `
-<style type="text/css">
-  ol { list-style-position: inside; padding-left: 0; }
-  ol ol { padding-left: 1.5em; }
-</style>`;
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXml(language)}">
-<head><title>${escapeXml(title)}</title>${style}</head>
-<body>${body}</body>
-</html>`;
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(language) + '">' +
+    '<head><title>' + escapeXml(title) + '</title></head>\n<body><nav epub:type="toc"><h1>' +
+    escapeXml(title) + '</h1>' + list(navigation) + '</nav></body></html>';
 }
 
 export function containerXml() {
@@ -51,12 +37,12 @@ ${bodyHtml}
 </html>`;
 }
 
-export function coverXhtml(bookTitle) {
+export function coverXhtml(bookTitle, image) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head><title>封面</title></head>
 <body style="margin:0; padding:0; text-align:center">
-<div><img src="${COVER_IMAGE.href}" alt="${escapeXml(bookTitle)} 封面" style="max-width:100%; max-height:100%" /></div>
+<div><img src="${image.href}" alt="${escapeXml(bookTitle)} 封面" style="max-width:100%; max-height:100%" /></div>
 </body>
 </html>`;
 }
@@ -104,8 +90,6 @@ export function buildEpubNavigation(documents, convert) {
         parent = { section, title, href: document.href, children: [] };
         siblings.push(parent);
       }
-      // A contents-only note may precede the first downloadable chapter.
-      parent.href ??= document.href;
       siblings = parent.children;
     }
     siblings.push(document);
