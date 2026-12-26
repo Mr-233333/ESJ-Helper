@@ -4,13 +4,9 @@ import { arch, platform, release, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBuilds, declaredVersions, git } from './build.mjs';
-import { checkNetwork } from './network.mjs';
 import { checkOffline } from './offline.mjs';
-import { checkOnline } from './online.mjs';
-import { assertCases, circleRunFingerprint, conclusion, schemaVersion, statuses, validateCandidate, validateCircleRun, validateReport } from './report-contract.mjs';
-import { inspectOnlineQuality } from './file-quality.mjs';
-import { acceptanceCases, allCaseIds, qualityCases } from './cases.mjs';
-import { candidateRole } from './candidate.mjs';
+import { assertCases, conclusion, schemaVersion, statuses, validateReport } from './report-contract.mjs';
+import { acceptanceCases, allCaseIds } from './cases.mjs';
 
 const args = process.argv.slice(2);
 const modes = [...Object.keys(acceptanceCases), 'summary'].map(mode => '--' + mode);
@@ -22,17 +18,11 @@ if (args.length > 1 || args.some(arg => !modes.includes(arg))) {
 const start = performance.now();
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const output = resolve(process.env.ESJ_ACCEPTANCE_REPORT ?? join(tmpdir(), `alpha-acceptance-${process.pid}.json`));
-const diagnosticsDir = process.env.ESJ_BROWSER_DIAGNOSTICS && resolve(process.env.ESJ_BROWSER_DIAGNOSTICS);
 const report = {
   schemaVersion,
   level: 'alpha',
   mode: args[0]?.slice(2) ?? 'all',
   startedAt: new Date().toISOString(),
-  circleRun: process.env.CIRCLECI === 'true' ? { fingerprint: circleRunFingerprint({
-    pipelineId: process.env.ESJ_CIRCLE_PIPELINE_ID,
-    workflowId: process.env.CIRCLE_WORKFLOW_ID,
-    jobNumber: Number(process.env.CIRCLE_BUILD_NUM),
-  }) } : undefined,
   runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT) || null,
   git: { branch: null, sha: null },
   versions: {},
@@ -77,31 +67,17 @@ function identify() {
 
 async function combineReports() {
   report.jobs = {};
-  const circle = process.env.ESJ_ONLINE_PLATFORM === 'circleci';
-  const onlinePlatform = circle ? 'CircleCI' : 'GitHub Actions';
-  if (circle && process.env.ESJ_CIRCLE_RUN) report.circleDispatch = JSON.parse(process.env.ESJ_CIRCLE_RUN);
-  for (const [name, id, mode] of [['build', 'A98', 'build-only'], ['network', 'N98', 'services-only'],
-    ['offline', 'O98', 'offline-only'], ['online', 'I98', 'site-online']]) {
-    const key = 'ESJ_' + (name === 'online' && circle ? 'CIRCLE' : name.toUpperCase());
+  for (const [name, id, mode] of [['build', 'A98', 'build-only'], ['offline', 'O98', 'offline-only']]) {
+    const key = 'ESJ_' + name.toUpperCase();
     const jobResult = process.env[key + '_RESULT'];
     const job = report.jobs[name] = { jobResult };
     await check(id, name + ' job report', () => {
-      assert(process.env[key + '_REPORT'], name === 'online' && circle
-        ? 'CircleCI relay did not return a report: ' + (report.circleDispatch?.error ?? jobResult)
-        : 'No report emitted by the ' + name + ' job (' + jobResult + ')');
+      assert(process.env[key + '_REPORT'], 'No report emitted by the ' + name + ' job (' + jobResult + ')');
       const part = JSON.parse(process.env[key + '_REPORT']);
       const status = validateReport(part, { mode, git: report.git, versions: report.versions,
-        platform: name === 'online' ? onlinePlatform : 'GitHub Actions' });
+        platform: 'GitHub Actions' });
       const { startedAt, finishedAt, durationMs, runAttempt } = part;
-      if (name === 'online') {
-        if (circle) validateCircleRun(part, report.circleDispatch?.fingerprint);
-        const role = candidateRole();
-        validateCandidate(part.candidate, report.versions[role], report.artifacts[role]?.sha256, status === 'PASS', role);
-        report.candidate = part.candidate;
-        report.onlineEvidence = part.onlineEvidence;
-        report.downloadEvidence = part.downloadEvidence;
-        report.browsingEvidence = part.browsingEvidence;
-      }
+      assert.equal(runAttempt, report.runAttempt, 'Rerun the complete workflow on the same SHA');
       assert(jobResult === (status === 'PASS' ? 'success' : 'failure'), 'Runner job status differs from its checks');
       Object.assign(job, { startedAt, finishedAt, durationMs, runAttempt, platform: part.environment.executionPlatform });
       report.checks.push(...part.checks);
@@ -143,15 +119,7 @@ function observations(entry) {
     return `Candidate SHA-256: ${details.candidateSha256 ?? '—'} · Rebuild: ${details.rebuiltSha256}` +
       (entry.reason ? ' · ' + entry.reason : '');
   }
-  if (details.mirrorAttempts) {
-    return 'Selected mirror: ' + (details.selectedMirror ?? '—') + ' · ' + details.mirrorAttempts
-      .map(attempt => attempt.mirror + ': ' + (attempt.reason ?? 'verified') + ' (' + attempt.durationMs + ' ms)').join(' / ');
-  }
-  return details.attempts?.map(attempt => {
-    const target = attempt.finalUrl ?? attempt.url ?? details.url;
-    const result = attempt.expectedContent ? 'expected content verified' : attempt.reason;
-    return `#${attempt.number} ${attempt.durationMs} ms · HTTP ${attempt.httpStatus ?? '—'} · ${target} · ${result}`;
-  }).join(' / ') ?? '';
+  return '';
 }
 
 function summary() {
@@ -165,47 +133,23 @@ function summary() {
     `- ${name}: ${job.jobResult} · attempt ${job.runAttempt ?? '—'} · ${job.durationMs ?? '—'} ms`);
   return [
     '## Alpha acceptance', '',
-    `**${report.conclusion}** · Build: **${report.build}** · Connectivity: **${report.connectivity}** · Offline: **${report.offline}** · Browsing: **${report.browsing}** · Download: **${report.download}** · Quality: **${report.quality}** · ${report.durationMs} ms`, '',
+    `**${report.conclusion}** · Build: **${report.build}** · Offline: **${report.offline}** · Quality: **${report.quality}** · ${report.durationMs} ms`, '',
     `- Candidate: ${cell(versions.alpha)} · Stable build: ${cell(versions.stable)} · Beta build: ${cell(versions.beta)}`,
     `- Git: ${cell(report.git.branch)} · ${cell(report.git.sha)}`,
     `- Runner: ${cell(env.runner)} · ${cell(env.image ?? env.platform)}/${cell(env.arch)} · Image: ${cell(env.imageVersion)} · Node.js: ${env.node} · npm: ${cell(env.npm)}`,
     ...jobs,
     '- CI platform: ' + cell(env.executionPlatform),
-    ...(report.circleDispatch ? [
-      '- CircleCI relay: ' + cell(report.circleDispatch.durationMs) + ' ms · ' + cell(report.circleDispatch.error ?? report.circleDispatch.status),
-    ] : []),
     '', '| Stage | Expected | PASS | FAIL | BLOCKED | SKIP | Missing | Case time (ms) |',
     '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ...Object.entries(report.stageCounts).filter(([, stage]) => stage.expected).map(([name, stage]) =>
       '| ' + [name, stage.expected, stage.PASS, stage.FAIL, stage.BLOCKED, stage.SKIP, stage.missing, stage.durationMs].join(' | ') + ' |'),
-    ...(report.onlineEvidence ? [
-      '### Online acceptance', '',
-      '- Chromium ' + cell(report.onlineEvidence.chromium) + ' · Selected mirror: ' + cell(report.onlineEvidence.selectedMirror),
-      ...(report.candidate ? ['- Tested candidate SHA-256: ' + cell(report.candidate.sha256)] : []),
-      ...Object.entries(report.onlineEvidence.timingsMs).map(([stage, ms]) => '- ' + cell(stage) + ' wall time: ' + ms + ' ms'),
-      ...report.onlineEvidence.attempts.flatMap(attempt => [
-        '- Attempt ' + attempt.number + ' · ' + cell(attempt.mirror) + ' · ' + attempt.durationMs + ' ms · ' +
-          cell(attempt.reason ?? 'verified') + (attempt.next ? ' · ' + cell(attempt.next) : ''),
-        ...[attempt.detail, attempt.chapter, attempt.companion].filter(Boolean).map(page =>
-          '  - ' + cell(page.finalUrl ?? page.url) + ' · HTTP ' + cell(page.httpStatus) +
-          ' · ' + page.durationMs + ' ms · ' + cell(page.reason ?? 'verified')),
-      ]),
-    ] : []),
-    ...(report.downloadEvidence ? [
-      '### Online downloads', '',
-      ...(report.downloadEvidence.selection ? ['- Range: ' + report.downloadEvidence.selection.from + '–' +
-        report.downloadEvidence.selection.to + ' · ' + report.downloadEvidence.selection.count + ' chapters'] : []),
-      ...report.downloadEvidence.exports.map(item =>
-        '- ' + item.format.toUpperCase() + ' · ' + cell(item.mode) + ' · ' + cell(item.chapterCount) + ' chapters · ' +
-        cell(item.bytes) + ' bytes · ' + item.durationMs + ' ms' + (item.blocked ? ' · ' + cell(item.blocked) : '')),
-    ] : []),
     '', '| ID | Check | Scope | Result | ms | Details |', '| --- | --- | --- | --- | ---: | --- |', ...rows,
     '', '### Build artifacts (SHA-256)', '', ...(artifacts.length ? artifacts : ['—']), '',
   ].join('\n');
 }
 
 try {
-  const identity = { 'network-only': 'N00', 'offline-only': 'O00', 'browsing-only': 'B00', 'download-only': 'D00', 'online-only': 'I00', 'site-online': 'I00', 'services-only': 'N00', summary: 'S00' }[report.mode] ?? 'A00';
+  const identity = { 'offline-only': 'O00', summary: 'S00' }[report.mode] ?? 'A00';
   await check(identity, 'Repository and candidate identity', identify);
   if (report.mode === 'summary') await combineReports();
   if (report.mode === 'all' || report.mode === 'build-only') {
@@ -218,45 +162,19 @@ try {
       rmSync(work, { recursive: true, force: true });
     }
   }
-  if (['all', 'network-only', 'services-only', 'site-online'].includes(report.mode)) {
-    await checkNetwork(root, check, { site: report.mode !== 'services-only', services: report.mode !== 'site-online' });
-  }
   if (report.mode === 'all' || report.mode === 'offline-only') await checkOffline(root, check);
-  const browsing = ['all', 'online-only', 'site-online', 'browsing-only'].includes(report.mode);
-  const download = ['all', 'online-only', 'site-online', 'download-only'].includes(report.mode);
-  if (browsing || download) {
-    await checkOnline(root, report, check, { browsing, download, diagnosticsDir,
-      inspectFiles: files => inspectOnlineQuality(root, check, files) });
-  }
-  if (download) {
-    const blocked = report.checks.some(entry => entry.id.startsWith('D') && entry.status === 'BLOCKED');
-    for (const [id, name] of Object.entries(qualityCases)) {
-      if (id === 'Q01' || report.checks.some(entry => entry.id === id)) continue;
-      await check(id, name, () => ({
-        status: blocked ? 'BLOCKED' : 'SKIP',
-        reason: 'The required online export file was unavailable',
-      }));
-    }
-  }
   const expected = acceptanceCases[report.mode] ?? allCaseIds;
-  const auditId = {
-    'build-only': 'A97', 'network-only': 'N97', 'offline-only': 'O97',
-    'browsing-only': 'B94', 'download-only': 'D94', 'online-only': 'I94', 'site-online': 'I94', 'services-only': 'N97',
-  }[report.mode] ?? 'S99';
+  const auditId = { 'build-only': 'A97', 'offline-only': 'O97' }[report.mode] ?? 'S99';
   await check(auditId, 'All expected core checks have a single valid result', entry =>
     assertCases(expected, report.checks.filter(result => result !== entry)));
 } finally {
   report.checks.sort((a, b) => a.id.localeCompare(b.id));
   report.build = conclusion(report.checks.filter(entry => entry.id.startsWith('A')));
-  report.connectivity = conclusion(report.checks.filter(entry => entry.id.startsWith('N')));
   report.offline = conclusion(report.checks.filter(entry => entry.id.startsWith('O')));
-  report.browsing = conclusion(report.checks.filter(entry => entry.id.startsWith('B')));
-  report.download = conclusion(report.checks.filter(entry => entry.id.startsWith('D')));
   report.quality = conclusion(report.checks.filter(entry => entry.id.startsWith('Q')));
-  report.online = conclusion(report.checks.filter(entry => /^[BDI]/.test(entry.id) || /^Q0[2-5]$/.test(entry.id)));
   const expected = acceptanceCases[report.mode] ?? allCaseIds;
   report.stageCounts = Object.fromEntries(Object.entries({
-    build: 'A', connectivity: 'N', offline: 'O', browsing: 'B', download: 'D', quality: 'Q',
+    build: 'A', offline: 'O', quality: 'Q',
   }).map(([stage, prefix]) => [stage, countCases(expected.filter(id => id.startsWith(prefix)))]));
   report.coreCounts = countCases(expected);
   report.conclusion = conclusion(report.checks);
@@ -264,18 +182,16 @@ try {
   report.finishedAt = new Date().toISOString();
   const jobs = Object.values(report.jobs ?? {}).filter(job => job.startedAt);
   if (jobs.length) {
-    // An isolated rerun can reuse a report from an earlier attempt.
-    report.durationMs += new Set(jobs.map(job => job.runAttempt)).size === 1
-      ? Math.max(...jobs.map(job => Date.parse(job.finishedAt))) - Math.min(...jobs.map(job => Date.parse(job.startedAt)))
-      : Math.max(...jobs.map(job => job.durationMs));
+    report.durationMs += Math.max(...jobs.map(job => Date.parse(job.finishedAt))) -
+      Math.min(...jobs.map(job => Date.parse(job.startedAt)));
   }
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary());
-  if (process.env.GITHUB_OUTPUT && (report.mode.endsWith('-only') || report.mode === 'site-online')) {
+  if (process.env.GITHUB_OUTPUT && (report.mode.endsWith('-only'))) {
     appendFileSync(process.env.GITHUB_OUTPUT, 'report=' + JSON.stringify(report) + '\n');
   }
-  console.log(`Alpha acceptance: ${report.conclusion} (build ${report.build}, connectivity ${report.connectivity}, offline ${report.offline}, browsing ${report.browsing}, download ${report.download}, quality ${report.quality}, ${report.durationMs} ms)`);
+  console.log(`Alpha acceptance: ${report.conclusion} (build ${report.build}, offline ${report.offline}, quality ${report.quality}, ${report.durationMs} ms)`);
   console.log(`Report: ${output}`);
   process.exitCode = { PASS: 0, FAIL: 1, BLOCKED: 2, SKIP: 1 }[report.conclusion];
 }

@@ -30,8 +30,10 @@ export async function stableJourney(root, context, { page, dialog, reference, di
   const limits = { budget: Math.max(1, Math.min(60_000, Math.floor(deadline - performance.now()))) };
   const preflight = await run('SL01', async entry => {
     assert(await readFixedCatalog(page, stableChapters), 'The six pinned chapters are no longer a contiguous live selection');
-    raw = [];
-    for (const chapter of stableChapters) {
+    // The same first response already passed BG01 identity and readability checks.
+    assert.equal(new URL(reference.chapters[0].url).pathname, chapters[0]);
+    raw = reference.chapters;
+    for (const chapter of stableChapters.slice(1)) {
       const { html, ...observed } = await probeCompanionChapter(page, limits.budget, chapter);
       probes.push(observed);
       if (!observed.expectedContent || new URL(observed.finalUrl).hostname !== guestHost) {

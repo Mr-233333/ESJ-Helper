@@ -9,8 +9,8 @@ import { declaredVersions, git as gitCommand } from './build.mjs';
 import { candidateIdentity, candidateRole } from './candidate.mjs';
 import { betaOfflineCases } from './beta-offline-cases.mjs';
 import { validateBetaBundle } from './beta-contract.mjs';
-import { assertCases, conclusion, schemaVersion, statuses, validateCircleRun } from './report-contract.mjs';
-import { allCaseIds } from './cases.mjs';
+import { assertCases, circleRunFingerprint, conclusion, schemaVersion, statuses, validateCircleRun } from './report-contract.mjs';
+import { allCaseIds, guestCaseIds } from './cases.mjs';
 import { betaOnlineIds } from './beta-online-cases.mjs';
 import { stableOfflineCases, stableOnlineCases } from './stable-cases.mjs';
 import { deferredReleaseChecks, validateStableChecks } from './stable-contract.mjs';
@@ -91,14 +91,14 @@ function summary() {
     const result = validateBetaBundle(bundle, { mode: name === 'OFFLINE' ? 'offline' : 'online', git, versions, role, sha, platform });
     assert.equal(process.env['ESJ_' + name + '_RESULT'], result === 'PASS' ? 'success' : 'failure');
   }
-  if (remote) validateCircleRun(online.alpha, JSON.parse(process.env.ESJ_CIRCLE_RUN).fingerprint);
+  if (remote) validateCircleRun(online, JSON.parse(process.env.ESJ_CIRCLE_RUN).fingerprint);
   report.candidate = online.candidate;
   report.extensions = { offline: offline.extended, online: online.extended };
   report.elapsed = { offlineMs: offline.durationMs, onlineMs: online.durationMs };
-  const overrides = { ESJ_OFFLINE_REPORT: JSON.stringify(offline.alpha), ESJ_OFFLINE_RESULT: offline.alpha.conclusion === 'PASS' ? 'success' : 'failure',
-    ['ESJ_' + (remote ? 'CIRCLE' : 'ONLINE') + '_REPORT']: JSON.stringify(online.alpha),
-    ['ESJ_' + (remote ? 'CIRCLE' : 'ONLINE') + '_RESULT']: online.alpha.conclusion === 'PASS' ? 'success' : 'failure' };
-  report.alpha = child('alpha', ['--summary'], overrides, 30_000);
+  report.alpha = child('alpha', ['--summary'], {
+    ESJ_OFFLINE_REPORT: JSON.stringify(offline.alpha),
+    ESJ_OFFLINE_RESULT: offline.alpha.conclusion === 'PASS' ? 'success' : 'failure',
+  }, 30_000);
   const rows = [...report.alpha.checks, ...offline.extended.checks, ...online.extended.checks];
   if (stable) {
     const started = performance.now();
@@ -124,7 +124,15 @@ function summary() {
     report.releaseGate = { automation, maintainer: 'SKIP', status: automation === 'PASS' ? 'SKIP' : automation,
       reason: automation === 'PASS' ? 'Maintainer confirmation is recorded outside automated qualification' :
         'Stable automation has not passed' };
+  } else {
+    const core = rows.filter(row => allCaseIds.includes(row.id) || Object.hasOwn(betaOfflineCases, row.id) || guestCaseIds.includes(row.id));
+    report.coreCounts = { expected: allCaseIds.length + Object.keys(betaOfflineCases).length + guestCaseIds.length,
+      ...Object.fromEntries(statuses.map(status => [status, core.filter(row => row.status === status).length])) };
   }
+  assert.equal(report.alpha.conclusion, conclusion(report.alpha.checks));
+  report.runId = Number(process.env.GITHUB_RUN_ID) || null;
+  report.runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT) || null;
+  report.required = rows.filter(row => row.required).length;
   return conclusion(rows);
 }
 
@@ -137,10 +145,14 @@ try {
     const online = mode === 'online';
     // The full Alpha offline suite shares one child process. Its aggregate
     // budget must cover all 59 cases, including the individual EPUBCheck runs.
-    report.alpha = child('alpha', [online ? '--site-online' : '--offline-only'], {}, online ? 450_000 : 300_000);
+    if (!online) report.alpha = child('alpha', ['--offline-only'], {}, 300_000);
+    if (online && process.env.CIRCLECI === 'true') report.circleRun = { fingerprint: circleRunFingerprint({
+      pipelineId: process.env.ESJ_CIRCLE_PIPELINE_ID, workflowId: process.env.CIRCLE_WORKFLOW_ID,
+      jobNumber: Number(process.env.CIRCLE_BUILD_NUM),
+    }) };
     report.extended = online ? child('beta-online', [], {}, stable ? 860_000 : 620_000) : await offlineChecks();
     if (stable) report.stable = online ? { checks: report.extended.stable } : await stableOffline();
-    report.conclusion = conclusion([...report.alpha.checks, ...report.extended.checks, ...report.stable?.checks ?? []]);
+    report.conclusion = conclusion([...(report.alpha?.checks ?? []), ...report.extended.checks, ...report.stable?.checks ?? []]);
     validateBetaBundle(report, { mode, git, versions, role, platform: executionPlatform, sha: report.candidate.sha256 });
   }
 } catch (error) {
@@ -161,10 +173,11 @@ try {
       '## ' + (stable ? 'Stable' : 'Beta') + ' acceptance · ' + report.conclusion, '',
       '- Candidate: ' + (report.candidate?.version ?? role) + ' · ' + git.sha,
       '- SHA-256: ' + (report.candidate?.sha256 ?? '—'),
-      '- Alpha core: ' + (report.alpha ? report.alpha.coreCounts.PASS + '/' + report.alpha.coreCounts.expected : 'unverified'),
+      '- Build and offline: ' + (report.alpha ? report.alpha.coreCounts.PASS + '/' + report.alpha.coreCounts.expected : 'unverified'),
       '- Extended offline elapsed: ' + (report.elapsed?.offlineMs ?? '—') + ' ms',
       '- Selected online platform elapsed: ' + (report.elapsed?.onlineMs ?? '—') + ' ms',
-      ...(report.coreCounts ? ['- Stable core: ' + report.coreCounts.PASS + '/' + report.coreCounts.expected,
+      ...(report.coreCounts ? ['- Core: ' + report.coreCounts.PASS + '/' + report.coreCounts.expected] : []),
+      ...(stable && report.releaseGate ? [
         '- Maintainer confirmation: ' + report.releaseGate.maintainer] : []),
       ...(report.error ? ['- ' + escape(report.error)] : []), '',
       '| ID | Result | ms | Details |', '| --- | --- | ---: | --- |',

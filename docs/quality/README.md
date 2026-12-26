@@ -2,9 +2,9 @@
 
 | 层级 | 现行范围 | 入口 |
 | --- | --- | --- |
-| Alpha | 开发候选的可复现构建、离线回归、真实网站浏览与小范围导出、格式和合规检查 | [Alpha 验收](alpha.md) |
-| Beta | 复用 Alpha，增加跨浏览器离线压力测试和多样本在线导出，验证实际预发布候选 | [Beta 验收](beta.md) |
-| Stable | 继承 Beta，对正式候选验收多章导出、完整阅读及版本晋升，按维护者对该阶段的条件授权放行 | [Stable 验收](stable.md) |
+| Alpha | 开发候选的可复现构建、离线回归与合成 EPUB 合规检查 | [Alpha 验收](alpha.md) |
+| Beta | 复用 Alpha，增加跨浏览器离线压力测试和固定两章游客导出及隔离登录重放，验证实际预发布候选 | [Beta 验收](beta.md) |
+| Stable | 复用离线检查，扩大真实样本，对正式候选验收多章导出、完整阅读及版本晋升，按维护者对该阶段的条件授权放行 | [Stable 验收](stable.md) |
 
 用例清单以仓库测试代码为准。已发表的运行结果说明当次候选的实际表现。是否发布还须满足[发布准入](../release.md#发布准入)并获得授权。
 
@@ -17,7 +17,7 @@
 | `BLOCKED` | 目标站点、CDN、图床等外部条件受阻，无法验证。保留受阻阶段和可公开的原因。 |
 | `SKIP` | 当前范围内的用例因前置条件未满足而未执行。记录依赖关系。 |
 
-汇总只按必测项裁定，优先级为 `FAIL`、`BLOCKED`，其余情况只有全部必测项通过才为 `PASS`，否则为 `SKIP`。Alpha 的 N01 是非阻断的游客首页探测，Beta 沿用这一标志。命令退出码为 PASS 对应 0、BLOCKED 对应 2，FAIL 或 SKIP 对应 1。契约实现见 [report-contract.mjs](../../scripts/acceptance/report-contract.mjs)。
+汇总只按必测项裁定，优先级为 `FAIL`、`BLOCKED`，其余情况只有全部必测项通过才为 `PASS`，否则为 `SKIP`。命令退出码为 PASS 对应 0、BLOCKED 对应 2，FAIL 或 SKIP 对应 1。契约实现见 [report-contract.mjs](../../scripts/acceptance/report-contract.mjs)。
 
 登录态检查独立计数，使用 [可信门禁](../ci.md#受保护的自动验收)。另区分会话缺失或失效的 `AUTH_REQUIRED` 和传输异常的 `NETWORK_ERROR`。所有必测项仅接受 PASS，缺失、伪造、身份不符、阻塞或跳过均阻断晋升。登录态检查不增加原有游客核心数。
 

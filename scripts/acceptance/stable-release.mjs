@@ -39,7 +39,7 @@ export function qualification(report, version = stableVersion) {
   assert.equal(automation, 'PASS', 'Stable automation did not pass');
   const count = allCaseIds.length + Object.keys(betaOfflineCases).length + betaOnlineIds.length +
     Object.keys(stableOfflineCases).length + Object.keys(stableOnlineCases).length;
-  assert(report.coreCounts?.expected === count && report.coreCounts.PASS === count - (alpha.checks.find(row => row.id === 'N01').status === 'PASS' ? 0 : 1),
+  assert(report.coreCounts?.expected === count && report.coreCounts.PASS === count,
     'Stable core check counts are incomplete');
   assert(candidate?.file === 'ESJ-Helper.user.js' && candidate.version === version &&
     /^[a-f0-9]{64}$/.test(candidate.sha256) && candidate.sha256 === alpha.artifacts.stable.sha256 &&

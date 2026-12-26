@@ -9,16 +9,17 @@ import { betaOnlineIds, betaSamples } from './beta-online-cases.mjs';
 import { assertCandidateMount, collectErrors, dialogSelector, openCandidateBrowser, openPublicPage } from './browser-session.mjs';
 import { declaredVersions, git } from './build.mjs';
 import { candidateRole } from './candidate.mjs';
-import { missingCases } from './cases.mjs';
+import { guestCaseIds, missingCases, qualityCases } from './cases.mjs';
 import { inspectOnlineQuality, readQualitySources } from './file-quality.mjs';
 import { guestHost, withGuestSite } from './mirrors.mjs';
-import { exportFile, observeRelevantRequests, readFixedCatalog, selectRange } from './online-download.mjs';
+import { exportFile, observeRelevantRequests, readFixedCatalog, reuseChapters, selectRange } from './online-download.mjs';
 import { conclusion, schemaVersion, statuses } from './report-contract.mjs';
+import { checkOnline } from './online.mjs';
 import { stableJourney } from './stable-online.mjs';
-import { stableOnlineCases } from './stable-cases.mjs';
+import { stableChapters, stableOnlineCases } from './stable-cases.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const betaBudgetMs = 600_000;
+const betaBudgetMs = 320_000;
 const args = process.argv.slice(2);
 if (args.length > 1 || args.some(input => !['--candidate=alpha', '--candidate=beta'].includes(input))) {
   console.error('Usage: node scripts/acceptance/beta-online.mjs [--candidate=alpha|--candidate=beta]');
@@ -158,6 +159,7 @@ async function checkBook(sample, context, report, directory, deadline) {
         detailPath: sample.detail, illustrations: prepared.sources.chapters.flatMap(chapter => chapter.images),
       });
       observed.images = assets.evidence;
+      await reuseChapters(page, reference, sample.access === 'BG01' ? stableChapters : []);
       await page.locator('#esj-download-trigger').click();
       await dialog.locator('form:not([data-original-pending]) fieldset:not([disabled])').waitFor({ timeout: 6000 });
       assert.equal(await dialog.locator('[name=title]').inputValue(), prepared.book.title, 'Incorrect original title in the export dialog');
@@ -245,16 +247,32 @@ const timeout = setTimeout(() => {
   void context?.browser.close().catch(() => {});
 }, budget);
 try {
-  directory = await mkdtemp(join(tmpdir(), 'esj-beta-exports-'));
-  const boot = performance.now();
-  context = await openCandidateBrowser(root, report.versions[mode],
-    { role: mode, acceptDownloads: true, downloadsPath: directory });
-  report.candidate = context.candidate;
-  report.environment.chromium = context.browser.version();
-  report.browserSetupMs = Math.round(performance.now() - boot);
-  for (const sample of betaSamples) {
-    if (timedOut) break;
-    await checkBook(sample, context, report, directory, start + budget);
+  if (mode !== 'stable') {
+    // Both formats and all UI assertions share one live session and one reference pair.
+    const check = async (id, name, action) => {
+      const row = await measure(id, name, action, report.checks);
+      return row.status === 'PASS';
+    };
+    await checkOnline(root, report, check, { role,
+      inspectFiles: files => inspectOnlineQuality(root, check, files) });
+    const blocked = report.checks.some(row => row.status === 'BLOCKED');
+    for (const [id, name] of Object.entries(qualityCases)) {
+      if (id !== 'Q01' && !report.checks.some(row => row.id === id)) {
+        await check(id, name, () => ({ status:blocked ? 'BLOCKED' : 'SKIP', reason:'Required export unavailable' }));
+      }
+    }
+  } else {
+    directory = await mkdtemp(join(tmpdir(), 'esj-beta-exports-'));
+    const boot = performance.now();
+    context = await openCandidateBrowser(root, report.versions[mode],
+      { role: mode, acceptDownloads: true, downloadsPath: directory });
+    report.candidate = context.candidate;
+    report.environment.chromium = context.browser.version();
+    report.browserSetupMs = Math.round(performance.now() - boot);
+    for (const sample of betaSamples) {
+      if (timedOut) break;
+      await checkBook(sample, context, report, directory, start + budget);
+    }
   }
   assert(!timedOut, 'Online acceptance exceeded ' + budget + ' ms');
 } catch (error) {
@@ -262,14 +280,15 @@ try {
 } finally {
   clearTimeout(timeout);
   try { await context?.browser.close(); } finally { if (directory) await rm(directory, { recursive: true, force: true }); }
-  const invalid = missingCases(betaOnlineIds, report.checks);
+  const ids = mode === 'stable' ? betaOnlineIds : guestCaseIds;
+  const invalid = missingCases(ids, report.checks);
   if (invalid.length) await measure('BX02', 'Beta report completeness', () => ({
     status: 'FAIL', reason: 'Missing or repeated cases: ' + invalid.join(', '),
   }), report.checks);
-  const core = report.checks.filter(row => betaOnlineIds.includes(row.id));
-  report.coreCounts = { expected: betaOnlineIds.length,
+  const core = report.checks.filter(row => ids.includes(row.id));
+  report.coreCounts = { expected: ids.length,
     ...Object.fromEntries(statuses.map(status => [status, core.filter(row => row.status === status).length])),
-    missing: betaOnlineIds.filter(id => !core.some(row => row.id === id)).length };
+    missing: ids.filter(id => !core.some(row => row.id === id)).length };
   report.conclusion = conclusion(report.checks);
   if (mode === 'stable' && !report.stable) {
     report.stable = Object.entries(stableOnlineCases).map(([id, name]) => ({

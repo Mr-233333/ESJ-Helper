@@ -2,20 +2,37 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { createHash } from 'node:crypto';
-import { checkProduct, cleanupPromotion, dispatch, publish, verifyJobs, verifyReport, verifyRun, verifyTrusted } from '../../scripts/release.mjs';
+import { checkProduct, cleanupPromotion, dispatch, publish, verifyJobs, verifyReport, verifyRun, sourceRun, verifyTrusted } from '../../scripts/release.mjs';
 import { betaOnlineIds, betaSamples } from '../../scripts/acceptance/beta-online-cases.mjs';
-import { acceptanceCases, advisoryCaseIds, allCaseIds } from '../../scripts/acceptance/cases.mjs';
+import { acceptanceCases, guestCaseIds, allCaseIds } from '../../scripts/acceptance/cases.mjs';
 import { validateBetaBundle } from '../../scripts/acceptance/beta-contract.mjs';
 import { betaOfflineCases } from '../../scripts/acceptance/beta-offline-cases.mjs';
 import { dispatchCircle, publicCircleDispatch } from '../../scripts/acceptance/circle-dispatch.mjs';
 import { installGmRequest, registerImageBridge } from '../../scripts/acceptance/cover.mjs';
+import { reuseChapters } from '../../scripts/acceptance/online-download.mjs';
 import { guestBook, guestHost } from '../../scripts/acceptance/mirrors.mjs';
-import { homepage } from '../../scripts/acceptance/network.mjs';
+import { accessIssue, mirrorOf, withGuestSite } from '../../scripts/acceptance/mirrors.mjs';
 import { circleRunFingerprint, validateCircleRun, validateReport } from '../../scripts/acceptance/report-contract.mjs';
 import { stableOfflineCases, stableOnlineCases } from '../../scripts/acceptance/stable-cases.mjs';
 import { deferredReleaseChecks, validateStableChecks } from '../../scripts/acceptance/stable-contract.mjs';
 
 const origin = 'https://' + guestHost;
+
+test('Only verified guest responses can be reused and reader navigation stays live', async () => {
+  const url = origin + guestBook.chapter;
+  let handler;
+  await reuseChapters({ route(pattern, action) { assert(pattern.test(url)); handler = action; } },
+    { chapters:[{ url, html:'fixture' }] });
+  const request = (address, type = 'fetch', method = 'GET') => handler({
+    request: () => ({ method:() => method, resourceType:() => type, url:() => address }),
+    fulfill: ({ body }) => body, abort:() => 'blocked', continue:() => 'live',
+  });
+  assert.equal(request(url), 'fixture');
+  assert.equal(request(url, 'document'), 'live');
+  assert.equal(request(url, 'fetch', 'POST'), 'blocked');
+  assert.equal(request(url.replace(guestHost, 'other.invalid')), 'blocked');
+  assert.equal(request(url.replace('580517', '999999')), 'blocked');
+});
 
 function stableChecks() {
   const result = (id, status = 'PASS') => ({ id, status, required: true, durationMs: 0 });
@@ -43,17 +60,16 @@ test('Stable requires the real EPUB results and reports publication checks separ
   assert.deepEqual(deferredReleaseChecks().map(row => [row.id, row.status]), [['SR01', 'SKIP'], ['SR02', 'SKIP']]);
 });
 
-test('Guest homepage accepts a forum category table and rejects unrelated or wrong-host pages', () => {
-  const layout = '<div class="offcanvas-wrapper"><header class="navbar"></header>';
-  const guest = '<title>論壇 - ESJ Zone</title>' + layout +
-    '<table class="table forum-board"><tr><td><div class="forum-desc"><a href="/forum/123/">Category</a></div></td></tr></table>';
-  const books = '<title>ESJ Zone</title>' + layout + '<a href="/detail/123.html">Book</a>';
-  assert.equal(homepage(guest, new URL(origin)).pageType, 'guest-forum');
-  assert.equal(homepage(books, new URL(origin)).pageType, 'book-home');
-  assert.equal(homepage(guest, new URL('https://esjzone.one/')), false);
-  assert.equal(homepage('<title>Just a moment</title>' + layout, new URL(origin)), false);
-  assert.ok(homepage(guest.replace('forum-board', 'something-else'), new URL(origin)).reason);
-  assert.equal(homepage(guest, new URL(origin + '/forum/')), false);
+test('Guest access never retries challenges, login walls or an unapproved host', async () => {
+  assert.equal(mirrorOf('esjzone.one'), undefined);
+  for (const issue of [accessIssue(200, new URL(origin), { challenge:true }),
+    accessIssue(200, new URL(origin + '/my/login')), accessIssue(403, new URL(origin))]) {
+    assert(issue);
+    const observed = await withGuestSite(async () => ({ detail: issue, chapter:{ code:'timeout' } }),
+      ['detail','chapter'], { retry:true });
+    assert.equal(observed.attempts.length, 1);
+    assert(!observed.selectedMirror);
+  }
 });
 
 test('GM legacy callbacks, modern Promise, Blob and ArrayBuffer, timeout, abort and errors', async () => {
@@ -121,15 +137,15 @@ const workflow = '22222222-2222-2222-2222-222222222222';
 const jobId = '33333333-3333-3333-3333-333333333333';
 const slug = 'circleci/org/project';
 const report = () => ({
-  schemaVersion: 8, mode: 'site-online', git, versions, environment: { executionPlatform: 'CircleCI' },
+  schemaVersion: 9, mode: 'offline-only', git, versions, environment: { executionPlatform: 'CircleCI' },
   durationMs: 1, startedAt: '2026-01-01', finishedAt: '2026-01-02', conclusion: 'PASS',
-  checks: acceptanceCases['site-online'].map(id => ({ id, required: !advisoryCaseIds.includes(id), status: 'PASS', durationMs: 0 })),
+  checks: acceptanceCases['offline-only'].map(id => ({ id, required: true, status: 'PASS', durationMs: 0 })),
   candidate: { file: 'ESJ-Helper.alpha.user.js', version: versions.alpha, sha256: candidateSha },
   circleRun: { fingerprint: circleRunFingerprint({ pipelineId: pipeline, workflowId: workflow, jobNumber: 1 }) },
 });
 
 test('Report rejects schema, identity, missing and duplicate required checks', () => {
-  const identity = { mode: 'site-online', git, versions, platform: 'CircleCI' };
+  const identity = { mode: 'offline-only', git, versions, platform: 'CircleCI' };
   assert.equal(validateReport(report(), identity), 'PASS');
   assert.throws(() => validateReport(undefined, identity), /schema/);
   for (const change of [
@@ -173,7 +189,11 @@ function mockCircle(variant = '') {
     const url = new URL(input);
     if (url.hostname === 'signed.s3.amazonaws.com') {
       assert(!options.headers['Circle-Token']);
-      const part = report();
+      const rows = guestCaseIds.map(id => ({ id, required:true, status:'PASS', durationMs:0 }));
+      rows.find(row => row.id === 'Q05').details = { counts:{ fatal:0, error:0, warning:0 } };
+      const part = { ...report(), level:'beta', mode:'online', candidateRole:'alpha',
+        extended:{ ...report(), candidateRole:'alpha', checks:rows } };
+      if (variant === 'omitted') rows.pop();
       Object.assign(part.circleRun, { pipelineId: pipeline, workflowId: workflow, jobNumber: 1 });
       if (variant === 'artifact-mismatch') {
         part.circleRun.fingerprint = circleRunFingerprint({ pipelineId: pipeline, workflowId: workflow, jobNumber: 2 });
@@ -191,7 +211,7 @@ function mockCircle(variant = '') {
     if (url.pathname.endsWith('/pipeline/run')) {
       assert.equal(options.method, 'POST');
       assert.deepEqual(JSON.parse(options.body), { definition_id: workflow, config: { branch: 'dev' },
-        checkout: { branch: 'dev' }, parameters: { online_acceptance: true } });
+        checkout: { branch: 'dev' }, parameters: { beta_acceptance: 'alpha' } });
       triggers++;
       return Response.json({ id: pipeline, number: 1 });
     }
@@ -199,7 +219,7 @@ function mockCircle(variant = '') {
       polls++;
       if (variant === 'registering' && polls === 1) return new Response(null, { status: 404 });
       return Response.json({ items: [
-        { id: workflow, name: 'alpha-online', pipeline_id: pipeline,
+        { id: workflow, name: 'beta-online', pipeline_id: pipeline,
           status: polls === 1 ? 'running' : variant === 'canceled' ? 'canceled' : 'success' },
       ] });
     }
@@ -213,11 +233,11 @@ function mockCircle(variant = '') {
       project_id: variant === 'other-job' ? 'another-project' : 'project', pipeline_id: pipeline,
       workflow_id: workflow, job_number: 1, status: 'success' });
     if (url.pathname.endsWith('/artifacts')) return Response.json({ items: variant === 'missing' ? [] : [
-      { path: 'alpha-online.json', url: 'https://output.circle-artifacts.com/report' },
+      { path: 'beta-online.json', url: 'https://output.circle-artifacts.com/report' },
     ] });
     assert.fail('Unexpected mock path');
   };
-  return { run: () => dispatchCircle({ token, slug, definition: workflow, git, versions, candidateSha, remote, fetcher, interval: 1 }),
+  return { run: () => dispatchCircle({ suite:'beta', role:'alpha', token, slug, definition: workflow, git, versions, candidateSha, remote, fetcher, interval: 1 }),
     remote, triggers: () => triggers };
 }
 
@@ -259,7 +279,7 @@ test('Relay permits a short registration delay without a second trigger', async 
 
 test('Relay rejects auth, canceled job, different revision, missing and invalid artifacts', async () => {
   for (const [variant, problem] of [['auth', /HTTP 401/], ['canceled', /canceled/], ['revision', /revision/],
-    ['missing', /missing/], ['bad-json', /JSON/], ['artifact-mismatch', /identity/], ['other-job', /job identity/]]) {
+    ['missing', /missing/], ['omitted', /Missing/], ['bad-json', /JSON/], ['artifact-mismatch', /identity/], ['other-job', /job identity/]]) {
     const mock = mockCircle(variant);
     await assert.rejects(mock.run(), problem);
     assert.equal(mock.triggers(), variant === 'auth' ? 0 : 1);
@@ -281,13 +301,13 @@ function promotion(level) {
   if (stable) Object.assign(a, { main:'5'.repeat(40), badge:'6'.repeat(64) });
   const candidate = { file:stable ? 'ESJ-Helper.user.js' : 'ESJ-Helper.beta.user.js', version, sha256:a.digest };
   const part = ids => ({ conclusion:'PASS', checks:ids.map(id =>
-    ({ id, status:'PASS', required:!advisoryCaseIds.includes(id), durationMs:1 })) });
-  const common = { schemaVersion:8, mode:'summary', git, versions:{ [level]:version }, candidate };
+    ({ id, status:'PASS', required:true, durationMs:1 })) });
+  const common = { schemaVersion:9, runId:a.run, runAttempt:1, mode:'summary', git, versions:{ [level]:version }, candidate };
   const build = { [level]:{ ...candidate, bytes:bytes.length }, badge:{ file:'assets/badges/version.png', sha256:a.badge } };
   const report = { ...common, level, candidateRole:level, conclusion:'PASS',
     environment:{ executionPlatform:'GitHub Actions' },
     alpha:{ ...common, runAttempt:1, ...part(allCaseIds), artifacts:build },
-    extensions:{ offline:part(Object.keys(betaOfflineCases)), online:part([...betaOnlineIds,...betaSamples.map(s => s.access + 'UI')]) } };
+    extensions:{ offline:part(Object.keys(betaOfflineCases)), online:part(stable ? [...betaOnlineIds,...betaSamples.map(s => s.access + 'UI')] : guestCaseIds) } };
   Object.assign(report.extensions.online, { git, candidate, candidateRole:level, versions:common.versions });
   if (stable) {
     const preRelease = part(Object.keys(stableOfflineCases)).checks, online = stableChecks();
@@ -295,6 +315,8 @@ function promotion(level) {
     Object.assign(report, { releaseGate:{ automation:'PASS', maintainer:'SKIP', status:'SKIP' },
       coreCounts:{ expected, PASS:expected }, stable:{ badgeSha256:a.badge, preRelease, online } });
   }
+  report.required = report.alpha.checks.length + report.extensions.offline.checks.length +
+    report.extensions.online.checks.length + (stable ? report.stable.preRelease.length + report.stable.online.length : 0);
   return { a, from, bytes, body, report };
 }
 
@@ -323,7 +345,7 @@ for (const level of ['beta','stable']) {
     verifyReport(a, report);
     for (const mutate of [r => { r.candidateRole = 'alpha'; }, r => { r.git.sha = a.base; },
       r => { r.candidate.sha256 = candidateSha; }, r => { r.alpha.artifacts[level].bytes++; },
-      r => { r.extensions.online.checks.pop(); }, r => { r.extensions.offline.checks[0].status = 'BLOCKED'; }]) {
+      r => { r.runId++; }, r => { r.runAttempt++; }, r => { r.extensions.online.checks.pop(); }, r => { r.extensions.offline.checks[0].status = 'BLOCKED'; }]) {
       const wrong = structuredClone(report);
       mutate(wrong);
       assert.throws(() => verifyReport(a, wrong));
@@ -454,8 +476,16 @@ test('Release rejects drills, mismatched runs and missing or unbound AUTH result
   for (const wrong of [{ id:40 }, { run_attempt:2 }, { actor:{ login:'bot' } }, { event:'push' }, { head_branch:'main' }]) {
     assert.throws(() => check({ ...run, ...wrong }));
   }
+  const alpha = { ...run, path:'.github/workflows/alpha-acceptance.yml', event:'push' };
+  const candidates = [alpha, { ...alpha, id:100, event:'workflow_dispatch' }, { ...alpha, id:101, run_attempt:2 }];
+  assert.equal(sourceRun(candidates, 'alpha', a.sha), 100);
+  assert.equal(sourceRun(candidates, 'alpha', a.sha, alpha.id), alpha.id);
+  for (const n of [101, 0, '1e2']) assert.throws(() => sourceRun(candidates, 'alpha', a.sha, n));
+  assert.throws(() => sourceRun(candidates, 'alpha', a.source));
   const jobs = ['Build checks','Unified acceptance result','AUTH stable ' + a.digest + ' / Trusted check']
     .map(name => ({ name, run_id:a.run, head_sha:a.sha, run_attempt:1, conclusion:'success' }));
+  verifyJobs([...jobs.slice(0,2), { ...jobs[0], name:'Offline regression' }], 'alpha', a.sha, a.run, a.digest);
+  assert.throws(() => verifyJobs(jobs.slice(0,2), 'alpha', a.sha, a.run, a.digest));
   const verify = () => verifyJobs(jobs, a.level, a.sha, a.run, a.digest);
   verify();
   jobs[2].name = jobs[2].name.replace('stable','stable-drill');

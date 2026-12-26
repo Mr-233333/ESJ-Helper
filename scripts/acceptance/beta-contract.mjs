@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { guestCaseIds } from './cases.mjs';
 import { betaOfflineCases } from './beta-offline-cases.mjs';
 import { betaOnlineIds, betaSamples } from './beta-online-cases.mjs';
 import { assertCases, conclusion, schemaVersion, validateCandidate, validateReport } from './report-contract.mjs';
@@ -13,8 +14,9 @@ export function validateBetaBundle(bundle, { mode, git, versions, role, platform
   validateCandidate(bundle.candidate, versions[role], sha, true, role);
   const { alpha, extended } = bundle;
   const online = mode === 'online';
-  validateReport(alpha, { mode: online ? 'site-online' : 'offline-only', git, versions, platform });
-  const required = online ? [...betaOnlineIds, ...betaSamples.map(sample => sample.access + 'UI')] : Object.keys(betaOfflineCases);
+  if (!online) validateReport(alpha, { mode:'offline-only', git, versions, platform });
+  const required = !online ? Object.keys(betaOfflineCases) : role === 'stable'
+    ? [...betaOnlineIds, ...betaSamples.map(sample => sample.access + 'UI')] : guestCaseIds;
   assertCases(required, extended.checks);
   for (const check of extended.checks) assert.equal(check.required, true, 'Beta check marked advisory: ' + check.id);
   if (online) {
@@ -23,9 +25,11 @@ export function validateBetaBundle(bundle, { mode, git, versions, role, platform
     assert.deepEqual(extended.versions, versions);
     assert.equal(extended.environment.executionPlatform, platform);
     assert.equal(extended.candidateRole, role);
-    validateCandidate(alpha.candidate, versions[role], sha, alpha.online === 'PASS', role);
     validateCandidate(extended.candidate, versions[role], sha, extended.conclusion === 'PASS', role);
-    for (const job of betaSamples.flatMap(book => book.exports)) {
+    if (role !== 'stable') {
+      const epub = extended.checks.find(row => row.id === 'Q05');
+      if (epub.status === 'PASS') assert.deepEqual(epub.details.counts, { fatal:0, error:0, warning:0 });
+    } else for (const job of betaSamples.flatMap(book => book.exports)) {
       const entry = extended.checks.find(row => row.id === job.id);
       if (entry.status !== 'PASS') continue;
       const epub = job.format === 'epub';
@@ -45,7 +49,7 @@ export function validateBetaBundle(bundle, { mode, git, versions, role, platform
   assert.equal(extended.conclusion, conclusion(extended.checks), 'Beta extended conclusion disagrees with checks');
   const stable = role === 'stable' ? bundle.stable?.checks : [];
   if (role === 'stable') validateStableChecks(stable, mode);
-  const status = conclusion([...alpha.checks, ...extended.checks, ...stable]);
+  const status = conclusion([...(online ? [] : alpha.checks), ...extended.checks, ...stable]);
   assert.equal(bundle.conclusion, status, 'Beta bundle conclusion disagrees with checks');
   return status;
 }

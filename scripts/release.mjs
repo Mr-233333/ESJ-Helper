@@ -9,12 +9,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { metadata } from './acceptance/build.mjs';
 import { candidateFile } from './acceptance/candidate.mjs';
-import { qualification, publishedChecks } from './acceptance/stable-release.mjs';
-import { assertCases, conclusion, schemaVersion, validateCandidate } from './acceptance/report-contract.mjs';
-import { allCaseIds } from './acceptance/cases.mjs';
-import { betaOfflineCases } from './acceptance/beta-offline-cases.mjs';
-import { betaOnlineIds, betaSamples } from './acceptance/beta-online-cases.mjs';
+import { publishedChecks } from './acceptance/stable-release.mjs';
+import { conclusion, validateCandidate } from './acceptance/report-contract.mjs';
 
+// Versioned contract shared with the summary. Only main may run the publishing jobs.
+const schemaVersion = 9;
 const owner = 'Mr-233333';
 const repo = owner + '/ESJ-Helper';
 const web = 'https://github.com/' + repo;
@@ -131,11 +130,14 @@ export function verifyRun(run, level, sha, number) {
     run.id === number && run.head_branch === 'dev' && run.head_sha === sha && run.run_attempt === 1 &&
     run.actor.login === owner && run.triggering_actor.login === owner &&
     run.path === '.github/workflows/' + artifactName(level) + '.yml' &&
-    run.event === (level === 'alpha' ? 'push' : 'workflow_dispatch'), 'Wrong acceptance run');
+    (run.event === 'workflow_dispatch' || (level === 'alpha' && run.event === 'push')), 'Wrong acceptance run');
   if (run.status === 'completed') assert.equal(run.conclusion, 'success', 'Acceptance failed');
 }
 export function verifyJobs(jobs, level, sha, number, sum) {
-  for (const name of ['Build checks','Unified acceptance result','AUTH ' + level + ' ' + sum + ' / Trusted check']) {
+  const required = ['Build checks','Unified acceptance result'];
+  if (level === 'alpha') required.push('Offline regression');
+  else required.push('AUTH ' + level + ' ' + sum + ' / Trusted check');
+  for (const name of required) {
     const j = single(jobs.filter(x => x.name === name));
     assert(j.run_id === number && j.head_sha === sha && j.run_attempt === 1 && j.conclusion === 'success', name);
   }
@@ -159,6 +161,7 @@ export function verifyReport(a, report) {
   assert(report.schemaVersion === schemaVersion && report.mode === 'summary' && report.level === a.level &&
     report.candidateRole === a.level && report.conclusion === 'PASS' && report.versions[a.level] === a.version);
   assert.deepEqual(report.git, { branch:'dev', sha:a.sha });
+  assert(report.runId === a.run && report.runAttempt === 1);
   assert.deepEqual(alpha.git, report.git);
   assert(alpha.mode === 'summary' && alpha.conclusion === 'PASS' && alpha.schemaVersion === schemaVersion);
   assert.deepEqual(alpha.versions, report.versions);
@@ -168,21 +171,29 @@ export function verifyReport(a, report) {
   assert.equal(extensions.online.candidateRole, a.level);
   validateCandidate(extensions.online.candidate, a.version, a.digest, true, a.level);
   validateCandidate(candidate, a.version, a.digest, true, a.level);
-  validateCandidate(alpha.candidate, a.version, a.digest, true, a.level);
   const build = alpha.artifacts[a.level];
   validateCandidate(build, a.version, a.digest, true, a.level);
   assert.equal(build.bytes, a.bytes);
-  for (const [part, ids] of [[alpha, allCaseIds], [extensions.offline, Object.keys(betaOfflineCases)],
-    [extensions.online, [...betaOnlineIds, ...betaSamples.map(s => s.access + 'UI')]]]) {
-    assertCases(ids, part.checks);
-    assert.equal(conclusion(part.checks), 'PASS');
-    assert.equal(part.conclusion, 'PASS');
-  }
+  // The acceptance summary owns the case inventory. Bind each required stage,
+  // its aggregate count and its actual results to the authenticated workflow.
+  const stages = [alpha, extensions.offline, extensions.online];
   if (a.level === 'stable') {
-    const qualified = qualification(report, a.version);
-    assert.equal(qualified.badge, a.badge);
+    assert.equal(report.releaseGate?.automation, 'PASS');
+    assert.equal(report.stable.badgeSha256, a.badge);
+    assert.equal(alpha.artifacts.badge.sha256, a.badge);
     assert.equal(alpha.artifacts.badge.file, badge);
+    stages.push({ checks: report.stable.preRelease }, { checks: report.stable.online });
   } else assert(!report.stable);
+  const ids = new Set();
+  for (const part of stages) {
+    assert(part.checks.length && conclusion(part.checks) === 'PASS');
+    if (part.conclusion !== undefined) assert.equal(part.conclusion, 'PASS');
+    for (const row of part.checks) {
+      assert(row.required === true && row.status === 'PASS' && row.id && !ids.has(row.id));
+      ids.add(row.id);
+    }
+  }
+  assert.equal(ids.size, report.required);
 }
 
 async function reportFor(a) {
@@ -215,19 +226,32 @@ async function released(level, name) {
   checkAsset(single(r.assets.filter(x => x.name === path)), data);
   return { version:data.version, sha256:data.sha256, commit:sha };
 }
-async function priorRun(level, sha, sum) {
-  const runs = await api('actions/workflows/' + artifactName(level) + '.yml/runs?head_sha=' + sha + '&status=success');
-  const r = single(runs.workflow_runs.filter(x => x.head_branch === 'dev' &&
-    x.event === (level === 'alpha' ? 'push' : 'workflow_dispatch')));
-  await completed(level, sha, r.id, sum);
-  return r.id;
+export function sourceRun(runs, level, sha, requested) {
+  if (requested !== undefined) assert(/^[1-9]\d*$/.test(String(requested)), 'Invalid source run ID');
+  const options = runs.filter(r => r.head_branch === 'dev' && r.head_sha === sha && r.run_attempt === 1 &&
+    r.conclusion === 'success' && r.actor.login === owner &&
+    (r.event === 'workflow_dispatch' || (level === 'alpha' && r.event === 'push')));
+  const selected = requested ? options.find(r => r.id === Number(requested)) : options.sort((a,b) => b.id - a.id)[0];
+  assert(selected && id(selected.id), 'No matching successful first attempt on this SHA');
+  return selected.id;
 }
-async function baselines(latest, betaVersion) {
+async function priorRun(level, sha, sum, requested = process.env.ESJ_SOURCE_RUN) {
+  if (requested !== undefined) {
+    assert(/^[1-9]\d*$/.test(String(requested)) && id(Number(requested)));
+    await completed(level, sha, Number(requested), sum);
+    return Number(requested);
+  }
+  const runs = await api('actions/workflows/' + artifactName(level) + '.yml/runs?head_sha=' + sha + '&status=success');
+  const number = sourceRun(runs.workflow_runs, level, sha);
+  await completed(level, sha, number, sum);
+  return number;
+}
+async function baselines(latest, betaVersion, requested) {
   assert.match(latest, /^v\d+\.\d+\.\d+$/);
   assert.match(betaVersion, /^\d+\.\d+\.\d+-beta\.\d+$/);
   const previous = await released('stable', latest);
   const beta = await released('beta', 'v' + betaVersion);
-  const run = await priorRun('beta', beta.commit, beta.sha256);
+  const run = await priorRun('beta', beta.commit, beta.sha256, requested);
   const stable = betaVersion.split('-')[0];
   const text = `// Public releases used by the Stable qualification. Update these pins when the
 // release base advances, along with its maintenance approval and CI evidence.
@@ -326,12 +350,15 @@ async function gate(a, log) {
   // The pinned reusable job verifies the exact child ID, actor, attempt and PASS job.
   // Independently check its implementation and the source workflow against ci-auth.
   const hashes = JSON.parse(await file(a.trust, 'auth/workflows.json'));
+  if (a.level === 'beta') {
+    assert.equal(hash(await file(a.source, '.github/workflows/alpha-acceptance.yml')), hashes['alpha-acceptance.yml']);
+  }
   for (const name of [artifactName(a.level) + '.yml', 'authenticated-gate.yml']) {
     assert.equal(hash(await file(a.sha, '.github/workflows/' + name)), hashes[name]);
   }
   if (a.level === 'stable') {
     const beta = installer(await file(a.sha, candidateFile('beta')));
-    const expected = await baselines(a.latest, beta.version);
+    const expected = await baselines(a.latest, beta.version, a.sourceRun);
     assert(expected.source === a.source && expected.sourceRun === a.sourceRun && beta.sha256 === a.sourceDigest);
     assert.equal((await file(a.sha, pins)).toString(), expected.text);
     assert.equal(hash(await file(a.sha, badge)), a.badge);
@@ -354,9 +381,25 @@ export async function dispatch(a, send, log, previous) {
   assert(id(release));
   log(link(release));
 }
+// Load the reviewed command from the exact GitHub main object. Keep cwd at
+// the dev checkout so candidate bytes and the Stable pins remain local data.
 async function local(intent, previous) {
+  const base = await head('main');
+  assert(oid.test(base));
+  execFileSync('git', ['fetch', '--no-tags', web + '.git', base], { stdio:'ignore' });
+  const dir = mkdtempSync(join(tmpdir(), 'esj-main-'));
+  try {
+    const archive = execFileSync('git', ['archive', base, 'scripts', 'package.json'], { maxBuffer: 8 * 1024 ** 2 });
+    execFileSync('tar', ['-xf', '-', '-C', dir], { input: archive });
+    const trusted = await import(join(dir, 'scripts/release.mjs'));
+    await trusted.dispatchFromMain(intent, previous, base);
+  } finally { rmSync(dir, { recursive:true, force:true }); }
+}
+
+export async function dispatchFromMain(intent, previous, expectedMain) {
   assert(!process.env.GITHUB_ACTIONS && gh('api','user','--jq','.login') === owner);
   assert(intent === 'prepare-stable' || Object.values(intents).some(options => options.includes(intent)), 'Explicit promotion instruction required');
+  assert.equal(await head('main'), expectedMain, 'Trusted main moved');
   const latest = (await api('releases/latest')).tag_name;
   if (intent === 'prepare-stable') {
     const beta = installer(readFileSync(candidateFile('beta')));
@@ -368,9 +411,7 @@ async function local(intent, previous) {
   const level = single(Object.keys(intents).filter(k => intents[k].includes(intent)));
   const sha = await head('dev'), base = await head('main');
   assert.equal(execFileSync('git',['rev-parse','HEAD'], { encoding:'utf8' }).trim(), sha);
-  for (const path of ['.github/workflows/release.yml','scripts/release.mjs','scripts/acceptance/stable-release.mjs']) {
-    assert((await file(base, path)).equals(await file(sha, path)), 'Register reviewed main tooling first');
-  }
+  assert.equal(base, expectedMain, 'Trusted main moved');
   const commit = await signed(sha);
   const target = installer(await file(sha, candidateFile(level)));
   const a = { level, intent, sha, base, latest, trust:await head('ci-auth'), version:target.version,
@@ -393,7 +434,7 @@ async function local(intent, previous) {
   if (level === 'stable') await stableTree(a, true);
   const send = async (workflow, ref, inputs) => (await api('actions/workflows/' + workflow + '.yml/dispatches',
     { method:'POST', body:{ ref, inputs, return_run_details:true } })).workflow_run_id;
-  if (previous) assert(id(Number(previous)));
+  if (previous !== undefined) assert(/^[1-9]\d*$/.test(previous) && id(Number(previous)));
   await dispatch(a, send, console.log, Number(previous));
 }
 

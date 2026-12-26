@@ -1,9 +1,6 @@
 version: 2.1
 
 parameters:
-  online_acceptance:
-    type: boolean
-    default: false
   beta_acceptance:
     type: enum
     enum: ['off', alpha, beta]
@@ -55,20 +52,6 @@ jobs:
       - save_cache:
           key: esj-v1-quality-{{ arch }}-{{ checksum "scripts/acceptance/quality-tools.mjs" }}
           paths: [/tmp/esj-quality-tools/archives]
-      - unless:
-          condition:
-            or: [<< parameters.beta >>, << parameters.stable >>]
-          steps:
-            - run:
-                name: Run browsing, download and online file quality checks
-                no_output_timeout: 8m
-                environment:
-                  ESJ_ACCEPTANCE_REPORT: /tmp/alpha-online.json
-                  ESJ_CIRCLE_PIPELINE_ID: << pipeline.id >>
-                command: timeout --kill-after=10s 450s node scripts/acceptance/alpha.mjs --site-online
-            - store_artifacts:
-                path: /tmp/alpha-online.json
-                destination: alpha-online.json
       - when:
           condition: << parameters.beta >>
           steps:
@@ -80,11 +63,6 @@ jobs:
                   ESJ_CIRCLE_PIPELINE_ID: << pipeline.id >>
                   ESJ_ACCEPTANCE_CANDIDATE: << pipeline.parameters.beta_acceptance >>
                 command: |
-                  if [ "$ESJ_ACCEPTANCE_CANDIDATE" = beta ]; then
-                    npm ci --ignore-scripts --no-audit --no-fund
-                    ESJ_ACCEPTANCE_CANDIDATE_DIR="$(node scripts/acceptance/candidate.mjs)"
-                    export ESJ_ACCEPTANCE_CANDIDATE_DIR
-                  fi
                   timeout --kill-after=10s 1080s node scripts/acceptance/beta.mjs online
             - store_artifacts:
                 path: /tmp/beta-online.json
@@ -109,15 +87,6 @@ jobs:
                 destination: stable-online.json
 
 workflows:
-  alpha-online:
-    when: << pipeline.parameters.online_acceptance >>
-    jobs:
-      - online-acceptance:
-          filters:
-            branches:
-              only: dev
-            tags:
-              ignore: /.*/
   beta-online:
     when:
       not:

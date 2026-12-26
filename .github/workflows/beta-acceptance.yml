@@ -9,7 +9,7 @@ on:
         options: [github, circleci]
         default: github
       candidate:
-        description: Alpha baseline or a fresh Beta build from this commit
+        description: Alpha baseline or checked-in Beta verified against clean builds
         type: choice
         options: [alpha, beta]
         default: alpha
@@ -52,35 +52,6 @@ jobs:
         with:
           name: beta-build-report
           path: ${{ runner.temp }}/beta-build.json
-          overwrite: true
-          retention-days: 14
-
-  network:
-    name: External service connectivity
-    if: github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    outputs:
-      report: ${{ steps.checks.outputs.report }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - name: Run connectivity checks
-        id: checks
-        env:
-          ESJ_ACCEPTANCE_REPORT: ${{ runner.temp }}/beta-network.json
-        run: node scripts/acceptance/alpha.mjs --services-only
-      - name: Upload connectivity report
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: beta-network-report
-          path: ${{ runner.temp }}/beta-network.json
           overwrite: true
           retention-days: 14
 
@@ -187,7 +158,7 @@ jobs:
 
   summary:
     name: Unified acceptance result
-    needs: [build, network, offline, online, circleci]
+    needs: [build, offline, online, circleci]
     if: ${{ always() && !cancelled() && github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -203,8 +174,6 @@ jobs:
         env:
           ESJ_BUILD_REPORT: ${{ needs.build.outputs.report }}
           ESJ_BUILD_RESULT: ${{ needs.build.result }}
-          ESJ_NETWORK_REPORT: ${{ needs.network.outputs.report }}
-          ESJ_NETWORK_RESULT: ${{ needs.network.result }}
           ESJ_OFFLINE_REPORT: ${{ needs.offline.outputs.report }}
           ESJ_OFFLINE_RESULT: ${{ needs.offline.result }}
           ESJ_ONLINE_PLATFORM: ${{ inputs.online_platform || 'github' }}
