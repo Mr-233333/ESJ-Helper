@@ -253,7 +253,7 @@ try {
       const row = await measure(id, name, action, report.checks);
       return row.status === 'PASS';
     };
-    await checkOnline(root, report, check, { role,
+    await checkOnline(root, report, check, { role: mode,
       inspectFiles: files => inspectOnlineQuality(root, check, files) });
     const blocked = report.checks.some(row => row.status === 'BLOCKED');
     for (const [id, name] of Object.entries(qualityCases)) {

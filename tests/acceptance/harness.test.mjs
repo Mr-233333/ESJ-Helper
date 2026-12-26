@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { createHash } from 'node:crypto';
 import { checkProduct, cleanupPromotion, dispatch, publish, verifyJobs, verifyReport, verifyRun, sourceRun, verifyTrusted } from '../../scripts/release.mjs';
@@ -17,6 +22,21 @@ import { stableOfflineCases, stableOnlineCases } from '../../scripts/acceptance/
 import { deferredReleaseChecks, validateStableChecks } from '../../scripts/acceptance/stable-contract.mjs';
 
 const origin = 'https://' + guestHost;
+
+test('Beta guest entry reaches candidate validation before visiting the site', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'esj-missing-candidate-'));
+  t.after(() => rmSync(dir, { recursive:true, force:true }));
+  const output = join(dir, 'report.json');
+  const entry = fileURLToPath(new URL('../../scripts/acceptance/beta-online.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [entry, '--candidate=beta'], {
+    env: { ...process.env, ESJ_ACCEPTANCE_CANDIDATE_DIR:dir, ESJ_ACCEPTANCE_REPORT:output }, timeout:5000,
+  });
+  assert.equal(result.status, 1);
+  const report = JSON.parse(readFileSync(output, 'utf8'));
+  assert.equal(report.candidateRole, 'beta');
+  assert.deepEqual(report.checks.filter(row => row.status === 'FAIL').map(row => row.id), ['I97']);
+  assert.deepEqual(report.onlineEvidence.attempts, []);
+});
 
 test('Only verified guest responses can be reused and reader navigation stays live', async () => {
   const url = origin + guestBook.chapter;
