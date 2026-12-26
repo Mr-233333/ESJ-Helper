@@ -169,7 +169,17 @@ async function verify(page, sample, chapters, file, images, counts) {
     expected.chapters, output.chapters, pkg.manifest);
   counts.images += verified.length;
   assert.deepEqual(output.chapters.map(ch => ch.title), titles);
-  compareNavigation(pkg, { groups: sample.entries.map(e => e.path) }, titles, convert, pkg.navTree[0].label === '目錄');
+  // The projected catalog renders each consecutive subsection as one p.non.
+  let section;
+  const groups = sample.entries.map(({ path, subsection }, i) => {
+    const previous = sample.entries[i - 1];
+    if (!subsection) return path;
+    if (previous?.subsection !== subsection || previous.path.at(-1)?.index !== path.at(-1)?.index) {
+      section = { label: subsection, index: 'p' + i };
+    }
+    return [...path, section];
+  });
+  compareNavigation(pkg, { groups }, titles, convert, pkg.navTree[0].label === '目錄');
   const references = new Map();
   for (const [i, { html }] of entries.entries()) {
     if (fonts[i].missing) {

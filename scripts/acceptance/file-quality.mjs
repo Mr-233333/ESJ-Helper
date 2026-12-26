@@ -210,7 +210,23 @@ function epubPackage({ sources, packagePath }) {
     }));
   }
   const content = entries.get('contents');
-  const contentsTree = content && tree(docs.get('OEBPS/' + content.href)?.querySelector('body > ol'));
+  const contents = content && docs.get('OEBPS/' + content.href);
+  const contentsTitle = contents?.querySelector('body > h1')?.textContent;
+  const contentsLinks = [...contents.querySelectorAll('a[href]')].map(link => {
+    const groups = [];
+    for (let node = link.closest('details'); node; node = node.parentElement.closest('details')) {
+      const summary = node.querySelector(':scope > summary')?.textContent.trim();
+      if (summary) groups.unshift(summary);
+    }
+    const scope = link.closest('details') || contents.querySelector('#chapterList');
+    const markers = [...scope.querySelectorAll('p.non, details')].filter(node =>
+      node.parentElement.closest('details') === link.closest('details') &&
+      (node.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      (node.matches('details') || /[^\s\u200b]/.test(node.textContent)));
+    const last = markers.at(-1);
+    if (last?.matches('p.non')) groups.push(last.textContent.trim());
+    return { label:link.textContent.trim(), href:link.getAttribute('href'), groups };
+  });
   const links = [];
   const targets = {};
   for (const [path, doc] of docs) {
@@ -227,7 +243,7 @@ function epubPackage({ sources, packagePath }) {
     description: values('description'), language: values('language'), coverMeta: opf.querySelector('metadata > meta[name=cover]')?.getAttribute('content'),
     manifest, spine, toc: ncx?.id,
     navTree, ncxTree: ncxTree(docs.get('OEBPS/' + ncx?.href)?.querySelector('navMap')),
-    contentsTree, links, targets,
+    contentsTitle, contentsLinks, links, targets,
   };
 }
 
@@ -270,8 +286,10 @@ function compareNavigation(pkg, reference, titles, convert, traditional = false)
   const navigation = [...front, ...groupTrees];
   assert(equal(pkg.navTree, navigation), 'EPUB Nav hierarchy, labels or chapter jumps disagree with the original catalog');
   assert(equal(pkg.ncxTree, navigation), 'EPUB NCX hierarchy or chapter jumps disagree with Nav');
-  assert(equal(pkg.contentsTree, navigation.filter(item => item.href !== 'contents.xhtml')),
-    'Embedded contents do not match the navigation hierarchy');
+  const embedded = titles.map((label, i) => ({ label, href:'chapter' + (i + 1) + '.xhtml',
+    groups:reference.groups[i].map(group => convert(group.label)) }));
+  assert(pkg.contentsTitle === (traditional ? '目錄' : '目录') && equal(pkg.contentsLinks, embedded),
+    'Embedded contents title, group paths, labels or chapter links disagree with the selected catalog');
 }
 
 function checkReferences(archive, pkg, coverStatus) {
