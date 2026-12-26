@@ -19,7 +19,11 @@ const owner = 'Mr-233333';
 const repo = owner + '/ESJ-Helper';
 const web = 'https://github.com/' + repo;
 const link = id => web + '/actions/runs/' + id;
-const intents = { beta:'Alpha 人工验收通过，晋升 Beta', stable:'Beta 人工验收通过，晋升 Stable' };
+const intents = {
+  beta:['Alpha 人工验收通过，晋升 Beta', '自动验收通过后发布 Beta'],
+  stable:['Beta 人工验收通过，晋升 Stable', '自动验收通过后发布 Stable']
+};
+const promotionBranch = a => 'promotion/' + tag(a) + '-' + a.sha.slice(0,12);
 const badge = 'assets/badges/version.png';
 const pins = 'scripts/acceptance/stable-baselines.mjs';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -56,6 +60,7 @@ async function api(path, { method = 'GET', body, optional, raw, archive, author 
     response = await fetch(location, { redirect:'error', signal:AbortSignal.timeout(30000) });
   }
   assert(response.ok, method + ' ' + path + ' HTTP ' + response.status);
+  if (response.status === 204 && method === 'DELETE') return;
   return raw || archive ? Buffer.from(await response.arrayBuffer()) : response.json();
 }
 const file = (sha, path) => api('contents/' + path + '?ref=' + sha, { raw:true });
@@ -98,7 +103,7 @@ function authorize(a) {
   validateScope(a);
 }
 function validateScope(a) {
-  assert(['beta','stable'].includes(a.level) && a.intent === intents[a.level], 'Missing promotion instruction');
+  assert(['beta','stable'].includes(a.level) && intents[a.level].includes(a.intent), 'Missing promotion instruction');
   assert([a.sha,a.source,a.base,a.trust].every(s => typeof s === 'string' && oid.test(s)) && id(a.sourceRun));
   assert([a.digest,a.sourceDigest,a.notes].every(s => digest.test(s)) && id(a.bytes));
   assert.match(a.latest, /^v\d+\.\d+\.\d+$/);
@@ -268,7 +273,7 @@ async function stableTree(a, create) {
     }
   }
   if (create) {
-    const name = 'promotion/' + tag(a) + '-' + a.sha.slice(0,12);
+    const name = promotionBranch(a);
     const staging = await api(branch(name), { optional:true });
     if (!staging) await api('git/refs', { method:'POST', body:{ ref:'refs/heads/' + name, sha:a.base } });
     if (staging && staging.object.sha !== a.base) a.main = staging.object.sha;
@@ -351,7 +356,7 @@ export async function dispatch(a, send, log, previous) {
 }
 async function local(intent, previous) {
   assert(!process.env.GITHUB_ACTIONS && gh('api','user','--jq','.login') === owner);
-  assert(intent === 'prepare-stable' || Object.values(intents).includes(intent), 'Explicit promotion instruction required');
+  assert(intent === 'prepare-stable' || Object.values(intents).some(options => options.includes(intent)), 'Explicit promotion instruction required');
   const latest = (await api('releases/latest')).tag_name;
   if (intent === 'prepare-stable') {
     const beta = installer(readFileSync(candidateFile('beta')));
@@ -360,7 +365,7 @@ async function local(intent, previous) {
     writeFileSync(pins, approved.text);
     return;
   }
-  const level = single(Object.keys(intents).filter(k => intents[k] === intent));
+  const level = single(Object.keys(intents).filter(k => intents[k].includes(intent)));
   const sha = await head('dev'), base = await head('main');
   assert.equal(execFileSync('git',['rev-parse','HEAD'], { encoding:'utf8' }).trim(), sha);
   for (const path of ['.github/workflows/release.yml','scripts/release.mjs','scripts/acceptance/stable-release.mjs']) {
@@ -506,6 +511,27 @@ async function channels(a, log) {
   throw Error('Channel cache did not converge');
 }
 
+// Run only downstream of a successful Stable channel check. Cleanup never republishes.
+export async function cleanupPromotion(a, channelsResult, request = api) {
+  if (a.level !== 'stable' || channelsResult !== 'success') return '跳过清理';
+  authorize(a);
+  const name = promotionBranch(a);
+  try {
+    const latest = await request('releases/latest');
+    const main = await request(branch('main'));
+    if (latest.tag_name !== tag(a) || latest.draft || latest.prerelease || main.object.sha !== a.main) {
+      return 'Latest 或 main 已变化，保留临时分支';
+    }
+    const staging = await request(branch(name), { optional:true });
+    if (!staging) return '临时分支已不存在';
+    if (staging.object.sha !== a.main) return '临时分支已变化，保留分支';
+    await request('git/refs/heads/' + name, { method:'DELETE' });
+    return '已清理 ' + name;
+  } catch {
+    return '临时分支清理未确认，请核对 ' + name;
+  }
+}
+
 async function action(mode) {
   const env = process.env;
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH));
@@ -528,6 +554,8 @@ async function action(mode) {
       log('条件授权与正式验收一致，允许发布该候选一次。');
     } else if (mode === 'publish') {
       await publish(a, await product(a), log);
+    } else if (mode === 'cleanup') {
+      log(await cleanupPromotion(a, env.CHANNELS_RESULT), true);
     } else {
       assert.equal(mode, 'channels');
       await channels(a, log);
