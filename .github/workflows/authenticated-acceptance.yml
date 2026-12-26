@@ -5,7 +5,7 @@ on:
     inputs:
       level:
         type: choice
-        options: [alpha, beta, stable-drill, stable]
+        options: [beta, stable-drill, stable]
         required: true
       source:
         type: string
@@ -57,7 +57,6 @@ jobs:
           npm exec --prefix tests/offline -- playwright install --only-shell --with-deps chromium
           node auth/contract.test.mjs
       - name: Build offline verifier before opening the session
-        if: inputs.level != 'alpha'
         env:
           XDG_CACHE_HOME: ${{ runner.temp }}/locked-data
         run: |

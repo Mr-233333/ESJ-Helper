@@ -29,6 +29,13 @@ test('A forged completion message and an external fetch cannot pass verification
   assert.throws(() => sandbox(input), { name: 'AssertionError' });
 });
 
+test('A mismatched body title cannot pass with the right numeric catalog label', async () => {
+  const input = await synthetic(process.argv[2]);
+  input.selections = input.selections.slice(0, 1);
+  input.selections[0].entries[0].heading = '錯誤章名';
+  assert.throws(() => sandbox(input), { name:'AssertionError' });
+});
+
 test('Replay synthetic catalog markup, ordinary TXT, image-only pages and both binding outcomes offline', async () => {
   const input = await synthetic(process.argv[2]);
   const [saint, mapped] = input.selections;

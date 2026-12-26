@@ -8,7 +8,7 @@ export function identity(inputs) {
   const { level, source, commit, digest } = inputs;
   assert.deepEqual(Object.keys(inputs).sort(), ['commit', 'digest', 'level', 'source']);
   assert(Object.values(inputs).every(value => typeof value === 'string'));
-  assert(['alpha', 'beta', 'stable-drill', 'stable'].includes(level));
+  assert(['beta', 'stable-drill', 'stable'].includes(level));
   assert(/^[1-9]\d{0,14}$/.test(source) && /^[a-f0-9]{40}$/.test(commit) && /^[a-f0-9]{64}$/.test(digest));
   return { level, source, commit, digest };
 }
@@ -20,7 +20,7 @@ export function verifySource(input, run, jobs, signed) {
     run.path === '.github/workflows/' + workflow && run.head_branch === 'dev' && run.head_sha === commit &&
     String(run.id) === source && run.run_attempt === 1 && run.status === 'in_progress' &&
     run.actor.login === 'Mr-233333' && run.triggering_actor.login === run.actor.login &&
-    (run.event === 'workflow_dispatch' || (level === 'alpha' && run.event === 'push')));
+    run.event === 'workflow_dispatch');
   assert(signed.sha === commit && signed.author.login === 'Mr-233333' && signed.commit.verification.verified === true);
   const job = name => {
     const found = jobs.filter(j => j.name === name && j.head_sha === commit && String(j.run_id) === source && j.run_attempt === 1);
@@ -28,12 +28,7 @@ export function verifySource(input, run, jobs, signed) {
     return found[0];
   };
   assert.equal(job('Build checks').conclusion, 'success');
-  if (level !== 'stable-drill' && job('Unified acceptance result').conclusion !== 'success') {
-    assert(level === 'alpha' && run.event === 'workflow_dispatch' &&
-      digest === '298d45a1f70c4014b14c4a7e32110f75abceff950798b7d5e4d4fb58e211b750');
-    assert.equal(job('Unified acceptance result').conclusion, 'skipped');
-    assert.equal(job('Verify pinned Alpha evidence').conclusion, 'success');
-  }
+  if (level !== 'stable-drill') assert.equal(job('Unified acceptance result').conclusion, 'success');
   assert.equal(job('AUTH ' + level + ' ' + digest + ' / Trusted check').status, 'in_progress');
   return workflow;
 }
@@ -44,7 +39,7 @@ export function verifyCandidate(input, bytes) {
   // Compare with the actual isolated build digest before any injection.
   const source = bytes.toString('utf8');
   const version = source.match(/^\/\/ @version\s+(\S+)$/m)?.[1];
-  assert.match(version, level === 'alpha' ? /^\d+\.\d+\.\d+-alpha\.\d+$/ : /^\d+\.\d+\.\d+-beta\.\d+$/);
+  assert.match(version, /^\d+\.\d+\.\d+-beta\.\d+$/);
   if (level.startsWith('stable')) {
     const fields = source.split(version);
     assert.equal(fields.length, 4);
@@ -83,7 +78,7 @@ async function authenticate() {
   for (const name of [workflow, 'authenticated-gate.yml']) {
     assert.equal(hash(await api('contents/.github/workflows/' + name + '?ref=' + commit, true)), pins[name]);
   }
-  const file = level === 'alpha' ? 'ESJ-Helper.alpha.user.js' : 'ESJ-Helper.beta.user.js';
+  const file = 'ESJ-Helper.beta.user.js';
   const bytes = verifyCandidate(input, await api('contents/' + file + '?ref=' + commit, true));
   await writeFile(process.env.RUNNER_TEMP + '/candidate.bin', bytes, { mode: 0o600, flag: 'wx' });
 }

@@ -1,11 +1,11 @@
 import { preflight } from '../scripts/acceptance/authenticated.mjs';
 import { blocked, mapThree } from './reader.mjs';
 import { illustrations } from './images.mjs';
-import { origin, pathFor, saint } from './plan.mjs';
+import { origin, pathFor, saint, childhood } from './plan.mjs';
 
 // These projections run on a blank, offline observer. No site page is mounted.
-// Only text labels and their ancestor paths leave the catalog parser.
-export function catalog({ html, url, book }) {
+// The only rich projection is the approved synopsis, stripped of active content.
+export function catalog({ html, url, book, synopsis }) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const title = doc.querySelector('.book-detail h2')?.textContent.trim();
   if (!title || doc.querySelector('#oops,form[action*="/my/login"]')) return;
@@ -32,7 +32,26 @@ export function catalog({ html, url, book }) {
     links.push({ path, subsection: sections.get(parent), href: link.pathname,
       title: (a.textContent.trim() || a.dataset.title || '').trim() });
   }
-  return { title, links };
+  if (!synopsis) return { title, links };
+  // The one approved introduction is projected as data, never as a live site document.
+  const source = doc.querySelector('#details .description');
+  if (!source || !source.querySelector('details > summary') || source.querySelectorAll('img').length !== 1) return;
+  const img = source.querySelector('img');
+  const src = img.dataset.original || img.dataset.src || img.getAttribute('src');
+  if (!src) return;
+  const image = new URL(src, url).href;
+  source.querySelectorAll('script,style,iframe,link,object,embed,noscript,template,form,[hidden],svg,math').forEach(n => n.remove());
+  for (const node of [source, ...source.querySelectorAll('*')]) {
+    if (!node.matches('div,p,span,details,summary,b,i,em,strong,br,hr,img,a,blockquote,ul,ol,li,center,font')) return;
+    for (const name of node.getAttributeNames()) {
+      if (name === 'open' && node.matches('details')) continue;
+      if (name === 'style' && !/url|@|var\(|expression|\\/i.test(node.getAttribute(name))) continue;
+      node.removeAttribute(name);
+    }
+  }
+  if (!source.contains(img)) return;
+  img.dataset.src = image;
+  return { title, links, intro:{ image, html:source.innerHTML } };
 }
 
 export function extract({ html, url, check }) {
@@ -75,7 +94,13 @@ export function extract({ html, url, check }) {
   const styles = [...doc.querySelectorAll('style,link[rel=stylesheet]')].filter(el =>
     !body.contains(el) && (el.localName === 'style' ? /@font-face/.test(el.textContent) :
       /^data:text\/css/i.test(el.getAttribute('href')))).map(el => el.outerHTML).join('');
-  return { images, dangling, html: '<!doctype html><head>' + styles + '</head><body>' + body.outerHTML + '</body>' };
+  const previous = body.previousElementSibling;
+  const h2 = previous?.matches('div.entry-navigation') ? previous.previousElementSibling : previous;
+  const heading = h2?.matches('h2:not([hidden])') ? h2.textContent.trim() : '';
+  const title = doc.createElement('h2');
+  title.textContent = heading;
+  const prefix = heading ? title.outerHTML + (previous === h2 ? '' : '<div class="entry-navigation"></div>') : '';
+  return { images, dangling, heading, html: '<!doctype html><head>' + styles + '</head><body>' + prefix + body.outerHTML + '</body>' };
 }
 
 export async function prepare(page, fetchPage, exports, progress = {}) {
@@ -99,14 +124,18 @@ export async function prepare(page, fetchPage, exports, progress = {}) {
     progress.sample = sample.id;
     const { book, ids } = sample;
     if (!books.has(book)) {
-      const value = await page.evaluate(catalog, { ...await read(pathFor(book)), book });
+      const value = await page.evaluate(catalog, { ...await read(pathFor(book)), book, synopsis:book === childhood });
       if (!value) throw blocked('CATALOG');
       books.set(book, value);
     }
-    const { title, links } = books.get(book);
+    const { title, links, intro } = books.get(book);
     const paths = ids.map(id => pathFor(book, id));
     const entries = selectEntries(sample, links, paths);
-    selections.push({ ...sample, title, entries });
+    if (book === childhood) {
+      if (!intro || ids.length !== 1 || ids[0] !== '637588') throw blocked('CATALOG');
+      addresses.add(intro.image);
+    }
+    selections.push({ ...sample, title, entries, intro });
   }
   progress.phase?.('chapters');
   const unique = new Map();
@@ -125,6 +154,8 @@ export async function prepare(page, fetchPage, exports, progress = {}) {
   for (const [i, projected] of projections.entries()) {
     const { entry } = jobs[i];
     for (const address of projected.images) addresses.add(address);
+    entry.heading = projected.heading;
+    if (entry.href.startsWith('/forum/' + saint + '/') && !entry.heading) throw blocked('TEXT');
     entry.images = projected.images;
     entry.dangling = projected.dangling;
     chapters[entry.href] = projected.html;
@@ -137,8 +168,9 @@ export async function prepare(page, fetchPage, exports, progress = {}) {
 export function selectEntries(sample, links, paths = sample.ids.map(id => pathFor(sample.book, id))) {
   const normalize = label => label.replaceAll('貧', '贫').replaceAll('话', '話').replace(/\s+/g, '');
   return sample.checks.map(({ pos, groups }, i) => {
-    const entry = links[pos - 1];
+    const entry = pos === null ? links.find(e => e.href === paths[i]) : links[pos - 1];
     if (!entry?.title || entry.href !== paths[i] || links.filter(e => e.href === entry.href).length !== 1) throw blocked('POSITION');
+    if (sample.book === childhood && sample.ids[i] === '637588' && pos === null) return entry;
     const labels = entry.path.map(g => g.label);
     if (sample.book === saint) {
       if (!entry.subsection || labels.length !== 1) throw blocked('GROUP');

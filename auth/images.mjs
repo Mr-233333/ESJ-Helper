@@ -1,7 +1,7 @@
 import { get } from 'node:https';
 import { blocked, mapThree } from './reader.mjs';
 
-// Only image paths found inside an approved chapter. Match the established
+// Only image paths found inside an approved chapter or the one approved synopsis. Match the established
 // reviewed host exactly, without redirects, query strings or session headers.
 export function imageAddress(value) {
   let url;

@@ -51,18 +51,18 @@ test('Reject forged runs, reports, attempts and candidate substitution', () => {
   for (const status of ['BLOCKED', 'FAIL', 'SKIP', 'NETWORK_ERROR', 'AUTH_REQUIRED']) {
     assert.deepEqual(report(input, trusted, status, 1).passed, []);
   }
-  const counts = { inspection: 'NONE', compressed: 2, kept: 1, images: 0 };
+  const counts = { inspection: 'NONE', compressed: 2, kept: 1, images: 3 };
   assert.throws(() => report(input, trusted, 'PASS', 1, { ...counts, inspection: 'forged' }));
   const stable = report({ ...input, level: 'stable-drill' }, trusted, 'PASS', 1,
     { ...counts, inspection: 'MISSING_SOURCE', images: 31 });
-  assert.deepEqual([stable.chapters, stable.exported, stable.rejected, stable.epubs, stable.txts], [41,40,1,13,1]);
+  assert.deepEqual([stable.chapters, stable.exported, stable.rejected, stable.epubs, stable.txts], [21,20,1,9,1]);
   const result = report(input, trusted, 'PASS', 1, counts);
-  assert.deepEqual([result.epubs, result.chapters, result.passed.length], [5, 6, 8]);
+  assert.deepEqual([result.epubs, result.chapters, result.passed.length], [3, 4, 6]);
 });
 
 test('Session reader denies unexpected origins, paths, redirects, repeated transfers and expired cookies', async () => {
-  const { allowed } = plan('alpha');
-  assert.deepEqual([...allowed], ['/my', '/my/', '/detail/1796840387.html', '/forum/1796840387/633826.html']);
+  const { allowed } = plan('beta');
+  assert.deepEqual([...allowed].slice(0,4), ['/my', '/my/', '/detail/1796840387.html', '/forum/1796840387/633826.html']);
   const cookie = { name: 'test', domain: 'www.esjzone.one', value: 'fixture-only', path: '/', expires: -1 };
   const state = c => JSON.stringify({ origins: [], cookies: [c] });
   for (const invalid of [null, '', state({ ...cookie, expires: 1 }), state({ ...cookie, domain: 'other' })]) {
@@ -112,15 +112,13 @@ test('Fixed groups and positions, no intervening or locked chapters, bounded ano
   const { selectEntries } = await import('./prepare.mjs');
   const { allowed, exports: samples } = plan('stable-drill');
   assert.deepEqual(plan('stable').exports, samples);
-  assert.deepEqual(samples.slice(0, 5), plan('beta').exports);
-  assert.equal(allowed.size, 46);
+  assert.equal(allowed.size, 27);
   assert(![...allowed].some(url => url.includes('282156')));
-  assert.deepEqual(samples.slice(5).map(s => s.checks.map(c => c.pos)), [
-    [1,2,3,4,5,6,7,8,9], [1,2,3], [610,611,612,613,614,615,616,617,618],
-    [1,2,3,4,5,6], [8,9,10,11,12,13], [14,15,16,17,18], [30], [60], [100],
+  assert.deepEqual(samples.map(s => s.checks.map(c => c.pos)), [
+    [1,2,3,4,5], [612,613,614,615], [738], [739], [6], [1,2,3,4,5,6], [12], [100], [null], [1,2,3],
   ]);
   const links = samples[0].ids.map((id, i) => ({ title: 'fixture', href: '/forum/1796840387/' + id + '.html',
-    path: [{ label: '第一卷' }], subsection: i ? '2.貧民窟的天使' : '1.序章' }));
+    path: [{ label: '第一卷' }], subsection: i === 4 ? '3.黑死病' : i ? '2.貧民窟的天使' : '1.序章' }));
   selectEntries(samples[0], links);
   assert.throws(() => selectEntries(samples[0], links.toReversed()));
   links[1].subsection = '1.序章';
@@ -158,10 +156,22 @@ test('Offline DOM distinguishes p.non from details and a font declaration from a
         '<p class="non">1.序章</p><a href="/forum/1796840387/633826.html">1</a><p class="non">2.贫民窟的天使</p>' +
         '<a href="/forum/1796840387/633997.html">2</a><p class="non">6</p></details></div>' });
     assert.equal(selectEntries(sample, links)[1].path.length, 1);
+    const intro = host => page.evaluate(catalog, { synopsis:true, book:'1724568952', url:origin + '/detail/1724568952.html',
+      html:'<div class="book-detail"><h2>fixture</h2></div><div id="details"><div class="description">' +
+        '<details open><summary>標題</summary><b onclick="bad()">內容</b><script>bad()</script>' +
+        '<img src="https://' + host + '/a.webp" onerror="bad()"></details></div></div>' });
+    const { imageAddress } = await import('./images.mjs');
+    const projected = (await intro('images.novelpia.com')).intro;
+    assert.equal(imageAddress(projected.image).pathname, '/a.webp');
+    assert.match(projected.html, /<details open=""><summary>標題<\/summary><b>內容<\/b>/);
+    assert.doesNotMatch(projected.html, /script|bad|onerror|onclick/);
+    const external = await intro('other.invalid');
+    assert.throws(() => imageAddress(external.intro.image));
     const inspect = text => page.evaluate(extract, { check: { text: 'inspect', images: false },
       url: origin + '/forum/1747656708/527636.html',
-      html: '<div class="forum-content"><span style="font-family:EncryptedFont,sans-serif">' + text +
+      html: '<h2>真實章名</h2><div class="entry-navigation"></div><div class="forum-content"><span style="font-family:EncryptedFont,sans-serif">' + text +
         '</span><p>這是足夠長的普通正文對照，僅供離線測試使用。</p></div>' });
+    assert.equal((await inspect(' ')).heading, '真實章名');
     assert.equal((await inspect(' ')).dangling, false);
     assert.equal((await inspect('正文')).dangling, true);
     const artwork = n => page.evaluate(extract, { check: { text: 'unknown', images: true },
@@ -172,19 +182,12 @@ test('Offline DOM distinguishes p.non from details and a font declaration from a
   } finally { await browser.close(); }
 });
 
-test('Only the verified Alpha.6 digest can reuse its pinned guest checks', () => {
-  const digest = '298d45a1f70c4014b14c4a7e32110f75abceff950798b7d5e4d4fb58e211b750';
-  const alpha = { ...input, level: 'alpha', digest };
-  const prior = { ...run, path: '.github/workflows/alpha-acceptance.yml' };
-  const evidence = [jobs[0], { ...jobs[1], conclusion: 'skipped' },
-    { ...jobs[2], name: 'AUTH alpha ' + digest + ' / Trusted check' },
-    { ...jobs[0], name: 'Verify pinned Alpha evidence' }];
-  verifySource(alpha, prior, evidence, signed);
-  assert.throws(() => verifySource(alpha, prior, evidence.slice(0, 3), signed));
-  assert.throws(() => verifySource({ ...alpha, digest: input.digest }, prior, evidence, signed));
-  assert.throws(() => verifySource(alpha, { ...prior, event: 'push' }, evidence, signed));
-  assert.throws(() => report(alpha, trusted, 'BLOCKED', 1, { imageHost: 'bad.invalid/private' }));
-  assert.equal(report(alpha, trusted, 'BLOCKED', 1, { imageHost: 'other.invalid' }).imageHost, 'other.invalid');
+test('No Alpha login path or prior evidence substitution, host diagnostics stay bounded', () => {
+  assert.throws(() => identity({ ...input, level:'alpha' }));
+  assert.throws(() => plan('alpha'));
+  assert.throws(() => report(input, trusted, 'BLOCKED', 1, { imageHost:'bad.invalid/private' }));
+  assert.equal(report(input, trusted, 'BLOCKED', 1, { imageHost:'other.invalid' }).imageHost, 'other.invalid');
+  assert.throws(() => report(input, trusted, 'PASS', 1, { inspection:'NONE', kept:1, compressed:0, images:2 }));
 });
 
 test('Octet-stream requires a recognized raster on the exact approved host', async () => {
@@ -201,18 +204,18 @@ test('Octet-stream requires a recognized raster on the exact approved host', asy
 });
 
 test('Blocked locations expose only fixed plan slots and reason codes', () => {
-  assert.equal(blockedAt('stable-drill', 'AUTH11.4', 'FONT_EVIDENCE'), 'AUTH11.4/FONT_EVIDENCE');
+  assert.equal(blockedAt('stable-drill', 'AUTH05.4', 'FONT_EVIDENCE'), 'AUTH05.4/FONT_EVIDENCE');
   assert.equal(blockedAt('stable-drill', 'IMAGES', 'IMAGE_SIZE'), 'IMAGES/IMAGE_SIZE');
   assert.equal(blockedAt('beta', 'AUTH11.4', 'private'), 'PREFLIGHT/RESPONSE');
-  assert.equal(blockedAt('stable-drill', 'AUTH11.10', 'url\n::warning::'), 'PREFLIGHT/RESPONSE');
+  assert.equal(blockedAt('stable-drill', 'AUTH05.10', 'url\n::warning::'), 'PREFLIGHT/RESPONSE');
 });
 
 test('Sampling keeps the reviewed Stable artwork expectations and request set', () => {
   const { exports: samples, allowed } = plan('stable-drill');
   const flags = new Map(samples.flatMap(s => s.ids.map((id, i) => [id, s.checks[i].images])));
-  assert.equal(allowed.size, 46);
-  assert.equal(flags.size, 41);
-  assert.deepEqual(['268326', '268522', '268528', '269077'].map(id => flags.get(id)), [true, 'unknown', false, false]);
+  assert.equal(allowed.size, 27);
+  assert.equal(flags.size, 21);
+  assert.deepEqual(['268326', '268402', '268404', '273316'].map(id => flags.get(id)), [true, true, true, false]);
   assert.deepEqual(plan('stable').exports, samples);
 });
 
@@ -220,12 +223,12 @@ test('Sampling serializes preflight and shares ordered chapters across overlappi
   const { prepare, catalog, extract } = await import('./prepare.mjs');
   const { pathFor } = await import('./plan.mjs');
   const { exports: samples, allowed } = plan('stable-drill');
-  const range = samples[5];
+  const range = samples[0];
   const links = range.ids.map((id, i) => ({ href: pathFor(range.book, id), title: id,
     path: [{ label: range.checks[i].groups[0] }], subsection: range.checks[i].groups[1] }));
   const page = { evaluate(fn, arg) {
     if (fn === catalog) return { title: 'fixture', links };
-    if (fn === extract) return { images: [], html: arg.html };
+    if (fn === extract) return { images: [], html: arg.html, heading:'章名' };
     return { status: 'PASS' };
   } };
   const phases = [], reads = [];
@@ -240,7 +243,7 @@ test('Sampling serializes preflight and shares ordered chapters across overlappi
     active--;
     return { status: 200, html: path };
   });
-  const result = await prepare(page, read, [samples[0], range, samples[6]], { phase: p => phases.push(p) });
+  const result = await prepare(page, read, [plan('beta').exports[0], range, samples.at(-1)], { phase: p => phases.push(p) });
   assert.deepEqual(phases, ['preflight', 'catalogs', 'chapters', 'images']);
   assert.deepEqual(reads, ['/my', pathFor(range.book), ...links.map(e => e.href)]);
   assert.deepEqual(Object.values(result.chapters), links.map(e => e.href));

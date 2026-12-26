@@ -44,7 +44,7 @@ export function readOnly(state, allowed, send = request) {
     const path = url.slice(origin.length);
     if (url !== origin + path || !allowed.has(path) || Date.now() - start > 300000) throw blocked();
     if (cache.has(path)) return cache.get(path);
-    if (cache.size >= 46) throw blocked();
+    if (cache.size >= allowed.size) throw blocked();
     const header = cookies.filter(c => path === c.path || path.startsWith(c.path.endsWith('/') ? c.path : c.path + '/'))
       .map(c => c.name + '=' + c.value).join('; ');
     const pending = send(path, header).then(result => {

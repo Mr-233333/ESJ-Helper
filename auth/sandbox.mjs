@@ -23,7 +23,7 @@ const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').r
 
 // Reproduce only the approved consecutive range. Rebuild the nesting from
 // observed catalog indices. Never mount a site page, script or event attribute.
-function detail({ title, entries }) {
+function detail({ title, entries, intro }) {
   let html = '', previous = [], section;
   for (const { href, title, path, subsection } of entries) {
     let common = 0;
@@ -41,12 +41,14 @@ function detail({ title, entries }) {
     '<header class="navbar"><div class="customizer"><div class="customizer-body"><div class="customizer-text-switch">' +
     '<button class="trans active" data-encode="0">原</button></div></div></div></header>' +
     '<div class="offcanvas-wrapper"><div class="book-detail"><h2>' + escape(title) +
-    '</h2><div class="sp-buttons"></div></div><div id="chapterList">' + html + '</details>'.repeat(previous.length) +
+    '</h2><div class="sp-buttons"></div></div>' +
+    (intro ? '<div id="details"><div class="description">' + intro.html + '</div></div>' : '') +
+    '<div id="chapterList">' + html + '</details>'.repeat(previous.length) +
     '</div></div></body></html>';
 }
 
 async function drive(browser, script, sample, chapters, images) {
-  const permitted = new Map(images.filter(im => sample.entries.some(e => e.images?.includes(im.url)))
+  const permitted = new Map(images.filter(im => im.url === sample.intro?.image || sample.entries.some(e => e.images?.includes(im.url)))
     .map(im => [im.url, im]));
   const page = await browser.newPage({ offline: true, serviceWorkers: 'block', acceptDownloads: true });
   const selected = new Set(sample.entries.map(e => origin + e.href));
@@ -74,10 +76,10 @@ async function drive(browser, script, sample, chapters, images) {
     denied = true;
     await route.abort();
   });
-  await page.addInitScript(({ script, font }) => {
+  await page.addInitScript(({ script, font, embedSynopsis }) => {
     localStorage.setItem('esj-helper-preferences', JSON.stringify({ exportMode: 'override', script, fontMode: font,
-      engine: 'opencc', idioms: true, embedContents: true, embedSynopsis: false }));
-  }, { script: sample.script, font: sample.font });
+      engine: 'opencc', idioms: true, embedContents: true, embedSynopsis }));
+  }, { script: sample.script, font: sample.font, embedSynopsis: Boolean(sample.intro) });
   await page.addInitScript({ content: script });
   page.setDefaultTimeout(10000);
   await page.goto(url);
@@ -110,6 +112,7 @@ async function verify(page, sample, chapters, file, images, counts) {
   const convert = sample.script === 'original' ? s => s : simplify;
   const ids = sample.entries.map((_, i) => 'chapter' + (i + 1));
   const titles = sample.entries.map(e => convert(e.title));
+  const headings = sample.entries.map((e, i) => e.heading && !e.dangling ? convert(e.heading) : titles[i]);
   const raw = sample.entries.map(e => ({ source: true, url: origin + e.href, html: chapters[e.href] }));
   const fonts = await page.evaluate(raw => raw.map(({ html }) => {
     const body = new DOMParser().parseFromString(html, 'text/html').querySelector('.forum-content');
@@ -143,7 +146,7 @@ async function verify(page, sample, chapters, file, images, counts) {
   if (sample.format === 'txt') {
     const text = await readBomTxt(file);
     const header = [convert(sample.title), '共 ' + ids.length + ' 章', '来源：' + origin + pathFor(sample.book), '='.repeat(40)].join('\n');
-    assert.equal(text, header + '\n\n' + expected.chapters.map((ch, i) => titles[i] + '\n\n' + convert(ch.txt)).join('\n\n\n'));
+    assert.equal(text, header + '\n\n' + expected.chapters.map((ch, i) => headings[i] + '\n\n' + convert(ch.txt)).join('\n\n\n'));
     return;
   }
   let bytes = 0;
@@ -168,7 +171,29 @@ async function verify(page, sample, chapters, file, images, counts) {
   const verified = await verifyIllustrations(page, { bodies: images, readings: [] }, archive,
     expected.chapters, output.chapters, pkg.manifest);
   counts.images += verified.length;
-  assert.deepEqual(output.chapters.map(ch => ch.title), titles);
+  assert.deepEqual(output.chapters.map(ch => ch.title), headings);
+  if (sample.intro) {
+    const record = images.find(im => im.url === sample.intro.image);
+    assert(record && record.record.mime === 'image/webp' && pkg.spine.includes('synopsis'));
+    const href = await page.evaluate(async ({ xml, original, bytes }) => {
+      const doc = new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+      const source = new DOMParser().parseFromString(original, 'text/html');
+      const groups = root => [...root.querySelectorAll('details')].map(d =>
+        [d.open, d.querySelector('summary')?.textContent.trim(), d.textContent.replace(/\s/g, '')]);
+      if (!source.querySelector('details') || JSON.stringify(groups(source)) !== JSON.stringify(groups(doc)) ||
+          doc.querySelectorAll('img').length !== 1 || doc.querySelector('script,iframe,[onerror]')) throw new Error();
+      const decoder = new ImageDecoder({ type:'image/webp', data:Uint8Array.fromBase64(bytes) });
+      await decoder.tracks.ready;
+      const { image } = await decoder.decode({ frameIndex:0 });
+      if (decoder.tracks.selectedTrack.frameCount < 2 || !image.displayWidth || !image.displayHeight) throw new Error();
+      image.close();
+      decoder.close();
+      return doc.querySelector('img').getAttribute('src');
+    }, { xml:docs['OEBPS/synopsis.xhtml'], original:sample.intro.html, bytes:record.bytes.toString('base64') });
+    assert(pkg.manifest.some(item => item.href === href && item.type === 'image/webp'));
+    assert(record.bytes.equals(archive.entry('OEBPS/' + href)));
+    if (!sample.entries.some(e => e.images?.includes(record.url))) counts.images++;
+  }
   // The projected catalog renders each consecutive subsection as one p.non.
   let section;
   const groups = sample.entries.map(({ path, subsection }, i) => {
@@ -179,7 +204,7 @@ async function verify(page, sample, chapters, file, images, counts) {
     }
     return [...path, section];
   });
-  compareNavigation(pkg, { groups }, titles, convert, pkg.navTree[0].label === '目錄');
+  compareNavigation(pkg, { groups }, titles, convert, pkg.navTree.find(item => item.href === 'contents.xhtml').label === '目錄');
   const references = new Map();
   for (const [i, { html }] of entries.entries()) {
     if (fonts[i].missing) {
@@ -231,6 +256,9 @@ async function main() {
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND'] });
   try {
     const observer = await browser.newPage({ offline: true, serviceWorkers: 'block' });
+    // WebCodecs requires a secure context. Fulfil locally with networking still disabled.
+    await observer.route('https://observer.invalid/', route => route.fulfill({ contentType:'text/html', body:'<!doctype html>' }));
+    await observer.goto('https://observer.invalid/');
     await observer.evaluate('window.__esjInspectChapter = (' + inspectChapter.toString() + ');');
     const detector = await readFile('src/site/mapped-text.js', 'utf8');
     await observer.addScriptTag({ content: detector.replace(/^export /gm, '') + '\nwindow.detect = detectMappedText;' });

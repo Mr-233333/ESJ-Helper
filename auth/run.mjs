@@ -29,7 +29,7 @@ export function sandbox(input) {
   else assert(['NORMAL', 'MAPPED'].includes(inspection));
   assert([images, compressed, kept].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 512));
   assert.equal(images, input.selections.reduce((n, s) => n + (s.format === 'txt' ? 0 :
-    new Set(s.entries.flatMap(e => e.images ?? [])).size), 0));
+    new Set([...s.entries.flatMap(e => e.images ?? []), ...(s.intro ? [s.intro.image] : [])]).size), 0));
   return { inspection, images, compressed, kept };
 }
 
@@ -80,7 +80,8 @@ export function report(input, trusted, status, elapsed, counters = {}) {
       assert(counters.images >= 8);
     } else assert.equal(counters.inspection, 'NONE');
     assert([counters.images, counters.compressed, counters.kept].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 512));
-    assert(counters.kept >= 1 && counters.compressed + counters.kept >= 3);
+    if (binding.level.startsWith('stable')) assert(counters.kept >= 1 && counters.compressed + counters.kept >= 3);
+    else assert(counters.images >= 3 && counters.compressed + counters.kept >= 1);
   } else if (status === 'BLOCKED' && safeHost(counters.imageHost)) {
     assert.deepEqual(Object.keys(counters), ['imageHost']);
   } else assert.deepEqual(counters, {});
