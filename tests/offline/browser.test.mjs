@@ -354,6 +354,11 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
   const zip = openEpub(file);
   const contents = zip.xml('contents.xhtml');
   assert.match(contents,/href="https:\/\/example.com\/old-1\/\?a=1&amp;b=2">.*旧译一.*仅链接，未下载/);
+  const css = contents.match(/<style[^>]*>([\s\S]*?)<\/style>/)[1];
+  assert.match(css, /#chapterList p \{ color: #777; padding: 6px; margin-bottom: 10px; \}/);
+  assert.match(css, /#chapterList p:not\(\.non\) \{ border: 1px solid #e9e9e9; \}/);
+  assert.match(css, /#chapterList a \{ text-decoration: none; \}/);
+  assert.match(css, /#chapterList > a, #chapterList details > a \{ display: block; \}/);
   assert.doesNotMatch(contents,/禁止|reference|錯誤|<ol|<li\b|active|target=|cover\.xhtml|synopsis\.xhtml/);
   const parsed = await inspectEpub(reader, zip);
   assert.deepEqual(parsed.tree, parsed.ncx);

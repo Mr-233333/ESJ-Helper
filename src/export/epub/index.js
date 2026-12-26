@@ -178,6 +178,9 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     // 侧栏导航单独存档，「目录」入口指向阅读顺序中的普通页面。
     if (contents) {
       zip.add('OEBPS/' + CONTENTS.href, utf8.encode(chapterXhtml(contentsTitle, resolveImages(contents, imageAssets, true),
+        '#chapterList p { color: #777; padding: 6px; margin-bottom: 10px; }\n' +
+        '#chapterList p:not(.non) { border: 1px solid #e9e9e9; }\n' +
+        '#chapterList a { text-decoration: none; }\n' +
         '#chapterList > a, #chapterList details > a { display: block; }\n')));
     }
     const ncxOnly = appleBooksToc === true && needsNcxOnly(navigation);
