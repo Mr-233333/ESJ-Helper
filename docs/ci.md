@@ -20,7 +20,7 @@ gh workflow run stable-acceptance.yml --ref dev -f online_platform=github
 
 ### 常驻发布入口
 
-[Conditional release](../.github/workflows/release.yml) 仅接受维护者在 main 主动调度。由维护者授权注册签名发布工具。调用端按 main 的精确提交加载受审入口，版本 9 契约绑定验收运行与尝试、候选身份、必测阶段及其汇总，具体用例由验收汇总统一管理。发布端保留独立的签名、工作流摘要、作业和可信登录核对。变更契约须先验证兼容性并登记相应受审实现，日常用例调整无需同步两份文件。
+[Conditional release](../.github/workflows/release.yml) 仅接受维护者在 main 主动调度。由维护者授权注册签名发布工具。调用端按 main 的精确提交加载受审入口，版本 9 契约绑定验收运行与尝试、候选身份、必测阶段及其汇总，具体用例由验收汇总统一管理。发布端保留独立的签名、工作流摘要、作业和可信登录核对。Beta、Stable 必须各自通过对应的离线作业，GitHub 与 CircleCI 在线作业仅允许一路成功，另一路如有记录必须为 skipped。作业须属于同一运行、提交和首次尝试。变更契约须先验证兼容性并登记相应受审实现，日常用例调整无需同步两份文件。
 
 - 调度端使用维护者的 GitHub CLI 登录，需要读取仓库与验收、创建签名提交和分支、调度 Actions 的权限。源验收仍由维护者发起，继续使用原可信流程。调度凭据不传给工作流。
 - 发布端仅检出触发该次运行的 main 提交，不保留检出凭据，不执行候选代码。只读作业使用 `contents: read`、`actions: read`。`publish` 使用 `contents: write` 读取草稿及非强制快进 main。只有 Stable 渠道检查通过后的独立 `cleanup` 作业另有该权限，使用 GITHUB_TOKEN 清理本次精确匹配的晋升分支。仓库规则须允许预期的发版操作，权限受限时停止。保留 `ESJ_AUTH_TRUSTED_SHA`、可信分支、环境和工作流摘要约束，发布端不读取登录 Secret。

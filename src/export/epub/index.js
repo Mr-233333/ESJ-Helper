@@ -77,7 +77,7 @@ export async function exportEpub(chapters, book, convert, setProgress, {
 
     fonts.close();
     const traditional = (await contentsLanguage) === 'zh-Hant';
-    const contents = embedContents && prepareContents(chapters, supplements, links, traditional, imgCounter, imgMap, convert);
+    const contents = embedContents && prepareContents(chapters, supplements, links, imgCounter, imgMap, convert);
     if (contents) allImages.push(...contents.images);
     // 2) 下载所有插图（去重）
     const uniqueImages = [];
@@ -178,10 +178,14 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     // 侧栏导航单独存档，「目录」入口指向阅读顺序中的普通页面。
     if (contents) {
       zip.add('OEBPS/' + CONTENTS.href, utf8.encode(chapterXhtml(contentsTitle, resolveImages(contents, imageAssets, true),
-        '#chapterList p { color: #777; padding: 6px; margin-bottom: 10px; }\n' +
+        '#chapterList { line-height: 1.5; }\n' +
+        '#chapterList p { color: #777; padding: 6px; margin: 0 0 10px; }\n' +
         '#chapterList p:not(.non) { border: 1px solid #e9e9e9; }\n' +
         '#chapterList a { text-decoration: none; }\n' +
-        '#chapterList > a, #chapterList details > a { display: block; }\n')));
+        '#chapterList > a, #chapterList details > a { display: block; }\n' +
+        '#chapterList details { margin: 0 0 .8em; padding: 0 0 .65em; border-bottom: 1px solid rgba(120,120,120,.3); }\n' +
+        '#chapterList summary { margin: 0 0 .6em; }\n' +
+        '#chapterList details > :last-child { margin-bottom: 0; }\n')));
     }
     const ncxOnly = appleBooksToc === true && needsNcxOnly(navigation);
     if (!ncxOnly) zip.add('OEBPS/' + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));

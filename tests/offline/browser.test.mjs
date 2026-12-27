@@ -47,6 +47,17 @@ async function inspectEpub(page, epub, ncxOnly = false) {
     }
     const dc = 'http://purl.org/dc/elements/1.1/';
     const opf = docs['OEBPS/package.opf'];
+    const flow = opf.querySelectorAll('metadata > meta[property="rendition:flow"]');
+    if (flow.length !== 1 || flow[0].textContent !== 'paginated') throw new Error('Unexpected default flow');
+    const refs = [...opf.querySelectorAll('spine > itemref')];
+    for (const id of ['synopsis', 'contents']) {
+      const count = refs.filter(r => r.getAttribute('idref') === id).length;
+      if (count !== Number(Boolean(docs['OEBPS/' + id + '.xhtml']))) throw new Error('Unexpected spine entry: ' + id);
+    }
+    for (const ref of refs) {
+      const local = ['synopsis', 'contents'].includes(ref.getAttribute('idref'));
+      if (ref.getAttribute('properties') !== (local ? 'rendition:flow-scrolled-doc' : null)) throw new Error('Unexpected local flow');
+    }
     const values = name => Array.from(opf.getElementsByTagNameNS(dc, name), node => node.textContent);
     const nav = docs['OEBPS/navigation.xhtml'];
     const list = ol => Array.from(ol.children, li => {
@@ -353,12 +364,16 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
   const file = await download(reader, 'epub');
   const zip = openEpub(file);
   const contents = zip.xml('contents.xhtml');
-  assert.match(contents,/href="https:\/\/example.com\/old-1\/\?a=1&amp;b=2">.*旧译一.*仅链接，未下载/);
+  assert.doesNotMatch(contents,/仅链接|僅連結|未下载|未下載/);
   const css = contents.match(/<style[^>]*>([\s\S]*?)<\/style>/)[1];
-  assert.match(css, /#chapterList p \{ color: #777; padding: 6px; margin-bottom: 10px; \}/);
+  assert.match(css, /#chapterList \{ line-height: 1\.5; \}/);
+  assert.match(css, /#chapterList p \{ color: #777; padding: 6px; margin: 0 0 10px; \}/);
   assert.match(css, /#chapterList p:not\(\.non\) \{ border: 1px solid #e9e9e9; \}/);
   assert.match(css, /#chapterList a \{ text-decoration: none; \}/);
   assert.match(css, /#chapterList > a, #chapterList details > a \{ display: block; \}/);
+  assert.ok(css.includes('#chapterList details { margin: 0 0 .8em; padding: 0 0 .65em; border-bottom: 1px solid rgba(120,120,120,.3); }'));
+  assert.ok(css.includes('#chapterList summary { margin: 0 0 .6em; }'));
+  assert.ok(css.includes('#chapterList details > :last-child { margin-bottom: 0; }'));
   assert.doesNotMatch(contents,/禁止|reference|錯誤|<ol|<li\b|active|target=|cover\.xhtml|synopsis\.xhtml/);
   const parsed = await inspectEpub(reader, zip);
   assert.deepEqual(parsed.tree, parsed.ncx);
@@ -366,6 +381,7 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
     ['1.序章','chapter1.xhtml',[['1','chapter1.xhtml',[]]]],
     ['2.贫民窟的天使','chapter2.xhtml',[['1','chapter2.xhtml',[]],['2','chapter3.xhtml',[]]]]
   ]]]);
+  assert.deepEqual(parsed.contents.slice(0,2), [['旧译一','https://example.com/old-1/?a=1&b=2'],['旧译二','https://example.com/old-2/']]);
   assert.deepEqual(parsed.contents.slice(2), [['1','chapter1.xhtml'],['1','chapter2.xhtml'],['2','chapter3.xhtml']]);
   assert.equal(parsed.contents.length, 5);
   assert.deepEqual(parsed.spine.slice(3), ['chapter1','chapter2','chapter3']);
@@ -478,7 +494,9 @@ async function checkRichExport(t) {
     .replace('/forum/101/', '/forum/9001/').replace('src="https://example.com/test/animated.webp"', 'data-src="/media/animation"')
     .replace('</script>', '</script><hr style="background-image:linear-gradient(red,var(--bad))">' +
       '<hr style="background:linear-gradient(red,blue),url(https://example.com/never-request.png)">' +
-      '<p style="display:fixed;padding:var(--bad);position:fixed"><img data-src="/media/still"></p>');
+      '<p style="display:fixed;padding:var(--bad);position:fixed"><img data-src="/media/still"></p>' +
+      '<details open style="margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid red"><summary>附錄</summary>' +
+      '<details><summary>補充</summary><p>末段</p></details></details>');
   const raw = (await fixture('detail')).replace(/(<div id="chapterList">)[\s\S]*?(<\/div>)/, '$1' + rows + '$2')
     .replace(/(<div class="description">).*?(<\/div>)/, '$1' + rich + '$2');
   // A translated live page has a different chapter order and no original rich labels.
@@ -537,12 +555,14 @@ async function checkRichExport(t) {
     const box = doc.querySelector('a').parentElement.parentElement.style;
     const button = doc.querySelector('a[href^="https"]').style;
     const image = doc.querySelector('details img').style;
-    return [[...parse(toc).querySelectorAll('details')].map(d => d.open),doc.querySelector('details').open,
+    const tail = doc.querySelector('details[open]').style;
+    return [[...parse(toc).querySelectorAll('details')].map(d => d.open), [...doc.querySelectorAll('details')].map(d => d.open),
+      Boolean(doc.querySelector('details[open] > details:not([open])')),tail.marginBottom,tail.paddingBottom,tail.borderBottomWidth,
       box.padding, box.borderLeftWidth, /^rgba\(57, 133, 121, 0\.06[57]\)$/.test(box.backgroundColor), button.display, button.borderRadius,
       button.padding, image.display, image.marginLeft, image.marginRight, doc.querySelector('hr + p').style.borderTopWidth,
       [...doc.querySelectorAll('hr')].map(hr => hr.style.backgroundImage.startsWith('linear-gradient('))];
   }, [synopsis,contents]);
-  assert.deepEqual(formatting, [[false,true,false,false,false],false,'15px 18px 10px','3px',true,
+  assert.deepEqual(formatting, [[false,true,false,false,false],[false,true,false],true,'12px','8px','1px','15px 18px 10px','3px',true,
     'inline-block','20px','5px 16px','block','auto','auto','1px',[true,false,false]]);
   const opf = zip.xml('package.opf');
   assert.match(opf, /id="cover-image" href="images\/cover.webp" media-type="image\/webp" properties="cover-image"/);

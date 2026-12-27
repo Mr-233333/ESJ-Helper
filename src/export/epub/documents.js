@@ -54,7 +54,10 @@ export function opfXml(uid, book, documents, images, hasCover, ncxOnly = false) 
     ...documents.map(c => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"/>`),
     ...images.map(im => `<item id="${im.id}" href="${im.href}" media-type="${im.type}"${im.id === COVER_IMAGE.id ? ' properties="cover-image"' : ''}/>`)
   ].join('\n    ');
-  const spine = documents.map(c => `<itemref idref="${c.id}"/>`).join('\n    ');
+  const spine = documents.map(c => {
+    const flow = c.id === SYNOPSIS.id || c.id === CONTENTS.id ? ' properties="rendition:flow-scrolled-doc"' : '';
+    return `<itemref idref="${c.id}"${flow}/>`;
+  }).join('\n    ');
   const authorMeta = book.author ? `\n    <dc:creator id="creator">${escapeXml(book.author)}</dc:creator>\n    <meta refines="#creator" property="role" scheme="marc:relators">aut</meta>` : '';
   const subjectMeta = (book.subjects ?? []).map(subject => `\n    <dc:subject>${escapeXml(subject)}</dc:subject>`).join('');
   const sourceMeta = book.source ? `\n    <dc:source>${escapeXml(book.source)}</dc:source>` : '';
@@ -65,6 +68,7 @@ export function opfXml(uid, book, documents, images, hasCover, ncxOnly = false) 
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <meta property="dcterms:modified">${modified}</meta>
+    <meta property="rendition:flow">paginated</meta>
     <dc:title>${escapeXml(book.title)}</dc:title>${authorMeta}
     <dc:language>${book.language}</dc:language>${subjectMeta}${sourceMeta}${descriptionMeta}
     <dc:identifier id="uid">${escapeXml(uid)}</dc:identifier>${coverMeta}

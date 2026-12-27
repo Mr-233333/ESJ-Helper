@@ -111,10 +111,7 @@ function appendReadingNode(source, parent, excluded, options) {
     if (/^\d+$/.test(value)) node.setAttribute(attr, value);
   }
   for (const child of source.childNodes) appendReadingNode(child, node, excluded, options);
-  if (tag === 'a' && entry) {
-    if (!node.textContent.trim()) node.append(entry.title);
-    if (!links.has(entry.url)) node.append(options.externalNote);
-  }
+  if (tag === 'a' && entry && !node.textContent.trim()) node.append(entry.title);
   if (tag === 'details' && !node.querySelector(':scope > summary')) node.prepend(doc.createElement('summary'));
   parent.append(node);
 }
@@ -148,7 +145,7 @@ function trimContents(group) {
   clearFinalParagraphMargin(group, 'div, a');
 }
 
-export function prepareContents(chapters, supplements, links, traditional, imgCounter, imgMap, convert) {
+export function prepareContents(chapters, supplements, links, imgCounter, imgMap, convert) {
   const source = chapters[0].node.closest('#chapterList');
   const catalog = new Map();
   for (const item of [...chapters, ...supplements]) {
@@ -158,8 +155,7 @@ export function prepareContents(chapters, supplements, links, traditional, imgCo
       if (parent.matches('details')) catalog.set(parent, true);
     }
   }
-  const body = cleanReading(source, excludedReadingNodes, { catalog, links,
-    externalNote: traditional ? '（僅連結，未下載）' : '（仅链接，未下载）' });
+  const body = cleanReading(source, excludedReadingNodes, { catalog, links });
   for (const group of body.querySelectorAll('details')) trimContents(group);
   trimContents(body.firstElementChild);
   return prepareContent(body, imgCounter, imgMap, convert, { preserveImageStyle:true, catalog:true });

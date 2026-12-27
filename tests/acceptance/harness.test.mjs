@@ -502,14 +502,32 @@ test('Release rejects drills, mismatched runs and missing or unbound AUTH result
   assert.equal(sourceRun(candidates, 'alpha', a.sha, alpha.id), alpha.id);
   for (const n of [101, 0, '1e2']) assert.throws(() => sourceRun(candidates, 'alpha', a.sha, n));
   assert.throws(() => sourceRun(candidates, 'alpha', a.source));
-  const jobs = ['Build checks','Unified acceptance result','AUTH stable ' + a.digest + ' / Trusted check']
-    .map(name => ({ name, run_id:a.run, head_sha:a.sha, run_attempt:1, conclusion:'success' }));
-  verifyJobs([...jobs.slice(0,2), { ...jobs[0], name:'Offline regression' }], 'alpha', a.sha, a.run, a.digest);
-  assert.throws(() => verifyJobs(jobs.slice(0,2), 'alpha', a.sha, a.run, a.digest));
-  const verify = () => verifyJobs(jobs, a.level, a.sha, a.run, a.digest);
-  verify();
-  jobs[2].name = jobs[2].name.replace('stable','stable-drill');
-  assert.throws(verify);
+  const job = (name, conclusion = 'success') => ({ name, run_id:a.run, head_sha:a.sha, run_attempt:1, conclusion });
+  const common = [job('Build checks'), job('Unified acceptance result')];
+  verifyJobs([...common, job('Offline regression')], 'alpha', a.sha, a.run, a.digest);
+  assert.throws(() => verifyJobs(common, 'alpha', a.sha, a.run, a.digest));
+  for (const [level, offline] of [['beta','Alpha regression and Beta offline stress'],
+                                 ['stable','Alpha, Beta and Stable offline acceptance']]) {
+    const auth = job('AUTH ' + level + ' ' + a.digest + ' / Trusted check');
+    const verify = (...extra) => verifyJobs([...common, auth, ...extra], level, a.sha, a.run, a.digest);
+    const local = job(offline), github = job('Online acceptance'), circle = job('CircleCI online acceptance');
+    const skip = j => ({ ...j, conclusion:'skipped' });
+    verify(local, github);
+    verify(local, github, skip(circle));
+    verify(local, skip(github), circle);
+    for (const invalid of [[github], [skip(local), github], [local], [local, skip(circle)],
+      [local, skip(github), skip(circle)], [local, github, circle], [local, github, skip(github)],
+      [local, github, { ...circle, conclusion:'failure' }], [local, { ...github, conclusion:'failure' }, skip(circle)]]) {
+      assert.throws(() => verify(...invalid));
+    }
+    for (const wrong of [{ run_id:0 }, { head_sha:a.source }, { run_attempt:2 }]) {
+      assert.throws(() => verify({ ...local, ...wrong }, github));
+      assert.throws(() => verify(local, { ...circle, ...wrong }));
+      assert.throws(() => verify(local, github, { ...skip(circle), ...wrong }));
+    }
+    auth.name = auth.name.replace(level, level + '-drill');
+    assert.throws(() => verify(local, github));
+  }
   const title = 'AUTH stable ' + a.run + ' ' + a.sha + ' ' + a.digest;
   const child = { ...run, id:43, head_branch:'ci-auth', actor:{ login:'github-actions[bot]' }, head_sha:a.trust,
     path:'.github/workflows/authenticated-acceptance.yml', display_title:title };
