@@ -99,11 +99,7 @@ export function failureStatus(error) {
   return ['BLOCKED', 'AUTH_REQUIRED', 'NETWORK_ERROR'].includes(error.status) ? error.status : 'FAIL';
 }
 
-if (import.meta.main) {
-  const start = Date.now();
-  const state = process.env.ESJ_TEST_STORAGE_STATE;
-  delete process.env.ESJ_TEST_STORAGE_STATE;
-  const input = identity(JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH)).inputs);
+async function auditOnce(input, state, execute) {
   const counters = {};
   const phaseMs = {};
   let phase, since;
@@ -113,12 +109,28 @@ if (import.meta.main) {
     phase = next;
     since = now;
   } };
-  const status = await run(input, state, counters, progress).catch(error => {
+  const status = await execute(input, state, counters, progress).catch(error => {
     if (error.status === 'BLOCKED') progress.reason = error.reason;
     if (error.status === 'BLOCKED' && safeHost(error.imageHost)) counters.imageHost = error.imageHost;
     return failureStatus(error);
   });
   progress.phase();
+  return { status, counters, progress, phaseMs };
+}
+
+export async function audit(input, state, execute = run) {
+  const first = await auditOnce(input, state, execute);
+  if (first.status !== 'NETWORK_ERROR') return first;
+  console.log('Retrying trusted acceptance once after NETWORK_ERROR');
+  return auditOnce(input, state, execute);
+}
+
+if (import.meta.main) {
+  const start = Date.now();
+  const state = process.env.ESJ_TEST_STORAGE_STATE;
+  delete process.env.ESJ_TEST_STORAGE_STATE;
+  const input = identity(JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH)).inputs);
+  const { status, counters, progress, phaseMs } = await audit(input, state);
   const result = report(input, process.env.GITHUB_SHA, status, Date.now() - start, counters);
   result.phaseMs = phaseMs;
   console.log('Phase ms ' + JSON.stringify({ ...phaseMs, total: result.elapsed }));

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { hash, identity, verifyCandidate, verifySource } from './identity.mjs';
 import { origin, plan } from './plan.mjs';
 import { readOnly } from './reader.mjs';
-import { blockedAt, failureStatus, report } from './run.mjs';
+import { audit, blockedAt, failureStatus, report } from './run.mjs';
 
 const commit = 'a'.repeat(40), trusted = 'b'.repeat(40);
 const bytes = Buffer.from('// @version 2.7.1-beta.1\nconst v="2.7.1-beta.1"');
@@ -105,6 +105,41 @@ test('Preflight failures keep their classification without crediting any AUTH ch
   }
   assert.equal(failureStatus({ network: true }), 'NETWORK_ERROR');
   for (const error of [new Error(), { status: 'unknown' }, { status: 'PASS' }]) assert.equal(failureStatus(error), 'FAIL');
+});
+
+test('Trusted acceptance retries only NETWORK_ERROR once with fresh state for the same candidate', async () => {
+  const state = 'synthetic session';
+  const passed = { inspection:'NONE', images:3, compressed:1, kept:0 };
+  const network = { network:true };
+  const blocked = { status:'BLOCKED', reason:'IMAGE_HOST', imageHost:'unapproved.example' };
+  const auth = { status:'AUTH_REQUIRED' };
+  const failed = new Error('Synthetic exception');
+  for (const [outcomes, expected] of [
+    [['PASS'], 'PASS'], [[blocked], 'BLOCKED'], [[auth], 'AUTH_REQUIRED'], [[failed], 'FAIL'],
+    [[{ status:'NETWORK_ERROR' }, 'PASS'], 'PASS'], [[network, network], 'NETWORK_ERROR'],
+    [[network, blocked], 'BLOCKED'], [[network, auth], 'AUTH_REQUIRED'], [[network, failed], 'FAIL'],
+  ]) {
+    const calls = [];
+    const result = await audit(input, state, async (candidate, session, counters, progress) => {
+      const attempt = calls.length;
+      calls.push([candidate, session, { ...counters }, progress.sample]);
+      if (outcomes[attempt] !== 'PASS') {
+        progress.sample = attempt === 0 ? 'AUTH04' : 'IMAGES';
+        progress.phase(attempt === 0 ? 'catalogs' : 'images');
+        throw outcomes[attempt] ?? failed;
+      }
+      progress.phase('sandbox');
+      Object.assign(counters, passed);
+      return 'PASS';
+    });
+    assert.deepEqual(calls, outcomes.map(() => [input, state, {}, undefined]));
+    assert.equal(result.status, expected);
+    const evidence = report(input, trusted, result.status, 1, result.counters);
+    assert.equal(evidence.attempt, 1);
+    assert.equal(evidence.passed.length, expected === 'PASS' ? 6 : 0);
+    if (outcomes.length === 2) assert(!Object.hasOwn(result.phaseMs, 'catalogs'));
+    if (expected === 'BLOCKED') assert.equal(result.progress.reason, 'IMAGE_HOST');
+  }
 });
 
 test('Fixed groups and positions, no intervening or locked chapters, bounded anonymous images', async () => {
