@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { allRunJobs, isAttempt, latestRunJobs } from './acceptance/action-jobs.mjs';
 import { metadata } from './acceptance/build.mjs';
 import { candidateFile } from './acceptance/candidate.mjs';
 import { publishedChecks } from './acceptance/stable-release.mjs';
@@ -125,31 +126,37 @@ async function signed(sha) {
   return c;
 }
 
+const validAttempt = (level, attempt) => level === 'alpha' ? attempt === 1 : isAttempt(attempt);
+
 export function verifyRun(run, level, sha, number) {
   assert(run.repository.full_name === repo && run.head_repository.full_name === repo &&
-    run.id === number && run.head_branch === 'dev' && run.head_sha === sha && run.run_attempt === 1 &&
+    run.id === number && run.head_branch === 'dev' && run.head_sha === sha && validAttempt(level, run.run_attempt) &&
     run.actor.login === owner && run.triggering_actor.login === owner &&
     run.path === '.github/workflows/' + artifactName(level) + '.yml' &&
     (run.event === 'workflow_dispatch' || (level === 'alpha' && run.event === 'push')), 'Wrong acceptance run');
   if (run.status === 'completed') assert.equal(run.conclusion, 'success', 'Acceptance failed');
 }
-export function verifyJobs(jobs, level, sha, number, sum) {
-  const required = ['Build checks','Unified acceptance result'];
-  if (level === 'alpha') required.push('Offline regression');
-  else {
-    required.push('AUTH ' + level + ' ' + sum + ' / Trusted check',
-      level === 'beta' ? 'Alpha regression and Beta offline stress' : 'Alpha, Beta and Stable offline acceptance');
-    const online = jobs.filter(j => ['Online acceptance', 'CircleCI online acceptance'].includes(j.name));
-    const selected = single(online.filter(j => j.conclusion === 'success'));
-    assert(online.length <= 2 && online.every(j => j === selected ||
-      (j.name !== selected.name && j.conclusion === 'skipped' && j.run_id === number &&
-       j.head_sha === sha && j.run_attempt === 1)), 'Online runner selection');
-    required.push(selected.name);
+export function verifyJobs(jobs, level, sha, number, sum, attempt = 1) {
+  const latest = latestRunJobs(jobs, { id:number, head_sha:sha, run_attempt:attempt });
+  const success = name => {
+    const job = latest.get(name);
+    assert(job?.conclusion === 'success', name);
+    return job;
+  };
+  const build = success('Build checks');
+  const summary = success('Unified acceptance result');
+  if (level === 'alpha') {
+    success('Offline regression');
+  } else {
+    const auth = success('AUTH ' + level + ' ' + sum + ' / Trusted check');
+    assert.equal(auth.run_attempt, attempt, 'Trusted check did not execute in this attempt');
+    const offline = success(level === 'beta' ? 'Alpha regression and Beta offline stress' : 'Alpha, Beta and Stable offline acceptance');
+    const online = ['Online acceptance', 'CircleCI online acceptance'].map(name => latest.get(name)).filter(Boolean);
+    single(online.filter(j => j.conclusion === 'success'));
+    assert(online.every(j => ['success','skipped'].includes(j.conclusion)), 'Online runner selection');
+    assert([build, offline, ...online].every(j => j.run_attempt <= summary.run_attempt), 'Stale acceptance summary');
   }
-  for (const name of required) {
-    const j = single(jobs.filter(x => x.name === name));
-    assert(j.run_id === number && j.head_sha === sha && j.run_attempt === 1 && j.conclusion === 'success', name);
-  }
+  return { attempt, summaryAttempt:summary.run_attempt };
 }
 async function completed(level, sha, number, sum, wait = false) {
   const path = runPath(number);
@@ -157,24 +164,26 @@ async function completed(level, sha, number, sum, wait = false) {
   for (;;) {
     const run = await api(path);
     verifyRun(run, level, sha, number);
-    if (run.status === 'completed') break;
+    if (run.status === 'completed') {
+      const jobs = level === 'alpha' ? (await api(path + '/attempts/1/jobs?per_page=100')).jobs : await allRunJobs(api, number);
+      return verifyJobs(jobs, level, sha, number, sum, run.run_attempt);
+    }
     assert(Date.now() < until, 'Acceptance not complete');
     await sleep(60000);
   }
-  verifyJobs((await api(path + '/attempts/1/jobs?per_page=100')).jobs, level, sha, number, sum);
 }
 
-export function verifyReport(a, report) {
+export function verifyReport(a, report, summaryAttempt = 1) {
   authorize(a);
   const { alpha, extensions, candidate } = report;
   assert(report.schemaVersion === schemaVersion && report.mode === 'summary' && report.level === a.level &&
     report.candidateRole === a.level && report.conclusion === 'PASS' && report.versions[a.level] === a.version);
   assert.deepEqual(report.git, { branch:'dev', sha:a.sha });
-  assert(report.runId === a.run && report.runAttempt === 1);
+  assert(isAttempt(summaryAttempt) && report.runId === a.run && report.runAttempt === summaryAttempt);
   assert.deepEqual(alpha.git, report.git);
   assert(alpha.mode === 'summary' && alpha.conclusion === 'PASS' && alpha.schemaVersion === schemaVersion);
   assert.deepEqual(alpha.versions, report.versions);
-  assert(alpha.runAttempt === 1 && report.environment.executionPlatform === 'GitHub Actions');
+  assert(alpha.runAttempt === summaryAttempt && report.environment.executionPlatform === 'GitHub Actions');
   assert.deepEqual(extensions.online.git, report.git);
   assert.deepEqual(extensions.online.versions, report.versions);
   assert.equal(extensions.online.candidateRole, a.level);
@@ -237,11 +246,11 @@ async function released(level, name) {
 }
 export function sourceRun(runs, level, sha, requested) {
   if (requested !== undefined) assert(/^[1-9]\d*$/.test(String(requested)), 'Invalid source run ID');
-  const options = runs.filter(r => r.head_branch === 'dev' && r.head_sha === sha && r.run_attempt === 1 &&
-    r.conclusion === 'success' && r.actor.login === owner &&
+  const options = runs.filter(r => r.head_branch === 'dev' && r.head_sha === sha && validAttempt(level, r.run_attempt) &&
+    r.conclusion === 'success' && r.actor.login === owner && r.triggering_actor.login === owner &&
     (r.event === 'workflow_dispatch' || (level === 'alpha' && r.event === 'push')));
   const selected = requested ? options.find(r => r.id === Number(requested)) : options.sort((a,b) => b.id - a.id)[0];
-  assert(selected && id(selected.id), 'No matching successful first attempt on this SHA');
+  assert(selected && id(selected.id), 'No matching successful run on this SHA');
   return selected.id;
 }
 async function priorRun(level, sha, sum, requested = process.env.ESJ_SOURCE_RUN) {
@@ -334,25 +343,29 @@ async function product(a) {
   assert.equal(hash(body), a.notes);
   return { bytes, body };
 }
-export async function verifyTrusted(a, request = api) {
-  const title = ['AUTH',a.level,a.run,a.sha,a.digest].join(' ');
+export async function verifyTrusted(a, attempt, request = api) {
+  assert(isAttempt(attempt));
+  const title = ['AUTH',a.level,a.run,a.sha,a.digest,'attempt',attempt].join(' ');
   const workflow = 'authenticated-acceptance.yml';
-  const list = await request('actions/workflows/' + workflow + '/runs?branch=ci-auth&event=workflow_dispatch&per_page=100');
+  const list = await request('actions/workflows/' + workflow + '/runs?branch=ci-auth&event=workflow_dispatch&head_sha=' + a.trust + '&per_page=100');
   const child = single(list.workflow_runs.filter(r => r.display_title === title));
-  assert(child.repository.full_name === repo && child.path === '.github/workflows/' + workflow &&
-    child.head_sha === a.trust && child.head_branch === 'ci-auth' && child.event === 'workflow_dispatch' &&
-    child.actor.login === 'github-actions[bot]' && child.run_attempt === 1 && child.conclusion === 'success');
+  assert(child.repository.full_name === repo && child.head_repository.full_name === repo &&
+    child.path === '.github/workflows/' + workflow && child.head_sha === a.trust && child.head_branch === 'ci-auth' &&
+    child.event === 'workflow_dispatch' && child.actor.login === 'github-actions[bot]' &&
+    child.triggering_actor.login === child.actor.login && child.run_attempt === 1 &&
+    child.status === 'completed' && child.conclusion === 'success');
   const { jobs } = await request(runPath(child.id) + '/attempts/1/jobs?per_page=100');
-  assert.equal(single(jobs.filter(j => j.name === title + ' PASS')).conclusion, 'success');
+  const pass = single(jobs.filter(j => j.name === title + ' PASS'));
+  assert(pass.run_id === child.id && pass.head_sha === a.trust && pass.run_attempt === 1 && pass.conclusion === 'success');
   return child.id;
 }
 
 async function gate(a, log) {
-  await completed(a.level, a.sha, a.run, a.digest, true);
+  const { attempt, summaryAttempt } = await completed(a.level, a.sha, a.run, a.digest, true);
   log('源工作流和指定候选任务已通过');
-  verifyReport(a, await reportFor(a));
+  verifyReport(a, await reportFor(a), summaryAttempt);
   log('游客必测与产物身份已核对');
-  log('[可信 AUTH](' + link(await verifyTrusted(a)) + ') 已通过');
+  log('[可信 AUTH](' + link(await verifyTrusted(a, attempt)) + ') 已通过');
   const commit = await signed(a.sha);
   await signed(a.source);
   await product(a);

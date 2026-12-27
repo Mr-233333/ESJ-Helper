@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { createHash } from 'node:crypto';
+import { allRunJobs } from '../../scripts/acceptance/action-jobs.mjs';
 import { checkProduct, cleanupPromotion, dispatch, publish, verifyJobs, verifyReport, verifyRun, sourceRun, verifyTrusted } from '../../scripts/release.mjs';
 import { betaOnlineIds, betaSamples } from '../../scripts/acceptance/beta-online-cases.mjs';
 import { acceptanceCases, guestCaseIds, allCaseIds } from '../../scripts/acceptance/cases.mjs';
@@ -363,6 +364,10 @@ for (const level of ['beta','stable']) {
     const changed = Buffer.concat([bytes, Buffer.from('change')]);
     assert.throws(() => checkProduct({ ...a, digest:sha256(changed), bytes:changed.length }, from, changed));
     verifyReport(a, report);
+    const repeated = { ...report, runAttempt:3, alpha:{ ...report.alpha, runAttempt:3 } };
+    verifyReport(a, repeated, 3);
+    assert.throws(() => verifyReport(a, report, 3));
+    assert.throws(() => verifyReport(a, { ...repeated, alpha:report.alpha }, 3));
     for (const mutate of [r => { r.candidateRole = 'alpha'; }, r => { r.git.sha = a.base; },
       r => { r.candidate.sha256 = candidateSha; }, r => { r.alpha.artifacts[level].bytes++; },
       r => { r.runId++; }, r => { r.runAttempt++; }, r => { r.extensions.online.checks.pop(); }, r => { r.extensions.offline.checks[0].status = 'BLOCKED'; }]) {
@@ -493,13 +498,16 @@ test('Release rejects drills, mismatched runs and missing or unbound AUTH result
     status:'completed', conclusion:'success', run_attempt:1 };
   const check = r => verifyRun(r, a.level, a.sha, a.run);
   check(run);
-  for (const wrong of [{ id:40 }, { run_attempt:2 }, { actor:{ login:'bot' } }, { event:'push' }, { head_branch:'main' }]) {
+  for (const wrong of [{ id:40 }, { run_attempt:0 }, { run_attempt:'2' }, { actor:{ login:'bot' } }, { triggering_actor:{ login:'other' } }, { event:'push' }, { head_branch:'main' }]) {
     assert.throws(() => check({ ...run, ...wrong }));
   }
+  check({ ...run, run_attempt:2 });
   const alpha = { ...run, path:'.github/workflows/alpha-acceptance.yml', event:'push' };
   const candidates = [alpha, { ...alpha, id:100, event:'workflow_dispatch' }, { ...alpha, id:101, run_attempt:2 }];
   assert.equal(sourceRun(candidates, 'alpha', a.sha), 100);
   assert.equal(sourceRun(candidates, 'alpha', a.sha, alpha.id), alpha.id);
+  assert.equal(sourceRun([{ ...run, run_attempt:2 }], 'stable', a.sha), run.id);
+  assert.throws(() => verifyRun({ ...alpha, run_attempt:2 }, 'alpha', a.sha, a.run));
   for (const n of [101, 0, '1e2']) assert.throws(() => sourceRun(candidates, 'alpha', a.sha, n));
   assert.throws(() => sourceRun(candidates, 'alpha', a.source));
   const job = (name, conclusion = 'success') => ({ name, run_id:a.run, head_sha:a.sha, run_attempt:1, conclusion });
@@ -525,18 +533,48 @@ test('Release rejects drills, mismatched runs and missing or unbound AUTH result
       assert.throws(() => verify(local, { ...circle, ...wrong }));
       assert.throws(() => verify(local, github, { ...skip(circle), ...wrong }));
     }
+    const active = { ...auth, run_attempt:3 };
+    const rerun = [...common, local, github, skip(circle), { ...auth, conclusion:'failure' }, active];
+    assert.deepEqual(verifyJobs(rerun, level, a.sha, a.run, a.digest, 3), { attempt:3, summaryAttempt:1 });
+    for (const job of [
+      { ...local, run_attempt:2, conclusion:'failure' }, { ...github, run_attempt:2, conclusion:'cancelled' },
+      { ...common[1], run_attempt:2, conclusion:'failure' }, { ...github, run_attempt:2 },
+      { ...local, run_attempt:4 }, { ...active, run_id:40 }, { ...active, head_sha:a.source }, active,
+    ]) assert.throws(() => verifyJobs([...rerun, job], level, a.sha, a.run, a.digest, 3));
+    assert.throws(() => verifyJobs(rerun.slice(0,-1), level, a.sha, a.run, a.digest, 3));
+    assert.doesNotThrow(() => verifyJobs([...common, local, github, auth].map(j => ({ ...j, run_attempt:3 })),
+      level, a.sha, a.run, a.digest, 3));
     auth.name = auth.name.replace(level, level + '-drill');
     assert.throws(() => verify(local, github));
   }
-  const title = 'AUTH stable ' + a.run + ' ' + a.sha + ' ' + a.digest;
-  const child = { ...run, id:43, head_branch:'ci-auth', actor:{ login:'github-actions[bot]' }, head_sha:a.trust,
-    path:'.github/workflows/authenticated-acceptance.yml', display_title:title };
-  const pass = { name:title + ' PASS', conclusion:'success' };
-  const trusted = () => verifyTrusted(a, async path => path.includes('/jobs') ? { jobs:[pass] } : { workflow_runs:[child] });
+  const title = 'AUTH stable ' + a.run + ' ' + a.sha + ' ' + a.digest + ' attempt ';
+  const bot = { login:'github-actions[bot]' };
+  const child = { ...run, id:43, head_branch:'ci-auth', actor:bot, triggering_actor:bot, head_sha:a.trust,
+    path:'.github/workflows/authenticated-acceptance.yml', display_title:title + '3' };
+  const pass = { name:child.display_title + ' PASS', conclusion:'success', run_id:43, head_sha:a.trust, run_attempt:1 };
+  const old = { ...child, id:44, display_title:title + '1', conclusion:'failure' };
+  const trusted = (runs = [old, child], jobs = [pass]) => verifyTrusted(a, 3, async path =>
+    path.includes('/jobs') ? { jobs } : { workflow_runs:runs });
   assert.equal(await trusted(),43);
-  pass.conclusion = 'skipped';
-  await assert.rejects(trusted());
-  pass.conclusion = 'success';
-  child.head_sha = a.sha;
-  await assert.rejects(trusted());
+  await assert.rejects(trusted([old]));
+  await assert.rejects(trusted([old, child, child]));
+  for (const wrong of [{ head_sha:a.sha }, { run_attempt:2 }, { triggering_actor:actor }, { conclusion:'failure' }]) {
+    await assert.rejects(trusted([{ ...child, ...wrong }]));
+  }
+  for (const wrong of [{ conclusion:'skipped' }, { run_id:44 }, { head_sha:a.sha }, { run_attempt:2 }]) {
+    await assert.rejects(trusted([child], [{ ...pass, ...wrong }]));
+  }
+});
+
+test('Actions job discovery keeps older dependencies and reads every page', async () => {
+  const first = Array.from({ length:100 }, (_, id) => ({ id }));
+  const second = [{ id:100 }];
+  const seen = [];
+  const request = async path => {
+    seen.push(path);
+    return { total_count:101, jobs:seen.length === 1 ? first : second };
+  };
+  assert.deepEqual(await allRunJobs(request, 42), [...first, ...second]);
+  assert.deepEqual(seen, [1,2].map(page => 'actions/runs/42/jobs?filter=all&per_page=100&page=' + page));
+  await assert.rejects(allRunJobs(async () => ({ total_count:101, jobs:[] }), 42));
 });
