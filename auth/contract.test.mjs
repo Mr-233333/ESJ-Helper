@@ -7,7 +7,7 @@ import { audit, blockedAt, failureStatus, report } from './run.mjs';
 
 const commit = 'a'.repeat(40), trusted = 'b'.repeat(40);
 const bytes = Buffer.from('// @version 2.7.1-beta.1\nconst v="2.7.1-beta.1"');
-const input = { level: 'beta', source: '14', commit, digest: hash(bytes) };
+const input = { level: 'beta', source: '14', source_attempt:'1', commit, digest: hash(bytes) };
 const repo = { full_name: 'Mr-233333/ESJ-Helper' }, actor = { login: 'Mr-233333' };
 const run = { repository: repo, head_repository: repo, id: 14, run_attempt: 1, actor, triggering_actor: actor,
   path: '.github/workflows/beta-acceptance.yml', head_branch: 'dev', head_sha: commit, event: 'workflow_dispatch', status: 'in_progress' };
@@ -33,11 +33,11 @@ test('Stable verifies header, runtime and debug versions against the isolated di
 test('Reject forged runs, reports, attempts and candidate substitution', () => {
   verifySource(input, run, jobs, signed);
   verifyCandidate(input, bytes);
-  for (const override of [{ source: '1/../../' }, { commit: '../dev' }, { level: 'x' }, { url: origin }, { ref: 'main' }]) {
+  for (const override of [{ source: '1/../../' }, { source_attempt:'0' }, { source_attempt:'01' }, { source_attempt:'1e2' }, { commit: '../dev' }, { level: 'x' }, { url: origin }, { ref: 'main' }]) {
     assert.throws(() => identity({ ...input, ...override }));
   }
   for (const override of [{ run_attempt: 2 }, { event: 'pull_request' }, { path: 'fake' }, { head_branch: 'main' },
-    { actor: { login: 'other' } }, { head_sha: trusted }, { id: 15 }]) {
+    { actor: { login: 'other' } }, { triggering_actor: { login:'other' } }, { head_sha: trusted }, { id: 15 }]) {
     assert.throws(() => verifySource(input, { ...run, ...override }, jobs, signed));
   }
   for (const fake of [[], [...jobs, jobs[2]], jobs.slice(0, 2), jobs.slice(1), jobs.map(j => ({ ...j, conclusion: 'failure' }))]) {
@@ -58,6 +58,25 @@ test('Reject forged runs, reports, attempts and candidate substitution', () => {
   assert.deepEqual([stable.chapters, stable.exported, stable.rejected, stable.epubs, stable.txts], [21,20,1,9,1]);
   const result = report(input, trusted, 'PASS', 1, counts);
   assert.deepEqual([result.epubs, result.chapters, result.passed.length], [3, 4, 6]);
+});
+
+test('A native login job rerun reuses successful guest jobs from the same run', () => {
+  for (const level of ['beta', 'stable']) {
+    const retry = { ...input, level, source_attempt:'3' };
+    const running = { ...run, run_attempt:3, path:'.github/workflows/' + level + '-acceptance.yml' };
+    const auth = { ...jobs[2], name:'AUTH ' + level + ' ' + input.digest + ' / Trusted check' };
+    const current = { ...auth, run_attempt:3 };
+    const history = [...jobs.slice(0,2), { ...auth, status:'completed', conclusion:'failure' }, current];
+    assert.equal(verifySource(retry, running, history, signed), level + '-acceptance.yml');
+    assert.equal(report(retry, trusted, 'NETWORK_ERROR', 1).sourceAttempt, 3);
+    assert.throws(() => verifySource({ ...retry, source_attempt:'2' }, running, history, signed));
+    assert.throws(() => verifySource(retry, running, history.slice(0,-1), signed));
+    assert.throws(() => verifySource(retry, running, [...history, current], signed));
+    assert.throws(() => verifySource(retry, running, [...history, { ...jobs[1], run_attempt:2, conclusion:'failure' }], signed));
+    for (const wrong of [{ run_id:15 }, { head_sha:trusted }, { run_attempt:4 }, { status:'queued' }]) {
+      assert.throws(() => verifySource(retry, running, [...history.slice(0,-1), { ...current, ...wrong }], signed));
+    }
+  }
 });
 
 test('Session reader denies unexpected origins, paths, redirects, repeated transfers and expired cookies', async () => {

@@ -2,5 +2,5 @@
   "alpha-acceptance.yml": "280c8239f667ab64abc4cd97c76036edfd7115b59503deba9c363fe455c02af4",
   "beta-acceptance.yml": "ef55466edff7fddd4554002fb41893394cf23a63b6cad2b6ba7028e425f8875d",
   "stable-acceptance.yml": "a7366ec17f676bf799a8f3af644ec3d4f53aa535d7d3dc656bcfc1ebc676bce1",
-  "authenticated-gate.yml": "394011c438216273cad53f3ab0a295eef1f573fbbd7d0f13914e93e0fed1c47e"
+  "authenticated-gate.yml": "ded80d1d7024c26771e261363f922969e92982b49e23441a361bc792b916035c"
 }

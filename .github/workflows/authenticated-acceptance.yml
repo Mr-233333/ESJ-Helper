@@ -1,5 +1,5 @@
 name: Trusted authenticated acceptance
-run-name: AUTH ${{ inputs.level }} ${{ inputs.source }} ${{ inputs.commit }} ${{ inputs.digest }}
+run-name: AUTH ${{ inputs.level }} ${{ inputs.source }} ${{ inputs.commit }} ${{ inputs.digest }} attempt ${{ inputs.source_attempt }}
 on:
   workflow_dispatch:
     inputs:
@@ -8,6 +8,9 @@ on:
         options: [beta, stable-drill, stable]
         required: true
       source:
+        type: string
+        required: true
+      source_attempt:
         type: string
         required: true
       commit:
@@ -75,7 +78,7 @@ jobs:
   gate:
     needs: authenticate
     if: always() && !cancelled()
-    name: AUTH ${{ inputs.level }} ${{ inputs.source }} ${{ inputs.commit }} ${{ inputs.digest }} ${{ needs.authenticate.outputs.status }}
+    name: AUTH ${{ inputs.level }} ${{ inputs.source }} ${{ inputs.commit }} ${{ inputs.digest }} attempt ${{ inputs.source_attempt }} ${{ needs.authenticate.outputs.status }}
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

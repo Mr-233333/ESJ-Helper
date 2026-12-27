@@ -69,7 +69,7 @@ async function run(input, state, counters, progress) {
 }
 
 export function report(input, trusted, status, elapsed, counters = {}) {
-  const binding = identity(input);
+  const { source_attempt, ...binding } = identity(input);
   assert(/^[a-f0-9]{40}$/.test(trusted));
   assert(['PASS', 'BLOCKED', 'AUTH_REQUIRED', 'NETWORK_ERROR', 'FAIL', 'SKIP'].includes(status));
   assert(Number.isSafeInteger(elapsed) && elapsed >= 0);
@@ -87,7 +87,7 @@ export function report(input, trusted, status, elapsed, counters = {}) {
     assert.deepEqual(Object.keys(counters), ['imageHost']);
   } else assert.deepEqual(counters, {});
   const rejected = Number(counters.inspection === 'MISSING_SOURCE');
-  return { schema: 2, ...binding, imageHost: counters.imageHost, sourceAttempt: 1, trusted, attempt: 1, status, elapsed,
+  return { schema: 2, ...binding, imageHost: counters.imageHost, sourceAttempt: Number(source_attempt), trusted, attempt: 1, status, elapsed,
     passed: status === 'PASS' ? ['AUTH01', 'AUTH02', 'AUTH03', ...ranges.map(sample => sample.id)] : [],
     chapters, exported: chapters - rejected, rejected, inspection: counters.inspection, images: counters.images,
     kept: counters.kept, compressed: counters.compressed, txts: ranges.filter(x => x.format === 'txt').length,

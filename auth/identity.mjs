@@ -1,35 +1,34 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
+import { allRunJobs, isAttempt, latestRunJobs } from '../scripts/acceptance/action-jobs.mjs';
 
 const repo = 'Mr-233333/ESJ-Helper';
 export const hash = data => createHash('sha256').update(data).digest('hex');
 export function identity(inputs) {
-  const { level, source, commit, digest } = inputs;
-  assert.deepEqual(Object.keys(inputs).sort(), ['commit', 'digest', 'level', 'source']);
+  const { level, source, source_attempt, commit, digest } = inputs;
+  assert.deepEqual(Object.keys(inputs).sort(), ['commit', 'digest', 'level', 'source', 'source_attempt']);
   assert(Object.values(inputs).every(value => typeof value === 'string'));
   assert(['beta', 'stable-drill', 'stable'].includes(level));
   assert(/^[1-9]\d{0,14}$/.test(source) && /^[a-f0-9]{40}$/.test(commit) && /^[a-f0-9]{64}$/.test(digest));
-  return { level, source, commit, digest };
+  assert(/^[1-9]\d*$/.test(source_attempt) && isAttempt(Number(source_attempt)));
+  return { level, source, source_attempt, commit, digest };
 }
 
 export function verifySource(input, run, jobs, signed) {
-  const { level, source, commit, digest } = identity(input);
+  const { level, source, source_attempt, commit, digest } = identity(input);
   const workflow = level.split('-')[0] + '-acceptance.yml';
   assert(run.repository.full_name === repo && run.head_repository.full_name === repo &&
     run.path === '.github/workflows/' + workflow && run.head_branch === 'dev' && run.head_sha === commit &&
-    String(run.id) === source && run.run_attempt === 1 && run.status === 'in_progress' &&
+    String(run.id) === source && run.run_attempt === Number(source_attempt) && run.status === 'in_progress' &&
     run.actor.login === 'Mr-233333' && run.triggering_actor.login === run.actor.login &&
     run.event === 'workflow_dispatch');
   assert(signed.sha === commit && signed.author.login === 'Mr-233333' && signed.commit.verification.verified === true);
-  const job = name => {
-    const found = jobs.filter(j => j.name === name && j.head_sha === commit && String(j.run_id) === source && j.run_attempt === 1);
-    assert.equal(found.length, 1);
-    return found[0];
-  };
-  assert.equal(job('Build checks').conclusion, 'success');
-  if (level !== 'stable-drill') assert.equal(job('Unified acceptance result').conclusion, 'success');
-  assert.equal(job('AUTH ' + level + ' ' + digest + ' / Trusted check').status, 'in_progress');
+  const latest = latestRunJobs(jobs, run);
+  assert.equal(latest.get('Build checks')?.conclusion, 'success');
+  if (level !== 'stable-drill') assert.equal(latest.get('Unified acceptance result')?.conclusion, 'success');
+  const gate = latest.get('AUTH ' + level + ' ' + digest + ' / Trusted check');
+  assert(gate?.status === 'in_progress' && gate.run_attempt === run.run_attempt);
   return workflow;
 }
 
@@ -72,7 +71,7 @@ async function authenticate() {
     return bytes;
   };
   const path = 'actions/runs/' + source;
-  const workflow = verifySource(input, await api(path), (await api(path + '/attempts/1/jobs?per_page=100')).jobs,
+  const workflow = verifySource(input, await api(path), await allRunJobs(api, source),
     await api('commits/' + commit));
   const pins = JSON.parse(await readFile('auth/workflows.json'));
   for (const name of [workflow, 'authenticated-gate.yml']) {
