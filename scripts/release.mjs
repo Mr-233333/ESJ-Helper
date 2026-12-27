@@ -136,7 +136,16 @@ export function verifyRun(run, level, sha, number) {
 export function verifyJobs(jobs, level, sha, number, sum) {
   const required = ['Build checks','Unified acceptance result'];
   if (level === 'alpha') required.push('Offline regression');
-  else required.push('AUTH ' + level + ' ' + sum + ' / Trusted check');
+  else {
+    required.push('AUTH ' + level + ' ' + sum + ' / Trusted check',
+      level === 'beta' ? 'Alpha regression and Beta offline stress' : 'Alpha, Beta and Stable offline acceptance');
+    const online = jobs.filter(j => ['Online acceptance', 'CircleCI online acceptance'].includes(j.name));
+    const selected = single(online.filter(j => j.conclusion === 'success'));
+    assert(online.length <= 2 && online.every(j => j === selected ||
+      (j.name !== selected.name && j.conclusion === 'skipped' && j.run_id === number &&
+       j.head_sha === sha && j.run_attempt === 1)), 'Online runner selection');
+    required.push(selected.name);
+  }
   for (const name of required) {
     const j = single(jobs.filter(x => x.name === name));
     assert(j.run_id === number && j.head_sha === sha && j.run_attempt === 1 && j.conclusion === 'success', name);
