@@ -1,6 +1,6 @@
 import { preflight } from '../scripts/acceptance/authenticated.mjs';
 import { blocked, mapThree } from './reader.mjs';
-import { illustrations } from './images.mjs';
+import { imageAddress, illustrations, approvedAnimation } from './images.mjs';
 import { origin, pathFor, saint, childhood } from './plan.mjs';
 
 // These projections run on a blank, offline observer. No site page is mounted.
@@ -8,10 +8,12 @@ import { origin, pathFor, saint, childhood } from './plan.mjs';
 export function catalog({ html, url, book, synopsis }) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const title = doc.querySelector('.book-detail h2')?.textContent.trim();
-  if (!title || doc.querySelector('#oops,form[action*="/my/login"]')) return;
+  if (!title) return { reason:'CATALOG_TITLE' };
+  if (doc.querySelector('#oops,form[action*="/my/login"]')) return { reason:'CATALOG' };
   const base = new URL(url);
   for (const node of doc.querySelectorAll('link[rel=canonical], meta[property="og:url"]')) {
-    if (new URL(node.getAttribute('href') || node.content, url).href !== url) return;
+    const href = node.getAttribute('href') || node.content;
+    if (!href || URL.parse(href, url)?.href !== url) return { reason:'CANONICAL' };
   }
   const groups = [...doc.querySelectorAll('#chapterList details')];
   const links = [];
@@ -22,9 +24,10 @@ export function catalog({ html, url, book, synopsis }) {
       if (!a.querySelector('a[href]')) sections.set(parent, a.textContent.trim());
       continue;
     }
-    const link = new URL(a.getAttribute('href'), url);
+    const link = URL.parse(a.getAttribute('href'), url);
+    if (!link) return { reason:'CATALOG_LINK' };
     if (link.origin !== base.origin || !link.pathname.startsWith('/forum/' + book + '/')) continue;
-    if (link.search || link.username || link.password || link.hash) return;
+    if (link.search || link.username || link.password || link.hash) return { reason:'CATALOG_LINK' };
     const path = [];
     for (let g = a.closest('details'); g && groups.includes(g); g = g.parentElement.closest('details')) {
       path.unshift({ label: g.querySelector(':scope > summary')?.textContent.trim(), index: groups.indexOf(g) });
@@ -34,22 +37,31 @@ export function catalog({ html, url, book, synopsis }) {
   }
   if (!synopsis) return { title, links };
   // The one approved introduction is projected as data, never as a live site document.
-  const source = doc.querySelector('#details .description');
-  if (!source || !source.querySelector('details > summary') || source.querySelectorAll('img').length !== 1) return;
-  const img = source.querySelector('img');
+  const sources = doc.querySelectorAll('#details .description');
+  if (sources.length !== 1) return { reason:'INTRO_MISSING' };
+  const [source] = sources;
+  source.querySelectorAll('script,style,iframe,link,object,embed,noscript,template,form,[hidden],svg,math,picture,video,audio,textarea,title,xmp').forEach(n => n.remove());
+  if (!source.querySelector('details > summary')) return { reason:'INTRO_FOLD' };
+  // Match the reviewed editor markup before author classes are stripped.
+  const targets = [...source.querySelectorAll('img.fr-dib.fr-fic')].filter(n => n.style.width === '300px');
+  if (targets.length !== 1) return { reason:'INTRO_TARGET' };
+  const [img] = targets;
   const src = img.dataset.original || img.dataset.src || img.getAttribute('src');
-  if (!src) return;
-  const image = new URL(src, url).href;
-  source.querySelectorAll('script,style,iframe,link,object,embed,noscript,template,form,[hidden],svg,math').forEach(n => n.remove());
-  for (const node of [source, ...source.querySelectorAll('*')]) {
-    if (!node.matches('div,p,span,details,summary,b,i,em,strong,br,hr,img,a,blockquote,ul,ol,li,center,font')) return;
+  const image = src && URL.parse(src, url)?.href;
+  if (!image) return { reason:'IMAGE_URL' };
+  for (const node of source.querySelectorAll('*')) {
+    if (node.matches('img') && node !== img) { node.remove(); continue; }
+    if (!node.matches('div,p,span,details,summary,b,i,em,strong,br,hr,img,a,blockquote,ul,ol,li,center,font')) {
+      node.replaceWith(...node.childNodes);
+      continue;
+    }
     for (const name of node.getAttributeNames()) {
       if (name === 'open' && node.matches('details')) continue;
       if (name === 'style' && !/url|@|var\(|expression|\\/i.test(node.getAttribute(name))) continue;
       node.removeAttribute(name);
     }
   }
-  if (!source.contains(img)) return;
+  if (!source.contains(img)) return { reason:'INTRO_SANITIZE' };
   img.dataset.src = image;
   return { title, links, intro:{ image, html:source.innerHTML } };
 }
@@ -124,8 +136,11 @@ export async function prepare(page, fetchPage, exports, progress = {}) {
     progress.sample = sample.id;
     const { book, ids } = sample;
     if (!books.has(book)) {
-      const value = await page.evaluate(catalog, { ...await read(pathFor(book)), book, synopsis:book === childhood });
-      if (!value) throw blocked('CATALOG');
+      const detail = await read(pathFor(book));
+      let value;
+      try { value = await page.evaluate(catalog, { ...detail, book, synopsis:book === childhood }); }
+      catch { throw blocked('CATALOG_PARSE'); }
+      if (!value?.links) throw blocked(value?.reason || 'CATALOG');
       books.set(book, value);
     }
     const { title, links, intro } = books.get(book);
@@ -133,7 +148,7 @@ export async function prepare(page, fetchPage, exports, progress = {}) {
     const entries = selectEntries(sample, links, paths);
     if (book === childhood) {
       if (!intro || ids.length !== 1 || ids[0] !== '637588') throw blocked('CATALOG');
-      addresses.add(intro.image);
+      addresses.add(imageAddress(intro.image).href);
     }
     selections.push({ ...sample, title, entries, intro });
   }
@@ -162,7 +177,13 @@ export async function prepare(page, fetchPage, exports, progress = {}) {
   }
   progress.phase?.('images');
   progress.sample = 'IMAGES';
-  return { chapters, selections, images: await illustrations(addresses) };
+  const images = await illustrations(addresses);
+  const sample = selections.find(s => s.intro);
+  if (sample && !approvedAnimation(images.find(i => i.url === sample.intro.image))) {
+    progress.sample = sample.id;
+    throw blocked('SAMPLE_CHANGED');
+  }
+  return { chapters, selections, images };
 }
 
 export function selectEntries(sample, links, paths = sample.ids.map(id => pathFor(sample.book, id))) {

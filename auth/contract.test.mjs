@@ -140,6 +140,28 @@ test('Fixed groups and positions, no intervening or locked chapters, bounded ano
   assert.equal(calls, 1);
 });
 
+test('AUTH12 checks the reviewed animation metadata before isolated decoding', async () => {
+  const { approvedAnimation } = await import('./images.mjs');
+  const bytes = Buffer.alloc(359028);
+  bytes.write('RIFF');
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  bytes.write('WEBPVP8X', 8);
+  bytes.writeUInt32LE(10, 16);
+  bytes[20] = 2;
+  bytes.writeUIntLE(599, 24, 3);
+  bytes.writeUIntLE(199, 27, 3);
+  for (let i = 0; i < 46; i++) bytes.write('ANMF', 30 + 8 * i);
+  bytes.writeUInt32LE(bytes.length - 30 - 8 * 46, 30 + 8 * 45 + 4);
+  const matches = () => approvedAnimation({ mime:'image/webp', payload:bytes.toString('base64') });
+  assert(matches());
+  bytes[24]--;
+  assert(!matches());
+  bytes[24]++;
+  bytes.write('JUNK', 30);
+  assert(!matches());
+  assert.equal(blockedAt('stable-drill', 'AUTH12', 'SAMPLE_CHANGED'), 'AUTH12/SAMPLE_CHANGED');
+});
+
 test('Offline DOM distinguishes p.non from details and a font declaration from a text binding', async () => {
   const { catalog, extract, selectEntries } = await import('./prepare.mjs');
   const { inspectChapter } = await import('../src/site/chapter-status.js');
@@ -156,17 +178,29 @@ test('Offline DOM distinguishes p.non from details and a font declaration from a
         '<p class="non">1.序章</p><a href="/forum/1796840387/633826.html">1</a><p class="non">2.贫民窟的天使</p>' +
         '<a href="/forum/1796840387/633997.html">2</a><p class="non">6</p></details></div>' });
     assert.equal(selectEntries(sample, links)[1].path.length, 1);
-    const intro = host => page.evaluate(catalog, { synopsis:true, book:'1724568952', url:origin + '/detail/1724568952.html',
-      html:'<div class="book-detail"><h2>fixture</h2></div><div id="details"><div class="description">' +
-        '<details open><summary>標題</summary><b onclick="bad()">內容</b><script>bad()</script>' +
-        '<img src="https://' + host + '/a.webp" onerror="bad()"></details></div></div>' });
+    const target = '<img class="fr-dib fr-fic" style="width:300px;max-width:100%;height:auto" ' +
+      'src="https://images.novelpia.com/a.webp" onerror="bad()">';
+    const intro = (body, head = '<h2>fixture</h2>') => page.evaluate(catalog, {
+      synopsis:true, book:'1724568952', url:origin + '/detail/1724568952.html',
+      html:'<div class="book-detail">' + head + '</div><div id="details">' + body + '</div>' });
+    const fold = content => '<div class="description"><details open><summary>標題</summary>' +
+      '<section onclick="bad()"><b>內容</b><script>bad()</script>' + content + '</section></details></div>';
     const { imageAddress } = await import('./images.mjs');
-    const projected = (await intro('images.novelpia.com')).intro;
+    const projected = (await intro(fold('<img src="https://other.invalid/unrelated">' + target))).intro;
     assert.equal(imageAddress(projected.image).pathname, '/a.webp');
     assert.match(projected.html, /<details open=""><summary>標題<\/summary><b>內容<\/b>/);
-    assert.doesNotMatch(projected.html, /script|bad|onerror|onclick/);
-    const external = await intro('other.invalid');
-    assert.throws(() => imageAddress(external.intro.image));
+    assert.doesNotMatch(projected.html, /script|bad|onerror|onclick|unrelated|section/);
+    for (const [body, code, head] of [
+      ['', 'CATALOG_TITLE', ''], ['', 'CANONICAL', '<h2>x</h2><link rel="canonical" href="https://[">'],
+      ['', 'INTRO_MISSING'], ['<div class="description">' + target + '</div>', 'INTRO_FOLD'],
+      [fold('<form>' + target + '</form>'), 'INTRO_TARGET'], [fold(target + target), 'INTRO_TARGET'],
+      [fold(target.replace('300px', '50px')), 'INTRO_TARGET'], [fold(target.replace('https://', 'https://[')), 'IMAGE_URL'],
+    ]) {
+      assert.deepEqual(await intro(body, head), { reason:code });
+      assert.equal(blockedAt('stable-drill', 'AUTH12', code), 'AUTH12/' + code);
+    }
+    const external = await intro(fold(target.replace('images.novelpia.com', 'other.invalid')));
+    assert.throws(() => imageAddress(external.intro.image), { reason:'IMAGE_HOST' });
     const inspect = text => page.evaluate(extract, { check: { text: 'inspect', images: false },
       url: origin + '/forum/1747656708/527636.html',
       html: '<h2>真實章名</h2><div class="entry-navigation"></div><div class="forum-content"><span style="font-family:EncryptedFont,sans-serif">' + text +

@@ -37,7 +37,8 @@ export function sandbox(input) {
 export function blockedAt(level, sample, reason) {
   const allowed = ['PREFLIGHT', 'IMAGES'];
   for (const { id, ids } of plan(level).exports) allowed.push(id, ...ids.map((_, i) => id + '.' + (i + 1)));
-  const codes = ['CATALOG', 'POSITION', 'GROUP', 'UNREADABLE', 'CANONICAL', 'ARTWORK', 'THREE_IMAGES', 'TEXT',
+  const codes = ['CATALOG_TITLE', 'CATALOG_PARSE', 'CATALOG_LINK', 'INTRO_MISSING', 'INTRO_FOLD',
+    'INTRO_TARGET', 'INTRO_SANITIZE', 'SAMPLE_CHANGED', 'CATALOG', 'POSITION', 'GROUP', 'UNREADABLE', 'CANONICAL', 'ARTWORK', 'THREE_IMAGES', 'TEXT',
     'FONT_EVIDENCE', 'IMAGE_URL', 'IMAGE_HOST', 'IMAGE_SIGNATURE', 'IMAGE_HTTP', 'IMAGE_SIZE', 'IMAGE_TYPE',
     'IMAGE_BODY', 'IMAGE_COUNT', 'IMAGE_TIME', 'IMAGE_TOTAL'];
   return (allowed.includes(sample) ? sample : 'PREFLIGHT') + '/' + (codes.includes(reason) ? reason : 'RESPONSE');

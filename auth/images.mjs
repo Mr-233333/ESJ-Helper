@@ -36,6 +36,22 @@ export function rasterType(bytes) {
   throw blocked('IMAGE_SIGNATURE');
 }
 
+// AUTH12 sample fingerprint. The isolated decoder and EPUB byte comparison still run.
+export function approvedAnimation(record) {
+  if (record?.mime !== 'image/webp') return false;
+  const bytes = Buffer.from(record.payload, 'base64');
+  if (bytes.length !== 359028 || bytes.toString('latin1', 0, 4) !== 'RIFF' ||
+      bytes.readUInt32LE(4) !== bytes.length - 8 || bytes.toString('latin1', 8, 16) !== 'WEBPVP8X' ||
+      !(bytes[20] & 2) || bytes.readUIntLE(24, 3) !== 599 || bytes.readUIntLE(27, 3) !== 199) return false;
+  let offset = 12, frames = 0;
+  while (offset + 8 <= bytes.length) {
+    if (bytes.toString('latin1', offset, offset + 4) === 'ANMF') frames++;
+    const size = bytes.readUInt32LE(offset + 4);
+    offset += 8 + size + (size & 1);
+  }
+  return offset === bytes.length && frames === 46;
+}
+
 function anonymous(url, timeout) {
   return new Promise((resolve, reject) => {
     const fail = () => reject(Object.assign(new Error(), { network: true }));
