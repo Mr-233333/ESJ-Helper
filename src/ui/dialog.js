@@ -632,6 +632,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
           contentsLanguage, supplements,
           embedContents: preferences.embedContents,
           appleBooksToc: preferences.appleBooksToc,
+          appleBooksFoldPagination: preferences.appleBooksFoldPagination,
           randomSuffix: preferences.randomSuffix,
           synopsis: preferences.embedSynopsis ? bookInfo.synopsis : null,
           descriptionSource: bookInfo.descriptionSource,

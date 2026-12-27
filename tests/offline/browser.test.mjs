@@ -34,15 +34,22 @@ async function setScript(page, script, engine = 'site', idioms = false) {
   }
 }
 
-async function inspectEpub(page, epub, ncxOnly = false) {
+const foldTail = '<div aria-hidden="true" style="page-break-before: always; break-before: page; margin: 0; padding: 0; border: 0; font-size: 1px; line-height: 1px; visibility: hidden;">&#160;</div>';
+
+async function inspectEpub(page, epub, ncxOnly = false, tails = []) {
   const xml = Object.fromEntries(epub.entries.filter(path => path.endsWith('.xml') ||
     /\.(?:opf|ncx|xhtml)$/.test(path)).map(path => [path, epub.entry(path).toString()]));
   assert.equal(!!xml['OEBPS/navigation.xhtml'], !ncxOnly);
-  return page.evaluate(sources => {
+  const expected = tails.map(id => 'OEBPS/' + id + '.xhtml');
+  for (const path of expected) assert(xml[path]?.endsWith(foldTail + '\n</body>\n</html>'), path);
+  return page.evaluate(({ sources, expected }) => {
     const docs = {};
     for (const [path, content] of Object.entries(sources)) {
       const doc = new DOMParser().parseFromString(content, 'application/xml');
       if (doc.querySelector('parsererror')) throw new Error(path + ' is not well-formed XML');
+      const markers = doc.querySelectorAll('[style*="page-break-before: always"]');
+      if (markers.length !== Number(expected.includes(path)) ||
+          (markers.length && !markers[0].matches('body > .chapter + div:last-child'))) throw new Error('Invalid fold tail: ' + path);
       docs[path] = doc;
     }
     const dc = 'http://purl.org/dc/elements/1.1/';
@@ -84,7 +91,7 @@ async function inspectEpub(page, epub, ncxOnly = false) {
         [node.getAttribute('id'), node.getAttribute('playOrder'), node.querySelector('content').getAttribute('src')]),
       bodyRoot: docs['META-INF/container.xml'].querySelector('rootfile').getAttribute('full-path'),
     };
-  }, xml);
+  }, { sources:xml, expected });
 }
 
 test('O06 Detect traditional, simplified, mixed, Japanese and mapped original text', async t => {
@@ -339,11 +346,11 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
   const rows = numeric.replace('<details>', external + '<details>') + '<a data-title="禁止" href="https://u:p@example.com/">禁止</a>' +
     '<a href="https://example.com/">禁止</a><a data-title="禁止" href="javascript:void(0)">禁止</a>' +
     '<a href="/forum/999/101.html">禁止</a>';
-  const { page: reader, requests } = await checkout(t, { candidate:true, preferences:{ embedContents:true },
+  const { page: reader, requests } = await checkout(t, { candidate:true, preferences:{ embedContents:true, appleBooksFoldPagination:true },
     async respond(route, url) {
       if (url.origin !== origin) return;
       let body;
-      if (url.pathname === bookPath) body = raw.replace(/(<div id="chapterList">)[\s\S]*?(<\/div>)/, '$1' + rows + '$2');
+      if (url.pathname === bookPath) body = raw.replace('&lt;入口&gt;', '&lt;details&gt;').replace(/(<div id="chapterList">)[\s\S]*?(<\/div>)/, '$1' + rows + '$2');
       else if (url.pathname === chapterPath(103)) {
         await route.fulfill({ status:404, body:'missing' });
         return true;
@@ -375,7 +382,8 @@ test('O09 Catalog preserves source order, nested sections and distinct same-name
   assert.ok(css.includes('#chapterList summary { margin: 0 0 .6em; }'));
   assert.ok(css.includes('#chapterList details > :last-child { margin-bottom: 0; }'));
   assert.doesNotMatch(contents,/禁止|reference|錯誤|<ol|<li\b|active|target=|cover\.xhtml|synopsis\.xhtml/);
-  const parsed = await inspectEpub(reader, zip);
+  const parsed = await inspectEpub(reader, zip, false, ['contents']);
+  assert.match(zip.xml('synopsis.xhtml'), /&lt;details/);
   assert.deepEqual(parsed.tree, parsed.ncx);
   assert.deepEqual(parsed.tree.slice(3), [['第一卷','chapter1.xhtml',[
     ['1.序章','chapter1.xhtml',[['1','chapter1.xhtml',[]]]],
@@ -496,7 +504,7 @@ async function checkRichExport(t) {
       '<hr style="background:linear-gradient(red,blue),url(https://example.com/never-request.png)">' +
       '<p style="display:fixed;padding:var(--bad);position:fixed"><img data-src="/media/still"></p>' +
       '<details open style="margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid red"><summary>附錄</summary>' +
-      '<details><summary>補充</summary><p>末段</p></details></details>');
+      '<details><summary>補充</summary><p>末段</p></details></details><p style="margin-bottom:4px">結尾</p>');
   const raw = (await fixture('detail')).replace(/(<div id="chapterList">)[\s\S]*?(<\/div>)/, '$1' + rows + '$2')
     .replace(/(<div class="description">).*?(<\/div>)/, '$1' + rich + '$2');
   // A translated live page has a different chapter order and no original rich labels.
@@ -504,7 +512,7 @@ async function checkRichExport(t) {
     .replace(/background[^;"]*url\([^)]+\)/g, 'color:red')
     .replaceAll('同名章','已转换').replace('新譯','已转换').replace('以下是說明文字。','已转换');
   let current = movingCover, illustration = still;
-  const { page, requests } = await checkout(t, { candidate:true, preferences:{ embedSynopsis:true, embedContents:true },
+  const { page, requests } = await checkout(t, { candidate:true, preferences:{ embedSynopsis:true, embedContents:true, appleBooksFoldPagination:true },
     async respond(route, url) {
       if (url.origin !== origin) return;
       const path = url.pathname;
@@ -534,7 +542,7 @@ async function checkRichExport(t) {
   await setScript(page, 'original');
   const file = await download(page, 'epub');
   const zip = openEpub(file);
-  const data = await inspectEpub(page, zip);
+  const data = await inspectEpub(page, zip, false, ['synopsis','contents']);
   assert.deepEqual(data.tree, data.ncx);
   assert.equal(data.tree[3][0], '無組章');
   assert.deepEqual(data.contents.map(x => x[1]), Array.from({ length:7 }, (_,i) => 'chapter' + (i+1) + '.xhtml'));
@@ -556,6 +564,7 @@ async function checkRichExport(t) {
     const button = doc.querySelector('a[href^="https"]').style;
     const image = doc.querySelector('details img').style;
     const tail = doc.querySelector('details[open]').style;
+    if (doc.querySelector('details[open] + p').style.marginBottom !== '0px') throw new Error('Untrimmed synopsis');
     return [[...parse(toc).querySelectorAll('details')].map(d => d.open), [...doc.querySelectorAll('details')].map(d => d.open),
       Boolean(doc.querySelector('details[open] > details:not([open])')),tail.marginBottom,tail.paddingBottom,tail.borderBottomWidth,
       box.padding, box.borderLeftWidth, /^rgba\(57, 133, 121, 0\.06[57]\)$/.test(box.backgroundColor), button.display, button.borderRadius,
@@ -689,13 +698,15 @@ test('O12 EPUB range starts at the first selected chapter and keeps duplicate se
   assert(!risk([section,inner,deep])); // range cut before the return
 
   const raw = await readFile(new URL('fixtures/detail.html', import.meta.url), 'utf8');
-  const sample = raw.replace('<div id="chapterList">','<div id="chapterList"><details open><summary>外層</summary>')
+  const sample = raw.replace('<div class="description">','<div class="description"><details><summary>說明</summary>附註</details>')
+    .replace('<div id="chapterList">','<div id="chapterList"><details open><summary>外層</summary>')
     .replace('第三章：歸途</a></details>', '第三章：歸途</a></details></details>');
-  let baseline;
+  let baseline, plain;
   for (const [appleBooksToc,randomSuffix] of [[false,false],[false,true],[true,false],[true,true]]) {
     const placeholders = appleBooksToc && randomSuffix;
+    const appleBooksFoldPagination = appleBooksToc !== randomSuffix;
     const { page: reader } = await checkout(t, { candidate:true, preferences:{
-      appleBooksToc, randomSuffix, embedContents:!randomSuffix, fontMode: placeholders ? 'skip' : 'optimize' },
+      appleBooksToc, appleBooksFoldPagination, randomSuffix, embedContents:!randomSuffix, fontMode: placeholders ? 'skip' : 'optimize' },
       init: () => {
         const random = crypto.getRandomValues.bind(crypto);
         window.suffixCalls = 0;
@@ -724,7 +735,13 @@ test('O12 EPUB range starts at the first selected chapter and keeps duplicate se
     reader.on('download', file => names.push(file.suggestedFilename()));
     const path = await download(reader, 'epub');
     const zip = openEpub(path);
-    const data = await inspectEpub(reader, zip, appleBooksToc);
+    const tails = appleBooksFoldPagination ? (randomSuffix ? ['synopsis'] : ['synopsis','contents']) : [];
+    const data = await inspectEpub(reader, zip, appleBooksToc, tails);
+    if (!randomSuffix) {
+      const files = ['synopsis','contents','chapter1'].map(id => zip.xml(id + '.xhtml').replace('\n' + foldTail, ''));
+      plain ??= files;
+      assert.deepEqual(files, plain);
+    }
     const opf = zip.xml('package.opf');
     assert.match(opf, /<package [^>]*version="3.0"/);
     assert.match(opf, /<spine toc="ncx">/);
@@ -1286,10 +1303,12 @@ test('O23 Settings route clears the temporary mask if initialization cannot moun
 });
 
 test('O24 An EPUB with no synopsis or tags omits the optional metadata and still exports', async t => {
-  const { page } = await checkout(t, { candidate: true });
+  const { page } = await checkout(t, { candidate: true, preferences:{ appleBooksFoldPagination:true } });
   await page.goto(origin + bookPath);
   await page.evaluate(() => {
     document.querySelector('#details').remove();
+    const list = document.querySelector('#chapterList');
+    list.prepend(list.querySelector('a')); // The selected chapter is outside all remaining folds.
     document.querySelectorAll('.widget-tags').forEach(node => node.remove());
   });
   await showExport(page);
@@ -1299,6 +1318,7 @@ test('O24 An EPUB with no synopsis or tags omits the optional metadata and still
   assert.deepEqual(result.subjects, []);
   assert.equal(result.description, undefined);
   assert.ok(!result.spine.includes('synopsis'));
+  assert.doesNotMatch(epub.xml('contents.xhtml'), /<details\b|page-break-before/);
   assert.match(epub.xml('chapter1.xhtml'), /雲端地圖 &amp; 測試/);
 });
 

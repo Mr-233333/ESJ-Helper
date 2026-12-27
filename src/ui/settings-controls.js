@@ -38,6 +38,8 @@ const labels = {
   appleHint: ['管理閱讀器相容選項', '管理阅读器兼容选项'],
   appleBooksToc: ['多級目錄相容', '多级目录兼容'],
   tocHint: ['按需修復多級目錄顯示異常', '按需修复多级目录显示异常'],
+  appleBooksFoldPagination: ['摺疊分頁相容', '折叠分页兼容'],
+  foldPaginationHint: ['改善展開後跳頁，可能增加空白頁', '改善展开后跳页，可能增加空白页'],
   randomSuffix: ['隨機檔名後綴', '随机文件名后缀'],
   suffixHint: ['避免匯入時重複使用舊快取', '避免导入时复用旧缓存'],
   ...translations,
@@ -177,6 +179,10 @@ export function mountSettingsControls(container, updates) {
                   <input name="appleBooksToc" class="esj-setting-switch" type="checkbox" role="switch">
                 </label>
                 <label class="esj-setting-row esj-embed-row">
+                  <span><strong data-label="appleBooksFoldPagination"></strong><small data-label="foldPaginationHint"></small></span>
+                  <input name="appleBooksFoldPagination" class="esj-setting-switch" type="checkbox" role="switch">
+                </label>
+                <label class="esj-setting-row esj-embed-row">
                   <span><strong data-label="randomSuffix"></strong><small data-label="suffixHint"></small></span>
                   <input name="randomSuffix" class="esj-setting-switch" type="checkbox" role="switch">
                 </label>
@@ -284,7 +290,7 @@ export function mountSettingsControls(container, updates) {
     </dialog>`;
 
   const form = container.querySelector('#esj-export-preferences');
-  const { embedSynopsis, embedContents, appleBooksToc, randomSuffix, fontMode, exportMode, script, engine, idioms } = form.elements;
+  const { embedSynopsis, embedContents, appleBooksToc, appleBooksFoldPagination, randomSuffix, fontMode, exportMode, script, engine, idioms } = form.elements;
   const readingForm = container.querySelector('#esj-reading-preferences');
   const { hideComments, hideSocialIcons, blockAds, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
   const networkForm = container.querySelector('#esj-network-preferences');
@@ -359,6 +365,7 @@ export function mountSettingsControls(container, updates) {
       embedSynopsis: embedSynopsis.checked,
       embedContents: embedContents.checked,
       appleBooksToc: appleBooksToc.checked,
+      appleBooksFoldPagination: appleBooksFoldPagination.checked,
       randomSuffix: randomSuffix.checked,
       fontMode: fontMode.value,
       exportMode: exportMode.value,
@@ -401,6 +408,7 @@ export function mountSettingsControls(container, updates) {
     embedSynopsis.checked = preferences.embedSynopsis;
     embedContents.checked = preferences.embedContents;
     appleBooksToc.checked = preferences.appleBooksToc;
+    appleBooksFoldPagination.checked = preferences.appleBooksFoldPagination;
     randomSuffix.checked = preferences.randomSuffix;
     fontMode.value = preferences.fontMode;
     exportMode.value = preferences.exportMode;

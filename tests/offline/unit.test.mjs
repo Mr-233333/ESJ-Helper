@@ -153,6 +153,7 @@ test('O05 Legacy local settings migrate once and shared values win across mirror
     else delete globalThis.localStorage;
   });
   const { defaultPreferences, readPreferences, savePreferences, readEarlyStylePreferences } = await import('../../src/preferences.js');
+  assert.equal(defaultPreferences.appleBooksFoldPagination, false);
   const migrated = { ...defaultPreferences, readingScope: 'chapter', readingMode: 'override', readingScript: 'traditional', hideComments: true, hideSocialIcons: true };
   assert.deepEqual(await readPreferences(), migrated);
   assert.deepEqual(JSON.parse(shared), migrated);
@@ -166,11 +167,12 @@ test('O05 Legacy local settings migrate once and shared values win across mirror
   local.set(key, JSON.stringify({ embedTags: false, readingScript: 'simplified' }));
   assert.deepEqual(await readPreferences(), migrated);
   assert.equal(writes, 1);
-  shared = JSON.stringify({ ...migrated, blockAds: 'true' });
+  shared = JSON.stringify({ ...migrated, blockAds: 'true', appleBooksFoldPagination: 'true' });
   assert.deepEqual(await readPreferences(), migrated);
-  assert.equal(await savePreferences({ ...defaultPreferences, blockAds: true }), 'shared');
+  assert.equal(await savePreferences({ ...defaultPreferences, blockAds: true, appleBooksFoldPagination: true }), 'shared');
   assert.equal(readEarlyStylePreferences().blockAds, true);
   assert.equal((await readPreferences()).blockAds, true);
+  assert.equal((await readPreferences()).appleBooksFoldPagination, true);
   assert.equal(await savePreferences(defaultPreferences), 'shared');
   assert.deepEqual(JSON.parse(shared), defaultPreferences);
   assert.deepEqual(await readPreferences(), defaultPreferences);

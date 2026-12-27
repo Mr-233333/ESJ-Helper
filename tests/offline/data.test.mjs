@@ -44,6 +44,7 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
   const group = root.locator('[data-option-group]');
   const fold = name => root.locator('[aria-controls=esj-' + name + '-panel]');
   const apple = root.locator('[name=appleBooksToc]');
+  const pagination = root.locator('[name=appleBooksFoldPagination]');
   const suffix = root.locator('[name=randomSuffix]');
   const blockAds = root.locator('[name=blockAds]');
   const adStyle = (selector, property) => page.locator(selector).evaluate((el, name) => getComputedStyle(el)[name], property);
@@ -94,7 +95,7 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
       }
       check(document.documentElement.scrollWidth <= innerWidth, 'page overflow');
       if (view === 'main') {
-        check(visible('.esj-embed-row').length === (expanded ? 7 : 2), 'switch rows');
+        check(visible('.esj-embed-row').length === (expanded ? 8 : 2), 'switch rows');
         check(visible('#esj-network-preferences select').length === 2, 'network');
         const version = visible('[data-label=installed] + strong')[0];
         const box = version.parentElement;
@@ -199,6 +200,8 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
   await fold('blocking').click();
   assert(await apple.evaluate(el => { el.focus(); return !el.matches(':focus') && !!el.closest('[inert]'); }));
   await fold('apple').press('Enter');
+  assert(!await apple.isChecked() && !await pagination.isChecked() && !await suffix.isChecked());
+  await pagination.check();
   assert(!await apple.isChecked() && !await suffix.isChecked());
   await apple.check();
   await suffix.check();
@@ -225,7 +228,7 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
   assert(await social.isChecked() && !await comments.isChecked());
   assert(await page.evaluate(() => window.fixtureAdInit && document.body.classList.contains('google-anno-skip')));
   assert((requests.get('https://img.scupio.com/fixture.html') ?? 0) >= 2);
-  assert(await apple.isChecked() && await suffix.isChecked());
+  assert(await apple.isChecked() && await pagination.isChecked() && await suffix.isChecked());
   assert.equal(await root.locator('#esj-apple-panel').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
   await fold('export').click();
   await fold('reading').click();
@@ -268,6 +271,9 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
     assert.equal(await root.locator('[data-label=optimizeMode]').textContent(), option);
     assert.equal(await root.locator('[data-label=exportPreferences]').textContent(), pref);
     const simplified = option === '压缩字体';
+    assert.equal(await root.locator('[data-label=appleBooksFoldPagination]').textContent(), simplified ? '折叠分页兼容' : '摺疊分頁相容');
+    assert.equal(await root.locator('[data-label=foldPaginationHint]').textContent(), simplified ?
+      '改善展开后跳页，可能增加空白页' : '改善展開後跳頁，可能增加空白頁');
     assert.equal(await fold('blocking').locator('strong').textContent(), simplified ? '屏蔽设置' : '隱藏設定');
     assert.equal(await root.locator('[data-label=blockAdsHint]').textContent(), simplified ?
       '隐藏已知广告，不拦截广告请求或追踪' : '隱藏已知廣告，不攔截廣告請求或追蹤');
@@ -297,10 +303,10 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
   await root.locator('[data-reset-preferences]').click();
   const reset = root.locator('dialog button[value=reset]');
   await reset.evaluate(el => { el.click(); el.form.requestSubmit(el); });
-  assert(await apple.isChecked() && await suffix.isChecked());
+  assert(await apple.isChecked() && await pagination.isChecked() && await suffix.isChecked());
   await root.locator('[data-reset-preferences]').click();
   await reset.press('Enter');
-  assert(!await apple.isChecked() && !await suffix.isChecked());
+  assert(!await apple.isChecked() && !await pagination.isChecked() && !await suffix.isChecked());
   assert(!await blockAds.isChecked() && !await adClass() && !await social.isChecked());
   assert.equal(await page.locator('.esj-pure-ad-wrapper').count(), 0);
   assert.equal(await adStyle('#ad-google', 'display'), 'block');

@@ -26,8 +26,19 @@ function resolveImages({ html, images, css }, imageAssets, catalog = false) {
   return chapterHtml(chapter, false, Boolean(css), undefined, catalog);
 }
 
+const FOLD_PAGINATION_TAIL =
+  '<div aria-hidden="true" style="page-break-before: always; break-before: page; margin: 0; padding: 0; border: 0; font-size: 1px; line-height: 1px; visibility: hidden;">&#160;</div>';
+
+function withFoldPaginationTail(html, enabled) {
+  if (enabled !== true) return html;
+  const doc = new DOMParser().parseFromString(html, 'application/xhtml+xml');
+  return doc.getElementsByTagNameNS('http://www.w3.org/1999/xhtml', 'details').length
+    ? html + '\n' + FOLD_PAGINATION_TAIL
+    : html;
+}
+
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, supplements = [], embedContents, appleBooksToc, randomSuffix, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, structure, deliver = downloadFile, counts = {}, fontMode = 'optimize'
+  contentsLanguage, supplements = [], embedContents, appleBooksToc, appleBooksFoldPagination, randomSuffix, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, structure, deliver = downloadFile, counts = {}, fontMode = 'optimize'
 }) {
   const fonts = chapterFonts(fontMode, signal, counts);
   const runImageTask = createTaskPool(() => imageConcurrency);
@@ -169,7 +180,8 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     if (introduction) {
       const title = traditional ? '簡介' : '简介';
       documents.push({ ...SYNOPSIS, title });
-      zip.add('OEBPS/' + SYNOPSIS.href, utf8.encode(chapterXhtml(title, resolveImages(introduction, imageAssets))));
+      const html = withFoldPaginationTail(resolveImages(introduction, imageAssets), appleBooksFoldPagination);
+      zip.add('OEBPS/' + SYNOPSIS.href, utf8.encode(chapterXhtml(title, html)));
     }
     if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
     documents.push(...chapterItems);
@@ -177,7 +189,8 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     const navigation = buildEpubNavigation(documents, convert);
     // 侧栏导航单独存档，「目录」入口指向阅读顺序中的普通页面。
     if (contents) {
-      zip.add('OEBPS/' + CONTENTS.href, utf8.encode(chapterXhtml(contentsTitle, resolveImages(contents, imageAssets, true),
+      const html = withFoldPaginationTail(resolveImages(contents, imageAssets, true), appleBooksFoldPagination);
+      zip.add('OEBPS/' + CONTENTS.href, utf8.encode(chapterXhtml(contentsTitle, html,
         '#chapterList { line-height: 1.5; }\n' +
         '#chapterList p { color: #777; padding: 6px; margin: 0 0 10px; }\n' +
         '#chapterList p:not(.non) { border: 1px solid #e9e9e9; }\n' +
