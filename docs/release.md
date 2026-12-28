@@ -4,7 +4,7 @@
 
 | 渠道 | 当前入口 |
 | --- | --- |
-| 正式版 | `2.7.2`，由 [GitHub 最新正式发行](https://github.com/Mr-233333/ESJ-Helper/releases/latest)与 [Sleazy Fork](https://sleazyfork.org/scripts/606727)分发。 |
+| 正式版 | `2.7.3`，由 [GitHub 最新正式发行](https://github.com/Mr-233333/ESJ-Helper/releases/latest)与 [Sleazy Fork](https://sleazyfork.org/scripts/606727)分发。 |
 | Beta | `2.7.3-beta.4`，[GitHub 预发布](https://github.com/Mr-233333/ESJ-Helper/releases/tag/v2.7.3-beta.4) · [安装脚本](https://github.com/Mr-233333/ESJ-Helper/releases/download/v2.7.3-beta.4/ESJ-Helper.beta.user.js)。 |
 | Alpha | 内部测试 `2.7.3-alpha.10`，[从 dev 获取 Alpha 候选脚本](https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/dev/ESJ-Helper.alpha.user.js)。 |
 

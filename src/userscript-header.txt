@@ -3,7 +3,7 @@
 // @name:zh-CN   ESJ Helper：一键导出小说·全站体验增强
 // @name:zh-TW   ESJ Helper：一鍵匯出小說·全站體驗增強
 // @namespace    https://github.com/Mr-233333/ESJ-Helper
-// @version      2.7.2
+// @version      2.7.3
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
 // @description  支持 ESJ Zone 小说 TXT / EPUB 导出、富文本排版、简繁转换及全站体验增强。
