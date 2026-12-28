@@ -15,24 +15,129 @@ let browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
-test('O42 Three equal separators, bilingual settings and hidden export preferences retain values', async t => {
-  const { page } = await fixturePage(t, browser, { candidate: true });
+test('O42 Four equal separators, bilingual settings and hidden export preferences retain values', async t => {
+  const detail = await readFile(new URL('./fixtures/detail.html', import.meta.url), 'utf8');
+  const adFixture = `
+    <style>.m-b-15 { margin-bottom: 15px; } .m-b-20 { margin-bottom: 20px; }</style>
+    <div id="ad-google-parent" class="m-b-15"><ins id="ad-google" class="adsbygoogle" data-ad-status="unfill-optimized" style="display:block;height:250px"></ins><script>window.fixtureAdInit = true;</script></div>
+    <div id="ad-scupio-parent" class="text-center m-b-20"><ins id="ad-scupio" class="scupioadslot" style="display:block;height:250px"></ins></div>
+    <div id="ad-mixed" class="text-center m-b-15"><ins class="adsbygoogle"></ins><a id="ad-legitimate" href="#book">Normal link</a></div>
+    <div id="ad-text" class="top-ad m-b-15">Normal text<ins class="adsbygoogle"></ins></div>
+    <div id="ad-unknown" class="text-center m-b-15 unknown"><ins class="scupioadslot"></ins></div>
+    <div class="forum-content"><p>Normal chapter</p></div><div class="comments-section">Comment</div>
+    <iframe id="ad-fallback" src="https://img.scupio.com/fixture.html"></iframe>
+    <iframe id="ad-lookalike" src="https://img.scupio.com.example.invalid/fixture.html"></iframe>
+  `;
+  const { page, requests } = await fixturePage(t, browser, { candidate: true, respond: async (route, url) => {
+    if (url.origin === origin && url.pathname === bookPath) {
+      await route.fulfill({ contentType: 'text/html; charset=utf-8', body: detail.replace('<section id="book">', '<section id="book">' + adFixture) });
+      return true;
+    }
+    if (['img.scupio.com','img.scupio.com.example.invalid'].includes(url.hostname)) {
+      await route.fulfill({ contentType: 'text/html', body: '<p>Fixture</p>' });
+      return true;
+    }
+    return false;
+  } });
   await page.goto(origin + bookPath + settingsHash);
   const root = page.locator('#esj-helper-settings-page');
   const group = root.locator('[data-option-group]');
+  const fold = name => root.locator('[aria-controls=esj-' + name + '-panel]');
+  const apple = root.locator('[name=appleBooksToc]');
+  const pagination = root.locator('[name=appleBooksFoldPagination]');
+  const suffix = root.locator('[name=randomSuffix]');
+  const blockAds = root.locator('[name=blockAds]');
+  const adStyle = (selector, property) => page.locator(selector).evaluate((el, name) => getComputedStyle(el)[name], property);
+  const adClass = () => page.locator('html').evaluate(el => el.classList.contains('esj-block-ads'));
+  // Model the site's inherited customizer color and the profile's later chat.css.
+  const siteStyles = () => page.addStyleTag({ content: `
+    .offcanvas-wrapper { color: black; }
+    .container { padding: 0 15px; }
+    .card { background: white; border: 1px solid #e1e7ec; border-radius: 7px; }
+    .card-header { background: #f5f5f5; }
+    .h6 { color: #374250; font-weight: 500; margin: 0; }
+    .profile .card { background: #f4f5fb; border: 0; margin-bottom: 16px; }
+  ` });
+  await siteStyles();
+  await page.evaluate(() => document.body.insertAdjacentHTML('beforeend','<div class="card" id="host-card"></div>'));
+  const layout = async (view = 'main', expanded = false) => {
+    const issues = await root.evaluate((node, { view, expanded }) => {
+      const errors = [];
+      const check = (ok, message) => { if (!ok) errors.push(message); };
+      const rect = el => el.getBoundingClientRect();
+      const center = el => rect(el).top + rect(el).height / 2;
+      const visible = selector => [...node.querySelectorAll(selector)].filter(el =>
+        el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+      const cards = visible('.esj-settings-card');
+      const grey = 'rgb(96, 105, 117)';
+      check(cards.length === (view === 'main' ? 4 : 2), 'card count');
+      for (const [i, card] of cards.entries()) {
+        const css = getComputedStyle(card);
+        check(css.color === grey && css.backgroundColor === 'rgb(255, 255, 255)', 'card colors');
+        check(css.borderRadius === '7px' && css.boxShadow === 'none' && css.marginBottom === '0px', 'card shape');
+        check(['Top','Right','Bottom','Left'].every(side => {
+          const border = 'border' + side;
+          const width = parseFloat(css[border + 'Width']);
+          return css[border + 'Style'] === 'solid' && css[border + 'Color'] === 'rgb(225, 231, 236)' &&
+            width > 0 && Math.abs(width - 1) < 1 / devicePixelRatio;
+        }), 'card border');
+        if (i) check(Math.abs(rect(card).top - rect(cards[i - 1]).bottom - 16) <= 1, 'card spacing');
+        const heading = getComputedStyle(card.querySelector('h2'));
+        check(heading.color === 'rgb(55, 66, 80)' && heading.fontWeight === '500' &&
+          getComputedStyle(card.querySelector('.card-header')).backgroundColor === 'rgb(245, 245, 245)', 'heading');
+      }
+      check(Math.abs(rect(visible('.esj-reset-footer button')[0]).top - rect(cards.at(-1)).bottom - 16) <= 1, 'footer spacing');
+      for (const row of visible('.esj-setting-row')) {
+        const left = row.firstElementChild, right = row.lastElementChild;
+        check(Math.abs(center(left) - center(right)) <= 1, 'row alignment ' + (right.name || left.textContent.slice(0, 6)));
+        check(rect(left).right <= rect(right).left && row.scrollWidth <= row.clientWidth + 1, 'row overflow');
+        if (right.matches('.esj-setting-switch')) check(rect(right).width === 38 && rect(right).height === 22, 'switch');
+      }
+      check(document.documentElement.scrollWidth <= innerWidth, 'page overflow');
+      if (view === 'main') {
+        check(visible('.esj-embed-row').length === (expanded ? 8 : 2), 'switch rows');
+        check(visible('#esj-network-preferences select').length === 2, 'network');
+        const version = visible('[data-label=installed] + strong')[0];
+        const box = version.parentElement;
+        check(version.textContent.startsWith('V') && box.scrollWidth <= box.clientWidth + 1 &&
+          box.scrollHeight <= box.clientHeight + 1, 'version');
+        check(visible('.esj-fold [data-mode]').length === 2 && !node.querySelector('[aria-controls=esj-apple-panel] [data-mode]'), 'modes');
+        for (const mode of visible('.esj-fold [data-mode]')) {
+          check(Math.abs(center(mode) - center(mode.nextElementSibling)) <= 1, 'mode alignment');
+        }
+        const icons = visible('.esj-more [data-open] > :last-child');
+        check(icons.length === 3 && icons.every(el => rect(el).width === 18 &&
+          Math.abs(rect(el).left - rect(icons[0]).left) <= 1), 'menu icons');
+        check(visible('.esj-setting-row strong, .esj-setting-modes label, .esj-fold svg, .esj-more [aria-hidden]')
+          .every(el => getComputedStyle(el).color === grey), 'inherited colors');
+        check(visible('.esj-setting-row small').every(el => getComputedStyle(el).color === 'rgb(103, 117, 128)'), 'hints');
+      }
+      return [...new Set(errors)];
+    }, { view, expanded });
+    assert.deepEqual(issues, [], view + ' at ' + page.viewportSize().width + 'px: ' + issues.join(', '));
+  };
   const mode = key => root.locator('[name=exportMode][value=' + key + ']').check();
   await root.locator('[name=fontMode]:enabled').first().waitFor();
+  await page.setViewportSize({ width:384, height:780 });
+  await layout();
+  await page.evaluate(() => document.body.classList.add('profile'));
+  await layout();
   for (const width of [1100, 768, 320]) {
     await page.emulateMedia({ colorScheme: width === 768 ? 'dark' : 'light' });
     await page.setViewportSize({ width, height: 780 });
+    if (width !== 768) {
+      assert(await root.locator('.esj-settings-card:visible').evaluateAll(cards =>
+        cards.length === 4 && cards.every(card => getComputedStyle(card).backgroundColor === 'rgb(255, 255, 255)')));
+      assert.equal(await page.locator('#host-card').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(244, 245, 251)');
+    }
     const lines = await root.locator('.esj-embed-options').evaluateAll(groups => groups.map(node => {
       const css = getComputedStyle(node);
       const bottom = node.getBoundingClientRect().bottom;
       return [bottom - node.lastElementChild.getBoundingClientRect().bottom - 1,
-        node.nextElementSibling.querySelector('legend').getBoundingClientRect().top - bottom,
+        (node.nextElementSibling.querySelector('legend') ?? node.nextElementSibling).getBoundingClientRect().top - bottom,
         css.borderBottomWidth, css.borderBottomColor];
     }));
-    assert.deepEqual(lines, Array(3).fill([16, 12, '1px', 'rgb(225, 231, 236)']));
+    assert.deepEqual(lines, Array(4).fill([16, 12, '1px', 'rgb(225, 231, 236)']));
     const type = await root.evaluate(node => {
       const fields = node.querySelectorAll('[data-preference-fields]');
       const styles = selector => [...fields].flatMap(field =>
@@ -55,15 +160,78 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
     }), true);
   };
   await hidden();
+  assert.equal(await root.locator('.esj-fold[aria-expanded=false]').count(),4);
+  assert(!await blockAds.isChecked() && !await adClass());
+  assert(await blockAds.evaluate(el => { el.focus(); return !el.matches(':focus') && !!el.closest('[inert]'); }));
+  assert.equal(await adStyle('#ad-google', 'display'), 'block');
+  await fold('blocking').press('Enter');
+  const comments = root.locator('[name=hideComments]');
+  const social = root.locator('[name=hideSocialIcons]');
+  await comments.check();
+  assert(!await social.isChecked() && !await adClass());
+  await social.check();
+  await comments.uncheck();
+  assert(await social.isChecked() && !await adClass());
+  await blockAds.check();
+  assert(await adClass());
+  // Leave the settings route so its own stylesheet is not hiding the book.
+  await page.evaluate(() => { location.hash = ''; });
+  await root.waitFor({ state:'hidden' });
+  for (const slot of ['#ad-google', '#ad-scupio', '#ad-fallback']) assert.equal(await adStyle(slot, 'display'), 'none');
+  assert.notEqual(await adStyle('#ad-lookalike', 'display'), 'none');
+  assert.equal(await adStyle('#ad-google-parent', 'marginBottom'), '0px');
+  for (const parent of ['#ad-mixed', '#ad-text', '#ad-unknown']) assert.equal(await adStyle(parent, 'marginBottom'), '15px');
+  for (const el of ['#ad-legitimate', '.forum-content p', '.comments-section']) assert(await page.locator(el).isVisible());
+  assert.equal(await adStyle('#ad-scupio-parent', 'marginBottom'), '0px');
+  await page.locator('#ad-scupio-parent').evaluate(parent => parent.append('Ordinary content'));
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#ad-scupio-parent')).marginBottom === '20px');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('google-anno-skip') && window.fixtureAdInit), true);
+  await page.evaluate(() => document.querySelector('#ad-mixed').insertAdjacentHTML('beforeend', '<ins id="late-ad" class="adsbygoogle"></ins>'));
+  assert.equal(await adStyle('#late-ad', 'display'), 'none');
+  await page.evaluate(hash => { location.hash = hash; }, settingsHash);
+  await blockAds.uncheck();
+  assert.equal(await adStyle('#late-ad', 'display'), 'inline');
+  assert(!await page.evaluate(() => document.body.classList.contains('google-anno-skip')));
+  await page.evaluate(() => document.body.classList.add('google-anno-skip'));
+  await blockAds.check();
+  await blockAds.uncheck();
+  assert(await page.evaluate(() => document.body.classList.contains('google-anno-skip')));
+  await blockAds.check();
+  await fold('blocking').click();
+  assert(await apple.evaluate(el => { el.focus(); return !el.matches(':focus') && !!el.closest('[inert]'); }));
+  await fold('apple').press('Enter');
+  assert(!await apple.isChecked() && !await pagination.isChecked() && !await suffix.isChecked());
+  await pagination.check();
+  assert(!await apple.isChecked() && !await suffix.isChecked());
+  await apple.check();
+  await suffix.check();
+  await fold('apple').dblclick();
+  assert.equal(await fold('apple').getAttribute('aria-expanded'), 'true');
+  await fold('export').click();
   await mode('auto');
+  assert.equal(await fold('export').locator('[data-mode]').textContent(), '自動偵測');
   await group.locator('[name=script]').selectOption('traditional');
   await group.locator('[name=engine]').selectOption('opencc');
   await group.locator('[name=idioms]').check();
   await mode('default');
   await hidden();
   await page.reload();
+  await siteStyles();
+  await page.evaluate(() => document.body.classList.add('profile'));
   await root.locator('[name=fontMode]:enabled').first().waitFor();
   await hidden();
+  await page.emulateMedia({ reducedMotion:'reduce' });
+  await fold('apple').click();
+  await fold('blocking').click();
+  assert(await blockAds.isChecked() && await adClass());
+  assert.equal(await adStyle('#ad-google', 'display'), 'none');
+  assert(await social.isChecked() && !await comments.isChecked());
+  assert(await page.evaluate(() => window.fixtureAdInit && document.body.classList.contains('google-anno-skip')));
+  assert((requests.get('https://img.scupio.com/fixture.html') ?? 0) >= 2);
+  assert(await apple.isChecked() && await pagination.isChecked() && await suffix.isChecked());
+  assert.equal(await root.locator('#esj-apple-panel').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+  await fold('export').click();
+  await fold('reading').click();
   await mode('override');
   assert.equal(await group.locator('[name=script]').inputValue(), 'traditional');
   assert.equal(await group.locator('[name=engine]').inputValue(), 'opencc');
@@ -88,6 +256,9 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
     await checkGap('#esj-reading-mode-hint', reading);
   }
   await scope('site');
+  await fold('reading').click();
+  assert.equal(await fold('reading').locator('[data-mode]').textContent(), '全站覆寫');
+  await fold('reading').press('Space');
   assert.equal(await modes.isVisible(), false);
   await checkGap('#esj-reading-scope-hint', reading);
   for (const [label, option, pref, update] of [['混淆章節處理', '壓縮字型', '轉換偏好', '檢查更新'],
@@ -99,7 +270,29 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
     await root.getByText(label, { exact: true }).waitFor();
     assert.equal(await root.locator('[data-label=optimizeMode]').textContent(), option);
     assert.equal(await root.locator('[data-label=exportPreferences]').textContent(), pref);
+    const simplified = option === '压缩字体';
+    assert.equal(await root.locator('[data-label=appleBooksFoldPagination]').textContent(), simplified ? '折叠分页兼容' : '摺疊分頁相容');
+    assert.equal(await root.locator('[data-label=foldPaginationHint]').textContent(), simplified ?
+      '改善展开后跳页，可能增加空白页' : '改善展開後跳頁，可能增加空白頁');
+    assert.equal(await fold('blocking').locator('strong').textContent(), simplified ? '屏蔽设置' : '隱藏設定');
+    assert.equal(await root.locator('[data-label=blockAdsHint]').textContent(), simplified ?
+      '隐藏已知广告，不拦截广告请求或追踪' : '隱藏已知廣告，不攔截廣告請求或追蹤');
     assert.equal(await root.locator('#esj-updates-heading').textContent(), '更多');
+    for (const width of [320, 768, 384]) {
+      await page.setViewportSize({ width, height:780 });
+      await layout('main', true);
+    }
+    for (const view of ['cache', 'diagnostics']) {
+      await root.locator('[data-open=' + view + ']').click();
+      const back = root.locator('[data-view=' + view + '] [data-back]');
+      await back.waitFor();
+      for (const width of [320, 768, 384]) {
+        await page.setViewportSize({ width, height:780 });
+        await layout(view);
+      }
+      await back.click();
+      await root.locator('[name=fontMode]:enabled').first().waitFor();
+    }
     assert.equal(await root.locator('[data-check-updates]').textContent(), update);
     assert.equal(await root.locator('#esj-font-note,[aria-describedby*=esj-font-note]').count(), 0);
     for (const name of ['keep', 'skip', 'optimize']) {
@@ -108,7 +301,17 @@ test('O42 Three equal separators, bilingual settings and hidden export preferenc
     }
   }
   await root.locator('[data-reset-preferences]').click();
-  await root.locator('dialog button[value=reset]').click();
+  const reset = root.locator('dialog button[value=reset]');
+  await reset.evaluate(el => { el.click(); el.form.requestSubmit(el); });
+  assert(await apple.isChecked() && await pagination.isChecked() && await suffix.isChecked());
+  await root.locator('[data-reset-preferences]').click();
+  await reset.press('Enter');
+  assert(!await apple.isChecked() && !await pagination.isChecked() && !await suffix.isChecked());
+  assert(!await blockAds.isChecked() && !await adClass() && !await social.isChecked());
+  assert.equal(await page.locator('.esj-pure-ad-wrapper').count(), 0);
+  assert.equal(await adStyle('#ad-google', 'display'), 'block');
+  assert.equal(await adStyle('#ad-google-parent', 'marginBottom'), '15px');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('google-anno-skip')), false);
   await hidden();
   assert.equal(await reading.isVisible(), false);
   assert.equal(await modes.isVisible(), false);

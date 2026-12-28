@@ -12,7 +12,7 @@
     <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 檢視原始碼"></a>
   </p>
   <p class="hero-meta">
-    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#272"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.7.2" width="105" alt="版本 2.7.2"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#273"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.7.3" width="105" alt="版本 2.7.3"></a>
     <a href="https://sleazyfork.org/zh-TW/scripts/606727/stats"><img src="assets/badges/installs.png" width="85" alt="Sleazy Fork 累計安裝量快照，點選查看即時統計"></a>
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="assets/badges/license.png" width="172" alt="查看專案與第三方授權"></a>
   </p>
@@ -129,7 +129,7 @@
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48560278651"><img src="assets/badges/circleci.png" width="44%" alt="Verified on CircleCI"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/50598290405"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/51548892885"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/50696316707"><img src="assets/badges/beta.png" width="82" alt="Beta · PASS"></a>
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49729557553"><img src="assets/badges/stable.png" width="97" alt="Stable · PASS"></a>
 </p>
@@ -140,27 +140,17 @@ ESJ Helper 採用 Alpha、Beta 和 Stable 分階段驗收，透過多環境自�
 
 ## 🌐 隱私與網路
 
-ESJ Helper 內建 OpenCC 轉換引擎，閒置時可從 PyPI 或鏡像下載並驗證詞庫。各站點分別快取資料，簡轉繁可重複使用已解壓縮的詞庫。瀏覽器缺少原生 Brotli 支援時，腳本還會下載標準字典。「更多設定 → 快取管理」唯讀查看目前網站的資源狀態。
+腳本沿用瀏覽器的登入狀態讀取章節，並依需求請求封面、插圖（可能跨網域）、轉換詞庫及版本資訊。繁簡轉換與檔案產生均在本機完成，不主動上傳書名、正文或匯出檔案，也不收集遙測資料。
 
-[匯出診斷](docs/diagnostics.md)預設關閉。在「更多設定 → 診斷與調試」確認啟用後，從下一次 TXT 或 EPUB 匯出開始記錄。結果頁可直接儲存本次 JSON。設定頁可匯出最近一份報告，腳本管理器私有儲存可用時保留 24 小時，否則僅本頁有效。關閉診斷會清除記錄。報告不會自動上傳，分享前請檢查。
+診斷與調試預設關閉，報告不會自動上傳，可能包含作品及章節編號，分享前請核對。[匯出診斷](docs/diagnostics.md) · [調試腳本](docs/debug-script.md#快速开始)
 
-[調試腳本](docs/debug-script.md#快速开始)有獨立開關，每次匯入都需要確認。執行中點「結束調試」可繼續或確認結束，跨頁續跑需要同一分頁和腳本管理器私有儲存。連續切書後，返回設定會留在目標作品。關閉調試將清除調試報告和待續任務。
-
-前景匯出時，支援螢幕喚醒鎖的瀏覽器會嘗試保持螢幕常亮。系統可能因省電策略拒絕請求。
-
-圖片回應過大時，腳本會嘗試分塊下載，需要圖床支援 HTTP Range。暫時失敗的插圖會在首輪結束後集中重試一次。EPUB 保留混淆正文的原始編碼及可安全保留的備用字型，一般缺字的顯示取決於閱讀器和裝置字型。
-
-腳本沿用瀏覽器的登入狀態讀取章節。匯出 EPUB 時依需求向圖片來源請求封面與插圖，也可能跨網域下載圖片。繁簡轉換與檔案產生均在瀏覽器本機完成，書名與正文不會傳送給 CDN 或線上轉換服務。腳本沒有遙測功能，也不會上傳匯出檔案。
-
-請只匯出你有權儲存的內容，並遵守網站規則及作品著作權。
+請僅匯出有權儲存的內容，並遵守網站規範及作品著作權。
 
 ## 📜 來源與授權
 
-本腳本以 kaimenzzz 發佈的《ESJ Zone 整本小说导出 TXT / EPUB》v2.0.1 為基礎，加入章節選擇、可編輯的書籍資訊、封面嵌入、繁簡切換及行動裝置支援。[原始腳本](https://greasyfork.org/scripts/592759)
+本專案以 kaimenzzz 的《ESJ Zone 整本小说导出 TXT / EPUB》v2.0.1 為基礎。[原始腳本](https://greasyfork.org/scripts/592759)
 
-自 2.2.7 起，維護者擁有著作權的貢獻採用 CC BY-NC-ND 4.0。此授權允許在註明出處的條件下，非商業分享原樣發佈的內容。上游腳本與先前已依 MIT 發佈的版本繼續適用其 MIT 授權。完整的上游 MIT 授權文字附在原始碼及儲存庫的授權檔案中。[CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.zh-hant) · [授權檔案](https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE)
-
-OpenCC 轉換使用 `opencc-js 1.4.2`。引擎程式碼採用 MIT，依需求下載的 OpenCC 字典採用 Apache-2.0。相關署名與授權文字列在儲存庫的授權檔案中。[opencc-js](https://github.com/nk2028/opencc-js)
+自 2.2.7 起，維護者擁有著作權的貢獻採用 [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.zh-hant)。上游腳本與先前已依 MIT 發佈的版本繼續適用其 MIT 授權。第三方依賴及完整授權請見 [LICENSE](https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE)。
 
 ## 🤖 AI 協助開發
 

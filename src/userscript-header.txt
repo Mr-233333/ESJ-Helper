@@ -1,14 +1,14 @@
 // ==UserScript==
-// @name         ESJ Helper：一键导出小说全文，支持多种设置
-// @name:zh-CN   ESJ Helper：一键导出小说全文，支持多种设置
-// @name:zh-TW   ESJ Helper：一鍵匯出小說全文，支援多種設定
+// @name         ESJ Helper：一键导出小说·全站体验增强
+// @name:zh-CN   ESJ Helper：一键导出小说·全站体验增强
+// @name:zh-TW   ESJ Helper：一鍵匯出小說·全站體驗增強
 // @namespace    https://github.com/Mr-233333/ESJ-Helper
-// @version      2.7.2
+// @version      2.7.3
 // @homepageURL  https://github.com/Mr-233333/ESJ-Helper
 // @supportURL   https://github.com/Mr-233333/ESJ-Helper/issues
-// @description  从 ESJ Zone 小说详情页导出 TXT 或带封面、插图的 EPUB。可修改书名、作者，选择章节范围和简繁体。
-// @description:zh-TW    從 ESJ Zone 小說詳細頁面匯出 TXT 或含封面與插圖的 EPUB。可編輯書名及作者、選擇章節範圍，並指定繁體或簡體中文。
-// @description:en       Export ESJ Zone novels to TXT or EPUB with cover and illustrations. Edit the title and author, choose a chapter range, and select Simplified or Traditional Chinese.
+// @description  支持 ESJ Zone 小说 TXT / EPUB 导出、富文本排版、简繁转换及全站体验增强。
+// @description:zh-TW    支援 ESJ Zone 小說 TXT / EPUB 匯出、富文字排版、簡繁轉換及全站體驗增強。
+// @description:en       Export ESJ Zone novels to TXT or EPUB with rich-text formatting, Simplified and Traditional Chinese conversion, and site-wide enhancements.
 // @license      CC-BY-NC-ND-4.0
 // @match        *://www.esjzone.one/*
 // @match        *://esjzone.one/*

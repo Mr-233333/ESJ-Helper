@@ -5,27 +5,16 @@ export const CONTENTS = { id: 'contents', href: 'contents.xhtml' };
 export const SYNOPSIS = { id: 'synopsis', href: 'synopsis.xhtml' };
 export const NAVIGATION = { id: 'navigation', href: 'navigation.xhtml' };
 
-export function tocXhtml(navigation, title, language, { navigationDocument = false } = {}) {
+export function tocXhtml(navigation, title, language) {
   function list(items) {
     return '<ol>' + items.map(item =>
-      `<li><a href="${escapeXml(item.href)}">${escapeXml(item.title)}</a>` +
-      (item.children ? list(item.children) : '') + '</li>'
-    ).join('') + '</ol>';
+      '<li><a href="' + escapeXml(item.href) + '">' + escapeXml(item.title) + '</a>' +
+      (item.children ? list(item.children) : '') + '</li>').join('') + '</ol>';
   }
-  const entries = navigationDocument ? navigation : navigation.filter(item => item.id !== CONTENTS.id);
-  const content = `<h1>${escapeXml(title)}</h1>${list(entries)}`;
-  const body = navigationDocument ? `<nav epub:type="toc">${content}</nav>` : content;
-  // Apple Books can clip list markers positioned outside the page content.
-  const style = navigationDocument ? '' : `
-<style type="text/css">
-  ol { list-style-position: inside; padding-left: 0; }
-  ol ol { padding-left: 1.5em; }
-</style>`;
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXml(language)}">
-<head><title>${escapeXml(title)}</title>${style}</head>
-<body>${body}</body>
-</html>`;
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(language) + '">' +
+    '<head><title>' + escapeXml(title) + '</title></head>\n<body><nav epub:type="toc"><h1>' +
+    escapeXml(title) + '</h1>' + list(navigation) + '</nav></body></html>';
 }
 
 export function containerXml() {
@@ -48,24 +37,27 @@ ${bodyHtml}
 </html>`;
 }
 
-export function coverXhtml(bookTitle) {
+export function coverXhtml(bookTitle, image) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head><title>封面</title></head>
 <body style="margin:0; padding:0; text-align:center">
-<div><img src="${COVER_IMAGE.href}" alt="${escapeXml(bookTitle)} 封面" style="max-width:100%; max-height:100%" /></div>
+<div><img src="${image.href}" alt="${escapeXml(bookTitle)} 封面" style="max-width:100%; max-height:100%" /></div>
 </body>
 </html>`;
 }
 
-export function opfXml(uid, book, documents, images, hasCover) {
+export function opfXml(uid, book, documents, images, hasCover, ncxOnly = false) {
   const manifest = [
     '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
-    `<item id="${NAVIGATION.id}" href="${NAVIGATION.href}" media-type="application/xhtml+xml" properties="nav"/>`,
+    ...(ncxOnly ? [] : [`<item id="${NAVIGATION.id}" href="${NAVIGATION.href}" media-type="application/xhtml+xml" properties="nav"/>`]),
     ...documents.map(c => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"/>`),
     ...images.map(im => `<item id="${im.id}" href="${im.href}" media-type="${im.type}"${im.id === COVER_IMAGE.id ? ' properties="cover-image"' : ''}/>`)
   ].join('\n    ');
-  const spine = documents.map(c => `<itemref idref="${c.id}"/>`).join('\n    ');
+  const spine = documents.map(c => {
+    const flow = c.id === SYNOPSIS.id || c.id === CONTENTS.id ? ' properties="rendition:flow-scrolled-doc"' : '';
+    return `<itemref idref="${c.id}"${flow}/>`;
+  }).join('\n    ');
   const authorMeta = book.author ? `\n    <dc:creator id="creator">${escapeXml(book.author)}</dc:creator>\n    <meta refines="#creator" property="role" scheme="marc:relators">aut</meta>` : '';
   const subjectMeta = (book.subjects ?? []).map(subject => `\n    <dc:subject>${escapeXml(subject)}</dc:subject>`).join('');
   const sourceMeta = book.source ? `\n    <dc:source>${escapeXml(book.source)}</dc:source>` : '';
@@ -76,6 +68,7 @@ export function opfXml(uid, book, documents, images, hasCover) {
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <meta property="dcterms:modified">${modified}</meta>
+    <meta property="rendition:flow">paginated</meta>
     <dc:title>${escapeXml(book.title)}</dc:title>${authorMeta}
     <dc:language>${book.language}</dc:language>${subjectMeta}${sourceMeta}${descriptionMeta}
     <dc:identifier id="uid">${escapeXml(uid)}</dc:identifier>${coverMeta}
@@ -106,6 +99,20 @@ export function buildEpubNavigation(documents, convert) {
     siblings.push(document);
   }
   return navigation;
+}
+
+// Apple Books can misindent a return to an intermediate level in preorder.
+export function needsNcxOnly(navigation) {
+  let previous = 0;
+  function visit(nodes, depth) {
+    for (const node of nodes) {
+      if (depth > 1 && depth < previous) return true;
+      previous = depth;
+      if (node.children && visit(node.children, depth + 1)) return true;
+    }
+    return false;
+  }
+  return visit(navigation, 1);
 }
 
 export function ncxXml(uid, bookTitle, navigation) {
@@ -142,7 +149,7 @@ ${navPoints}  </navMap>
 }
 
 export function escapeXml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+  return stripInvalidXmlCharacters(String(s)).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 }
 
 export function stripInvalidXmlCharacters(text) {

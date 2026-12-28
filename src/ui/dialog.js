@@ -69,11 +69,12 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     saveReport.hidden = !currentReport(ticket);
   }
   observeDiagnostics(() => { if (!currentReport(ticket)) bindReport(); });
-  saveReport.onclick = () => {
+  saveReport.addEventListener('click', event => {
+    if (!event.isTrusted) return;
     const json = currentReport(ticket);
     if (!json) return bindReport();
     try { saveDiagnostic(json); } catch { /* Leave the report available for another attempt. */ }
-  };
+  });
   const returnDownload = dialog.querySelector('[data-return-download]');
   const tip = dialog.querySelector('.esj-tip');
   const tips = createDownloadTips(tip, () => locale);
@@ -321,7 +322,8 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
     form.toggleAttribute('data-original-pending', originalPending);
     showBookDetails(snapshot?.book ?? getBookInfo(), !originalPending);
     fields.disabled = true;
-    setStatus(total ? (originalPending ? () => text('loadingOriginal') : undefined) : () => text('noChapters'), !total);
+    const empty = catalog.missing ? 'noChapters' : catalog.supplements.some(item => item.url) ? 'externalOnly' : 'emptyCatalog';
+    setStatus(total ? (originalPending ? () => text('loadingOriginal') : undefined) : () => text(empty), !total);
     dialog.toggleAttribute('data-probe', !!automation);
     // A non-modal show() still runs native autofocus, displacing the debug overlay.
     if (automation) dialog.open = true;
@@ -598,7 +600,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       }
       setProgress(0, 0, 'preparing');
       const script = scriptOption.value;
-      const { selection, chapterCount, extraCount } = selectChapters(catalog, range, txt ? 'txt' : 'epub');
+      const { selection, chapterCount, extraCount, supplements } = selectChapters(catalog, range, txt ? 'txt' : 'epub');
       if (probe && (selection.length !== probe.entries.length || selection.some((ch, i) => ch.url !== probe.entries[i].url) ||
           script !== probe.config.script || engineOptions.value !== probe.config.engine ||
           idiomsOption.checked !== probe.config.idioms)) throw Error();
@@ -608,7 +610,7 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
       checkAbort(signal);
       if (probe) probe.convert = convert;
       const originalTitle = titleWasDefault ? titleDraft.trim() : title;
-      const exportBook = { title: convert ? convert(originalTitle) : originalTitle, author: authorInput.value.trim(), language: languageCodes[script] };
+      const exportBook = { source: bookInfo.source, title: convert ? convert(originalTitle) : originalTitle, author: authorInput.value.trim(), language: languageCodes[script] };
       const contentsLanguage = !txt && script === 'original'
         ? Promise.resolve(detected ?? detectRangeScript(range)).then(result => {
           trace(signal, 'detection', result);
@@ -625,10 +627,13 @@ export function mountDownloadDialog(actions, siteReady, hasSiteConversion) {
         applyProgress();
       }, counts);
       const info = txt
-        ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask, { signal, onHandoff, gate, counts, deliver: probe?.deliver })
-        : await exportEpub(selection, { ...exportBook, source: bookInfo.source }, convert, setProgress, {
-          contentsLanguage,
+        ? await exportTxt(selection, exportBook, chapterCount, extraCount, convert, setProgress, runChapterTask, { supplements, signal, onHandoff, gate, counts, deliver: probe?.deliver })
+        : await exportEpub(selection, exportBook, convert, setProgress, {
+          contentsLanguage, supplements,
           embedContents: preferences.embedContents,
+          appleBooksToc: preferences.appleBooksToc,
+          appleBooksFoldPagination: preferences.appleBooksFoldPagination,
+          randomSuffix: preferences.randomSuffix,
           synopsis: preferences.embedSynopsis ? bookInfo.synopsis : null,
           descriptionSource: bookInfo.descriptionSource,
           tags: bookInfo.tags,

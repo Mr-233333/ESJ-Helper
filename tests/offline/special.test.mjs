@@ -473,20 +473,20 @@ test('O39 In-flight sampling, retries and lock ownership drain independently, ca
       retry.promise.then(fn);
     };
     window.fetch = async (url, options) => {
-      if (String(url).endsWith('/sample')) {
+      if (String(url).endsWith('/forum/9001/700.html')) {
         events.push('sample'); seen.resolve();
         await sample.promise;
         events.push('drain');
-      } else if (String(url).endsWith('/retry')) {
+      } else if (String(url).endsWith('/forum/9001/701.html')) {
         if (!events.includes('failed')) { events.push('failed'); throw new Error(); }
         events.push('retry');
       } else return fetch(url, options);
-      return new Response('<div class="forum-content"><p>正常章節</p></div>');
+      return Object.defineProperty(new Response('<div class="forum-content"><p>正常章節</p></div>'), 'url', { value:url });
     };
     try {
-      const reading = detectOriginalScript([{ url: location.origin + '/sample' }], task => task());
+      const reading = detectOriginalScript([{ url: location.origin + '/forum/9001/700.html' }], task => task());
       await seen.promise;
-      const chapter = fetchChapter({ url: location.origin + '/retry' });
+      const chapter = fetchChapter({ url: location.origin + '/forum/9001/701.html' });
       await sleeping.promise;
       const first = withChapterContext(null, () => events.push('first'));
       const second = withChapterContext(null, () => events.push('second'));
@@ -747,19 +747,24 @@ test('O54 EPUB preserves root, inherited and nested mappings, drops only carrier
   const txt = await readBomTxt(await download(page, 'txt'));
   assert.equal(txt.split('TXT 无法嵌入混淆字体').length - 1, 7);
   assert.doesNotMatch(txt.split('合成章 1').at(-1), /雲|圖|惡/);
-  function embeddedWoff(book, n, second = '远。') {
+  async function embeddedWoff(book, n, second = '远。') {
     const xml = book.xml('chapter' + n + '.xhtml');
     const [, family, href] = xml.match(/@font-face\{font-family:(font\d+);src:url\("(fonts\/[^"]+\.woff)"\)/) ?? [];
     assert.ok(family && xml.includes('font-family: ' + family + ', sans-serif !important'));
     assert.ok(book.xml('package.opf').includes('href="' + href + '" media-type="font/woff"'));
-    assert.equal(xml.match(/<section [^>]*white-space: pre-wrap[^>]*>\s*<p>雲圖惡<\/p>\s*<p>([^<]*)<\/p>/)?.[1], second);
+    assert.deepEqual(await page.evaluate(xml => {
+      const section = new DOMParser().parseFromString(xml, 'application/xhtml+xml').querySelector('.chapter section');
+      const [first, last] = section.children;
+      return [section.style.whiteSpace, first.textContent, first.style.marginBottom, last.textContent,
+        parseFloat(last.style.marginBottom), section.children.length];
+    }, xml), ['pre-wrap', '雲圖惡', '', second, 0, 2]);
     assert.doesNotMatch(xml, /decrypt_hack|font4\.css|onerror|src="none"|抓取失败/);
     return book.entry('OEBPS/' + href);
   }
   const source = Buffer.from(shapes.woff, 'base64');
   assert.equal(source.toString('ascii', 0, 4), 'wOFF');
-  const optimized = embeddedWoff(epub, 7);
-  assert.deepEqual(embeddedWoff(epub, 8, '圖'), optimized);
+  const optimized = await embeddedWoff(epub, 7);
+  assert.deepEqual(await embeddedWoff(epub, 8, '圖'), optimized);
   assert.ok(optimized.length < source.length);
   assert.deepEqual(tables(optimized).cmap, tables(source).cmap);
   const keep = await setup(t, [templateCarrier, ordinaryChapter, alertCarrier], { fontMode: 'keep', embedSynopsis: false });
@@ -776,8 +781,8 @@ test('O54 EPUB preserves root, inherited and nested mappings, drops only carrier
   const converted = openEpub(await download(keep, 'epub'));
   assert.equal(await exportField(keep, '.esj-details').getAttribute('data-cover'), 'coverMissing');
   assert.equal(await exportField(keep, '[data-result=artwork], .esj-warning').count(), 0);
-  assert.deepEqual(embeddedWoff(converted, 1), source);
-  assert.deepEqual(embeddedWoff(converted, 3, '圖'), source);
+  assert.deepEqual(await embeddedWoff(converted, 1), source);
+  assert.deepEqual(await embeddedWoff(converted, 3, '圖'), source);
   assert.match(converted.xml('chapter2.xhtml'), /云图恶/);
   const skip = await setup(t, [templateCarrier, alertCarrier], { fontMode: 'skip' });
   const omitted = openEpub(await download(skip, 'epub'));

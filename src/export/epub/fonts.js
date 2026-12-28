@@ -170,12 +170,14 @@ export function chapterFonts(mode, signal, counts) {
     for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     const key = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-    if (cache.has(key)) {
-      alias = cache.get(key).alias;
-      return cache.get(key);
-    }
+    const cached = cache.get(key);
+    if (cached) alias = cached.alias;
     const magic = tag(bytes);
-    const ext = magic === 'wOF2' ? 'woff2' : magic === 'wOFF' ? 'woff' : magic === 'OTTO' ? 'otf' : 'ttf';
+    const format = magic === 'wOF2' ? 'woff2' : magic === 'wOFF' ? 'woff' : magic === 'OTTO' ? 'otf' :
+      magic === '\x00\x01\x00\x00' || magic === 'true' ? 'ttf' : undefined;
+    trace(signal, 'fontInfo', slot, alias, format, bytes.byteLength);
+    if (cached) return cached;
+    const ext = format ?? 'ttf';
     if (ext === 'woff2') requireFont(view(bytes).getUint32(16) <= limit);
     else fontDirectory(bytes);
     checkAbort(signal);
@@ -250,6 +252,7 @@ export function chapterFonts(mode, signal, counts) {
     }
     if ([...fonts].every(item => item.optimized)) counts.optimized++;
     else counts.kept++;
+    trace(signal, 'fontReady', slot);
     return css;
   }
 

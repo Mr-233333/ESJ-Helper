@@ -1,3 +1,4 @@
+import { motionStyles } from './dialog-view.js';
 import { mountTools, toolRoute } from './settings-tools.js';
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { whenDocumentNode } from '../site/startup.js';
@@ -65,6 +66,26 @@ export function mountSettingsPageStyles() {
     #${settingsPageId}[hidden],
     #${settingsPageId} [hidden] { display: none !important; }
 
+    ${motionStyles('#' + settingsPageId + ' ')}
+    @media (prefers-color-scheme: light) {
+      #${settingsPageId} .esj-settings-card {
+        background-color: #fff; color: #606975; border: 1px solid #e1e7ec;
+        margin-block: 0; border-radius: 7px; box-shadow: none;
+      }
+    }
+    #${settingsPageId} .esj-fold {
+      width:100%; background:none; color:inherit; font:inherit; border:0; padding:0; text-align:left; cursor:pointer;
+    }
+    #${settingsPageId} .esj-fold > :first-child { min-width:0; }
+    #${settingsPageId} .esj-fold > :last-child { display:flex; align-items:center; flex:none; gap:8px; }
+    #${settingsPageId} [data-mode] { margin:0; line-height:1; white-space:nowrap; }
+    #${settingsPageId} .esj-fold svg { transition:transform 180ms ease; }
+    #${settingsPageId} .esj-fold[aria-expanded=true] svg { transform:rotate(180deg); }
+    #${settingsPageId} .esj-settings-card .esj-motion > div > * { padding-top:12px; }
+    @media (prefers-reduced-motion:reduce) {
+      #${settingsPageId} .esj-motion, #${settingsPageId} .esj-motion[data-expanded],
+      #${settingsPageId} .esj-fold svg { transition:none; }
+    }
     #${settingsPageId} .page-title { margin-bottom: 32px; }
     #${settingsPageId} .esj-settings-panels { max-width: 830px; }
     #${settingsPageId} .esj-settings-card + .esj-settings-card { margin-top: 16px; }
@@ -74,7 +95,6 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-setting-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
     }
-    #${settingsPageId} .esj-embed-row { align-items: flex-end; }
     #${settingsPageId} .esj-reset-footer,
     #${settingsPageId} .esj-reset-dialog form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
     #${settingsPageId} .esj-reset-dialog form { justify-content: flex-end; }
@@ -86,7 +106,8 @@ export function mountSettingsPageStyles() {
       height: fit-content; padding: 0; margin: auto; overflow: auto;
     }
     #${settingsPageId} .esj-reset-dialog::backdrop { background-color: rgb(0 0 0 / 32%); }
-    #${settingsPageId} .esj-setting-row small { display: block; margin-top: 4px; color: #677580; }
+    #${settingsPageId} .esj-setting-row small { display: block; color: #677580; }
+    #${settingsPageId} .esj-setting-row strong + small { margin-top: 4px; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }
     #${settingsPageId} .esj-settings-card .esj-embed-options { padding-bottom: 16px; margin-bottom: 12px; border-bottom: 1px solid #e1e7ec; }
@@ -126,7 +147,8 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-more [data-open] {
       background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: none; text-align: left; width: 100%; cursor: pointer;
     }
-    #${settingsPageId} .esj-more [data-open] > :last-child { font-size: 24px; }
+    #${settingsPageId} .esj-more [data-open] > :last-child { flex: 0 0 18px; text-align: center; }
+    #${settingsPageId} .esj-more button[data-open] > :last-child { font-size: 24px; }
     #${settingsPageId} [data-view] button:disabled, #${settingsPageId} .esj-more button:disabled {
       cursor: default; opacity: .65; filter: grayscale(1);
     }

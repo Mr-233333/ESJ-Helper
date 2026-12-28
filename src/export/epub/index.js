@@ -1,18 +1,18 @@
 import { trace, linkImage, measure } from '../../diagnostics.js';
 import { chapterFonts } from './fonts.js';
-import { fetchChapter } from '../../site/chapters.js';
+import { chapterFailure, chapterHeading, fetchChapter } from '../../site/chapters.js';
 import { downloadFile } from '../../platform/download.js';
 import { checkAbort } from '../../platform/abort.js';
 import { imageBudget, sleep } from '../../platform/request.js';
 import { createCheckpoint } from '../../platform/checkpoint.js';
 import { createTaskPool, runPool } from '../../platform/task-pool.js';
 import { chapterHtml, parseChapterContent } from './chapter.js';
-import { prepareDescription, prepareSynopsis } from './synopsis.js';
+import { prepareContents, prepareDescription, prepareSynopsis } from './synopsis.js';
 import { downloadImage, retryImage, prepareChapterImage, loadBookCover, MIME } from './images.js';
-import { CONTENTS, SYNOPSIS, NAVIGATION, tocXhtml, COVER_IMAGE, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, ncxXml, escapeXml, stripInvalidXmlCharacters } from './documents.js';
+import { CONTENTS, SYNOPSIS, NAVIGATION, tocXhtml, COVER_PAGE, containerXml, chapterXhtml, coverXhtml, opfXml, buildEpubNavigation, needsNcxOnly, ncxXml, escapeXml, stripInvalidXmlCharacters } from './documents.js';
 import { ZipWriter, utf8 } from './zip.js';
 
-function resolveImages({ html, images, css }, imageAssets) {
+function resolveImages({ html, images, css }, imageAssets, catalog = false) {
   if (!images?.length) return html;
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const chapter = doc.body.firstElementChild;
@@ -23,11 +23,22 @@ function resolveImages({ html, images, css }, imageAssets) {
     if (im) img.setAttribute('src', im.href);
     else img.replaceWith('[图片下载失败]');
   });
-  return chapterHtml(chapter, false, Boolean(css));
+  return chapterHtml(chapter, false, Boolean(css), undefined, catalog);
+}
+
+const FOLD_PAGINATION_TAIL =
+  '<div aria-hidden="true" style="page-break-before: always; break-before: page; margin: 0; padding: 0; border: 0; font-size: 1px; line-height: 1px; visibility: hidden;">&#160;</div>';
+
+function withFoldPaginationTail(html, enabled) {
+  if (enabled !== true) return html;
+  const doc = new DOMParser().parseFromString(html, 'application/xhtml+xml');
+  return doc.getElementsByTagNameNS('http://www.w3.org/1999/xhtml', 'details').length
+    ? html + '\n' + FOLD_PAGINATION_TAIL
+    : html;
 }
 
 export async function exportEpub(chapters, book, convert, setProgress, {
-  contentsLanguage, embedContents, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, structure, deliver = downloadFile, counts = {}, fontMode = 'optimize'
+  contentsLanguage, supplements = [], embedContents, appleBooksToc, appleBooksFoldPagination, randomSuffix, synopsis, descriptionSource, tags = [], runChapterTask, imageConcurrency, signal, onHandoff, gate, structure, deliver = downloadFile, counts = {}, fontMode = 'optimize'
 }) {
   const fonts = chapterFonts(fontMode, signal, counts);
   const runImageTask = createTaskPool(() => imageConcurrency);
@@ -45,7 +56,9 @@ export async function exportEpub(chapters, book, convert, setProgress, {
   async function writeEpub() {
     const imgCounter = { n: 0 };
     const imgMap = {};   // url -> id
-    const introduction = prepareSynopsis(synopsis, imgCounter, imgMap, convert);
+    const files = chapters.map((_, i) => 'chapter' + (i + 1) + '.xhtml');
+    const links = new Map(chapters.map((ch, i) => [ch.url, files[i]]));
+    const introduction = prepareSynopsis(synopsis, imgCounter, imgMap, convert, links);
     const allImages = [...(introduction?.images ?? [])]; // {url, id}
     let failedChapters = 0;
 
@@ -59,21 +72,24 @@ export async function exportEpub(chapters, book, convert, setProgress, {
         probe?.('source', chapter);
         const prepared = await measure(signal, 'fontPrepare', () => fonts.prepare(chapter, convert, index + 1));
         parsing = true;
-        const parsed = parseChapterContent(chapter, imgCounter, imgMap, prepared.convert, Boolean(prepared.css), probe);
+        const parsed = parseChapterContent(chapter, imgCounter, imgMap, prepared.convert, Boolean(prepared.css), probe, ch.url);
         parsed.images.forEach(im => { im.slot = index + 1; allImages.push(im); });
         trace(signal, 'chapter', !('convert' in prepared) ? 'protected' : prepared.convert ? 'converted' : 'original');
-        return { title, ...parsed, css: prepared.css };
+        return { title, heading: chapterHeading(chapter, title, convert), ...parsed, css: prepared.css };
       } catch (e) {
         checkAbort(signal);
         failedChapters++;
         trace(signal, 'chapter', false);
         if (parsing) trace(signal, 'request', 'parse', index + 1, false, 1);
         return { title,
-                 html: '<div class="chapter"><p>[抓取失败: ' + escapeXml(e && e.message) + ' ' + escapeXml(ch.url) + ']</p></div>' };
+                 html: '<div class="chapter"><p>[抓取失败: ' + escapeXml(chapterFailure(e, ch.url)) + ']</p></div>' };
       }
     }, setProgress, signal);
 
     fonts.close();
+    const traditional = (await contentsLanguage) === 'zh-Hant';
+    const contents = embedContents && prepareContents(chapters, supplements, links, imgCounter, imgMap, convert);
+    if (contents) allImages.push(...contents.images);
     // 2) 下载所有插图（去重）
     const uniqueImages = [];
     const seen = new Map();
@@ -136,8 +152,8 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     const uid = 'esj-' + Date.now();
 
     if (cover.data) {
-      zip.add('OEBPS/' + COVER_IMAGE.href, cover.data, { type: COVER_IMAGE.type });
-      zip.add('OEBPS/' + COVER_PAGE.href, utf8.encode(coverXhtml(book.title)));
+      zip.add('OEBPS/' + cover.asset.href, cover.data, { type: cover.asset.type });
+      zip.add('OEBPS/' + COVER_PAGE.href, utf8.encode(coverXhtml(book.title, cover.asset)));
     }
 
     for (const font of fonts.resources) {
@@ -151,8 +167,8 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     // 章节
     const chapterItems = [];
     for (const [i, ep] of episodes.entries()) {
-      const fname = 'chapter' + (i + 1) + '.xhtml';
-      zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.title, resolveImages(ep, imageAssets), ep.css)));
+      const fname = files[i];
+      zip.add('OEBPS/' + fname, utf8.encode(chapterXhtml(ep.heading ?? ep.title, resolveImages(ep, imageAssets), ep.css)));
       chapterItems.push({ id: 'chapter' + (i + 1), href: fname, title: ep.title, sections: chapters[i].sections });
       episodes[i] = null;
       const pause = checkpoint();
@@ -160,20 +176,32 @@ export async function exportEpub(chapters, book, convert, setProgress, {
     }
 
     const documents = cover.data ? [COVER_PAGE] : [];
-    const traditional = (await contentsLanguage) === 'zh-Hant';
     const contentsTitle = traditional ? '目錄' : '目录';
     if (introduction) {
       const title = traditional ? '簡介' : '简介';
       documents.push({ ...SYNOPSIS, title });
-      zip.add('OEBPS/' + SYNOPSIS.href, utf8.encode(chapterXhtml(title, resolveImages(introduction, imageAssets))));
+      const html = withFoldPaginationTail(resolveImages(introduction, imageAssets), appleBooksFoldPagination);
+      zip.add('OEBPS/' + SYNOPSIS.href, utf8.encode(chapterXhtml(title, html)));
     }
     if (embedContents) documents.push({ ...CONTENTS, title: contentsTitle });
     documents.push(...chapterItems);
-    const resources = (cover.data ? [COVER_IMAGE] : []).concat(imgItems, fonts.resources);
+    const resources = (cover.data ? [cover.asset] : []).concat(imgItems, fonts.resources);
     const navigation = buildEpubNavigation(documents, convert);
     // 侧栏导航单独存档，「目录」入口指向阅读顺序中的普通页面。
-    if (embedContents) zip.add('OEBPS/' + CONTENTS.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
-    zip.add('OEBPS/' + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language, { navigationDocument: true })));
+    if (contents) {
+      const html = withFoldPaginationTail(resolveImages(contents, imageAssets, true), appleBooksFoldPagination);
+      zip.add('OEBPS/' + CONTENTS.href, utf8.encode(chapterXhtml(contentsTitle, html,
+        '#chapterList { line-height: 1.5; }\n' +
+        '#chapterList p { color: #777; padding: 6px; margin: 0 0 10px; }\n' +
+        '#chapterList p:not(.non) { border: 1px solid #e9e9e9; }\n' +
+        '#chapterList a { text-decoration: none; }\n' +
+        '#chapterList > a, #chapterList details > a { display: block; }\n' +
+        '#chapterList details { margin: 0 0 .8em; padding: 0 0 .65em; border-bottom: 1px solid rgba(120,120,120,.3); }\n' +
+        '#chapterList summary { margin: 0 0 .6em; }\n' +
+        '#chapterList details > :last-child { margin-bottom: 0; }\n')));
+    }
+    const ncxOnly = appleBooksToc === true && needsNcxOnly(navigation);
+    if (!ncxOnly) zip.add('OEBPS/' + NAVIGATION.href, utf8.encode(tocXhtml(navigation, contentsTitle, book.language)));
     zip.add('OEBPS/toc.ncx', utf8.encode(ncxXml(uid, book.title, navigation)));
     const originalTags = new Set(tags.map(tag => stripInvalidXmlCharacters(tag).trim()));
     const subjects = new Set();
@@ -183,11 +211,13 @@ export async function exportEpub(chapters, book, convert, setProgress, {
       if (subject) subjects.add(subject);
     }
     const description = prepareDescription(descriptionSource, convert);
-    zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, { ...book, subjects: [...subjects], description }, documents, resources, Boolean(cover.data))));
+    zip.add('OEBPS/package.opf', utf8.encode(opfXml(uid, { ...book, subjects: [...subjects], description }, documents, resources, Boolean(cover.data), ncxOnly)));
 
     const blob = await zip.generate({ compress: true, signal, onProgress: (done, total) => setProgress(done, total, 'packingProgress') });
     checkAbort(signal);
-    deliver(book.title + '.epub', blob, { signal, onHandoff });
+    const suffix = randomSuffix ? '_' + Array.from(crypto.getRandomValues(new Uint8Array(3)),
+      byte => byte.toString(16).padStart(2, '0')).join('') : '';
+    deliver(book.title + suffix + '.epub', blob, { signal, onHandoff });
     return { images: imgItems.length, coverStatus: cover.status, failedChapters, failedImages: uniqueImages.length - imgItems.length };
   }
 }

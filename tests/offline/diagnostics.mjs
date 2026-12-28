@@ -69,6 +69,12 @@ export async function checkDiagnostics(t, browser) {
     await settings();
   }
   async function report(result, sample, control = save) {
+    assert.equal(await control.evaluate(button => {
+      const click = HTMLAnchorElement.prototype.click;
+      let calls = 0;
+      HTMLAnchorElement.prototype.click = () => { calls++; };
+      try { button.click(); return calls; } finally { HTMLAnchorElement.prototype.click = click; }
+    }), 0);
     const event = page.waitForEvent('download');
     await control.click();
     const file = await event;
@@ -89,6 +95,11 @@ export async function checkDiagnostics(t, browser) {
   }
   await settings();
   assert(await save.isDisabled() && !await toggle.isChecked());
+  await toggle.evaluate(el => el.click());
+  assert(!await toggle.isChecked() && !await warn.isVisible());
+  await toggle.click();
+  await warn.locator('[value=confirm]').evaluate(el => { el.click(); el.form.requestSubmit(el); });
+  assert(!await toggle.isChecked());
   await page.goBack();
   await menu.waitFor();
   await page.locator('[data-open=cache]').click();

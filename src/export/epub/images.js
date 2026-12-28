@@ -7,7 +7,7 @@ const IMAGE_TIMEOUT = 90000;
 const MAX_CHAPTER_IMAGE_PIXELS = 5_600_000;
 
 export const MIME = {
-  jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', svg: 'image/svg+xml'
+  jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml'
 };
 
 const IMAGE_SIGNATURES = {
@@ -106,11 +106,17 @@ async function encodeImage(image, type, width, height, signal) {
   }
 }
 
-export async function prepareChapterImage(blob, url, signal) {
-  const header = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+async function imageFormat(blob, signal) {
+  const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
   checkAbort(signal);
-  const extension = Object.keys(IMAGE_SIGNATURES).find(ext =>
+  const magic = String.fromCharCode(...header);
+  if (magic.startsWith('RIFF') && magic.slice(8) === 'WEBP') return 'webp';
+  return Object.keys(IMAGE_SIGNATURES).find(ext =>
     IMAGE_SIGNATURES[ext].every((byte, i) => header[i] === byte));
+}
+
+export async function prepareChapterImage(blob, url, signal) {
+  const extension = await imageFormat(blob, signal);
 
   if (!extension && (blob.type === MIME.svg || /\.svg$/i.test(new URL(url).pathname))) {
     const vector = new DOMParser().parseFromString(await blob.text(), 'image/svg+xml').documentElement;
@@ -125,6 +131,7 @@ export async function prepareChapterImage(blob, url, signal) {
   const image = await measure(signal, 'imageDecode', () => createImageBitmap(input));
   try {
     checkAbort(signal);
+    if (!(image.width > 0 && image.height > 0)) throw new Error('图片尺寸无效');
     const scale = Math.min(1, Math.sqrt(MAX_CHAPTER_IMAGE_PIXELS / (image.width * image.height)));
     if (extension && scale === 1) return { blob, extension };
     const output = extension === 'jpg' ? 'jpg' : 'png';
@@ -136,14 +143,21 @@ export async function prepareChapterImage(blob, url, signal) {
   }
 }
 
-async function coverAsJpeg(blob, signal) {
-  const image = await measure(signal, 'coverDecode', () => createImageBitmap(blob));
+async function prepareCover(blob, signal) {
+  const webp = await imageFormat(blob, signal) === 'webp';
+  const input = webp ? blob.slice(0, blob.size, MIME.webp) : blob;
+  const image = await measure(signal, 'coverDecode', () => createImageBitmap(input));
   try {
     checkAbort(signal);
+    if (!(image.width > 0 && image.height > 0)) throw new Error('封面尺寸无效');
     const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
-    const jpeg = await measure(signal, 'coverEncode', () => encodeImage(image, COVER_IMAGE.type,
+    const keep = webp && scale === 1;
+    const asset = keep ? { ...COVER_IMAGE, href:'images/cover.webp', type:MIME.webp } : COVER_IMAGE;
+    const output = keep ? blob : await measure(signal, 'coverEncode', () => encodeImage(image, COVER_IMAGE.type,
       Math.round(image.width * scale), Math.round(image.height * scale), signal));
-    return new Uint8Array(await measure(signal, 'coverBytes', () => jpeg.arrayBuffer()));
+    const data = new Uint8Array(await measure(signal, 'coverBytes', () => output.arrayBuffer()));
+    checkAbort(signal);
+    return { data, asset };
   } finally {
     image.close();
   }
@@ -157,9 +171,9 @@ export async function loadBookCover(signal) {
     const budget = imageBudget();
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const data = await coverAsJpeg(await measure(signal, 'coverRead', () => downloadImage(url, signal, budget, true)), signal);
+        const cover = await prepareCover(await measure(signal, 'coverRead', () => downloadImage(url, signal, budget, true)), signal);
         trace(signal, 'image', alias, null, budget, null, true);
-        return { data, status: 'coverIncluded' };
+        return { ...cover, status: 'coverIncluded' };
       } catch (error) {
         checkAbort(signal);
         if (attempt || !retryImage(error, budget)) {

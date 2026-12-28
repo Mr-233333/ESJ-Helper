@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -128,9 +128,11 @@ test('O50 Candidate warms one C2, switches idioms and reuses both records across
   assert.deepEqual(unexpected, []);
 });
 
+// O50 owns two persistent sessions. O51 and O52 need only fresh contexts.
+let browser;
+after(async () => browser?.close());
 async function setup(t) {
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
+  browser ??= await launchBrowser();
   const failures = [];
   const { page, requests } = await fixturePage(t, browser, { failures });
   await page.context().addInitScript(monitor, c2);

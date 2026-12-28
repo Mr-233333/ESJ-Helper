@@ -13,7 +13,7 @@ import { defaultPreferences } from '../preferences.js';
 import { panel } from './session.js';
 
 export const defaults = { script: 'original', engine: 'site', idioms: false, font: 'optimize' };
-export function startExport(mode, args, entries, config, book, inspect) {
+export function startExport(mode, args, { entries, snapshot }, config, book, inspect) {
   const { format } = args;
   const controller = new AbortController();
   const { signal } = controller;
@@ -22,7 +22,7 @@ export function startExport(mode, args, entries, config, book, inspect) {
   const started = performance.now();
   const progress = {};
   const run = {
-    entries, entry: entries[0], structure: inspect ? structureProbe() : undefined, config, format, controller, stages, mode, keep: args.keep,
+    snapshot, entries, entry: entries[0], structure: inspect ? structureProbe() : undefined, config, format, controller, stages, mode, keep: args.keep,
     done: new Promise(finish => { resolve = finish; }),
     begin(signal, prefs) {
       end = beginProbe(signal, SCRIPT_VERSION, format === 'txt', { start: 1, end: entries.length },
@@ -47,7 +47,7 @@ export function startExport(mode, args, entries, config, book, inspect) {
       try {
         const data = end(result, counts);
         run.result = result;
-        run.observed = { mode, format, result, font: config.font, script: config.script, engine: config.engine,
+        run.observed = { ...snapshot, mode, format, result, font: config.font, script: config.script, engine: config.engine,
           animation: config.animation ?? 'system', summary: data.summary, elapsedMs: data.elapsedMs,
           idioms: config.idioms, bytes: run.blob?.size || 0, progress, regressed: !!run.regressed, ui: tip,
           binding: data.binding, counts: data.counts, dependencies: data.dependencies, cover: data.cover,

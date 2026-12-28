@@ -1,8 +1,7 @@
+import { chapterAddress, externalAddress, SITE_HOSTS } from './chapter-url.js';
 import { checkAbort } from '../platform/abort.js';
 import { inspectChapter } from './chapter-status.js';
 import { discardOriginalPage, pageContext, readOriginalPage } from './original-page.js';
-
-const SITE_HOSTS = new Set(['www.esjzone.one', 'esjzone.one', 'www.esjzone.cc', 'esjzone.cc']);
 
 function getBookTags(page) {
   const tags = new Set();
@@ -44,38 +43,72 @@ export function getBookInfo(page = document) {
 export function collectChapters(page = document, originals = new Map()) {
   const chapters = [];
   const extras = [];
-  const chapterList = page.getElementById('chapterList');
-  if (!chapterList) return { chapters, extras };
+  const source = page.getElementById('chapterList');
+  const supplements = [];
+  if (!source) return { chapters, extras, supplements, missing: true };
+  // A detached, inert list keeps rich labels and order together, without loading its images.
+  const chapterList = document.implementation.createHTMLDocument().importNode(source, true);
+  const bookId = location.pathname.match(/^\/detail\/(\d+)\.html$/)?.[1];
+  const labels = new Map();
+  const restored = new Set();
   const sectionPaths = new Map();
 
   function getSectionPath(details) {
     if (!details || !chapterList.contains(details)) return [];
     if (!sectionPaths.has(details)) {
       const ancestors = getSectionPath(details.parentElement.closest('details'));
-      const title = details.querySelector(':scope > summary')?.textContent.trim();
-      sectionPaths.set(details, title ? [...ancestors, { title }] : ancestors);
+      const node = details.querySelector(':scope > summary');
+      const title = node?.textContent.trim();
+      sectionPaths.set(details, title ? [...ancestors, { title, node }] : ancestors);
     }
     return sectionPaths.get(details);
   }
 
   const extraTitle = /^[【\[]?(?:人物插[图圖]|插[图圖]|封面|人物[设設]定|角色[设設]定|角色映像|公告)(?:[】\]\s：:（(]|$)/;
-  chapterList.querySelectorAll('a[href*="/forum/"]').forEach((a, position) => {
-    let url;
-    try { url = new URL(a.getAttribute('href'), location.href); } catch { return; }
-    url.hash = '';
-    // 目录里的另一站链接改用当前站点，沿用当前页面的登录状态。
-    const chapterUrl = SITE_HOSTS.has(url.hostname) && ['https:', 'http:'].includes(url.protocol)
-      ? location.origin + url.pathname + url.search
-      : url.href;
-    const original = originals.get(chapterUrl);
-    const title = original?.title || (a.textContent.trim() || a.getAttribute('data-title') || '').trim();
+  chapterList.querySelectorAll('details, a[href], p.non').forEach((node, position) => {
+    if (node.closest('summary') || node.parentElement.closest('p.non, a')) return;
+    const parent = node.parentElement.closest('details');
+    if (node.matches('details')) {
+      labels.delete(parent);
+      return;
+    }
+    const path = getSectionPath(parent);
+    const label = node.textContent.trim();
+    if (node.matches('p.non')) {
+      if (/[^\s\u200b]/.test(label)) {
+        const group = { title: label, node };
+        labels.set(parent, group);
+        supplements.push(group);
+      }
+      return;
+    }
+    const href = node.getAttribute('href');
+    const local = chapterAddress(href);
+    if (local && bookId && !local.startsWith(location.origin + '/forum/' + bookId + '/')) return;
+    const url = local || (node.hasAttribute('data-title') && externalAddress(href));
+    if (!url) return;
+    const original = originals.get(url);
+    const title = original?.title || label || node.getAttribute('data-title')?.trim();
     if (!title) return;
-    const sections = original?.sections ?? getSectionPath(a.closest('details'));
-    const entry = { title, url: chapterUrl, sections, position };
-    const group = extraTitle.test(title) ? extras : chapters;
-    group.push(entry);
+    const sections = labels.has(parent) ? [...path, labels.get(parent)] : path;
+    // Restore rich text by chapter identity, never replay the snapshot's old order.
+    if (original?.node) {
+      node.replaceChildren(...original.node.cloneNode(true).childNodes);
+      const headings = original.sections.filter(group => group.node.localName === 'summary');
+      for (const [i, group] of sections.entries()) {
+        if (restored.has(group)) continue;
+        const old = group.node.localName === 'summary' ? headings[i] : original.sections.find(g => g.node.localName === 'p');
+        if (!old) continue;
+        group.title = old.title;
+        group.node.replaceChildren(...old.node.cloneNode(true).childNodes);
+        if (group.node.localName === 'summary') group.node.parentElement.open = old.node.parentElement.open;
+        restored.add(group);
+      }
+    }
+    const group = !local ? supplements : extraTitle.test(title) ? extras : chapters;
+    group.push({ title, url, sections, position, node });
   });
-  return chapters.length ? { chapters, extras } : { chapters: extras, extras: [] };
+  return chapters.length ? { chapters, extras, supplements } : { chapters: extras, extras: [], supplements };
 }
 
 let originalDetail;
@@ -90,17 +123,19 @@ function extractOriginalDetail(page) {
     try { if (declared && new URL(declared, source).pathname !== location.pathname) return; }
     catch { return; }
   }
-  const { chapters, extras } = collectChapters(page);
+  const { chapters, extras, supplements } = collectChapters(page);
   const entries = [...chapters, ...extras];
   const prefix = '/forum/' + location.pathname.match(/\d+/)[0] + '/';
   if (!entries.some(ch => ch.url.startsWith(location.origin + prefix)) ||
-      entries.length !== page.querySelectorAll('#chapterList a[href*="/forum/"]').length) return;
+      entries.length !== [...page.querySelectorAll('#chapterList a[href]')].filter(a => !a.closest('summary, p.non') && chapterAddress(a.getAttribute('href'))?.startsWith(location.origin + prefix)).length) return;
   const book = getBookInfo(page);
   if (page !== document) {
     const live = getBookInfo();
     if ((live.author && !book.author) || (live.synopsis && !book.synopsis) || (live.tags.length && !book.tags.length)) return;
   }
-  return { key: pageContext(), book, chapters: new Map(entries.map(ch => [ch.url, ch])) };
+  const originals = new Map(entries.map(ch => [ch.url, ch]));
+  for (const item of supplements) if (item.url) originals.set(item.url, item);
+  return { key: pageContext(), book, chapters: originals };
 }
 
 export function cachedOriginalDetail(catalog) {
@@ -185,5 +220,5 @@ export function selectChapters(catalog, range, format) {
     // 有篇章的 EPUB 按网页顺序放回附录，避免在目录里拆开同一个篇章。
     selection.sort((a, b) => a.position - b.position);
   }
-  return { selection, chapterCount: chapters.length, extraCount: extras.length };
+  return { selection, supplements: wholeBook ? catalog.supplements : [], chapterCount: chapters.length, extraCount: extras.length };
 }

@@ -27,9 +27,9 @@ const routes = new Map([
 ]);
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNQMHAAIgYIBQAPTgJB4qnmPgAAAABJRU5ErkJggg==', 'base64');
 
-export function launchBrowser(engine = 'chromium') {
+export function launchBrowser(engine = 'chromium', allowLoopback = false) {
   return engine === 'webkit' ? webkit.launch() : chromium.launch({
-    args: ['--disable-background-networking', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND'],
+    args: ['--disable-background-networking', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND' + (allowLoopback ? ', EXCLUDE 127.0.0.1' : '')],
   });
 }
 

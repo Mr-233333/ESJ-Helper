@@ -4,6 +4,7 @@ import { runCheck } from '../debug-plan.js';
 import { budget, charge, panel } from './session.js';
 import { checkpoint, complete, replayable, detailId, languageTarget, navigate, markLanguage, reconcileLanguage } from './navigation.js';
 import { activeSiteEncoding } from '../site/language.js';
+import { chapterAddress } from '../site/chapter-url.js';
 import { collectChapters, readOriginalDetail } from '../site/catalog.js';
 import { createTaskPool } from '../platform/task-pool.js';
 import { checkAbort, waitWithSignal } from '../platform/abort.js';
@@ -79,7 +80,8 @@ export function summarize(report, stopped) {
     r.status === 'error' || (r.status === 'skipped' && r.reason !== 'stopped'));
   report.summary = { ...summary([],stages), retries, timeouts, recovered,
     first: bad ? { index: bad.index, step: bad.step, reason: bad.firstError || bad.data?.summary?.first?.code || bad.reason }
-      : report.interruption };
+      : report.interruption && { index:report.interruption.index, step:report.interruption.step,
+        stage:report.interruption.stage, reason:report.interruption.reason } };
   if (report.interruption?.reason === 'timeout') report.summary.timeouts++;
   report.budget.usedMs = report.elapsedMs;
   report.budget.usedRequests = report.requests;
@@ -87,17 +89,20 @@ export function summarize(report, stopped) {
 }
 
 function trim(report) {
-  const details = report.results.flatMap(row => row.data?.details || []);
+  const rows = report.interruption ? [...report.results, report.interruption] : report.results;
+  const details = rows.flatMap(row => row.data?.details || []);
   const size = () => new Blob([JSON.stringify(report)]).size;
   let excess = details.length + report.results.length - 500;
+  // Leave space for the short navigation and recovery status added at handoff.
+  const fits = () => excess <= 0 && size() <= 523264;
   for (const failed of [false, true]) {
-    if (excess <= 0 && size() <= 524288) break;
-    for (const row of report.results) {
+    if (fits()) break;
+    for (const row of rows) {
       const list = row.data?.details;
       if (!list) continue;
       for (let i = list.length - 1; i >= 0; i--) {
         if ((list[i].outcome === 'failed') !== failed) continue;
-        if (excess <= 0 && size() <= 524288) return;
+        if (fits()) return;
         list.splice(i, 1);
         excess--;
         report.dropped++;
@@ -113,10 +118,14 @@ async function until(ready, signal, ms) {
     await sleep(25, signal);
   }
 }
+function chapterId(entry) {
+  return /^\/forum\/[1-9]\d{0,11}\/([1-9]\d{0,11})\.html$/.exec(new URL(entry.url).pathname)?.[1];
+}
+
 function locate(chapters, args) {
   if (args.position) return chapters[args.position - 1];
   if (args.match) return chapters.find(ch => /漫[画畫]/.test(ch.title) && /[艺藝][术術]/.test(ch.title));
-  const find = id => chapters.find(ch => ch.url.endsWith('/' + id + '.html'));
+  const find = id => chapters.find(ch => chapterId(ch) === id);
   return find(args.id) || (args.fallback && find(args.fallback));
 }
 
@@ -175,9 +184,10 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
     if (!original) throw Error();
     book = original.book;
     const entries = collectChapters(document, original.chapters);
-    const prefix = location.origin + '/forum/' + detailId() + '/';
-    const valid = ch => ch.url.startsWith(prefix) && /^[1-9]\d{0,11}\.html$/.test(ch.url.slice(prefix.length)) &&
-      original.chapters.has(ch.url);
+    const bookId = detailId();
+    const prefix = location.origin + '/forum/' + bookId + '/';
+    const valid = ch => bookId && bookId === detailId() && ch.url.startsWith(prefix) &&
+      chapterAddress(ch.url) === ch.url && chapterId(ch) && original.chapters.has(ch.url);
     // Do not renumber a directory by removing an untrusted entry.
     return catalog = { ...entries, valid };
   }
@@ -193,8 +203,8 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
     checkAbort(signal);
     task = undefined;
     const data = run.observed;
-    if (run.timedOut) return fail('timeout', data);
-    if (!data) return fail('export');
+    if (run.timedOut) return fail('timeout', data ?? run.snapshot);
+    if (!data) return fail('export', run.snapshot);
     report.dropped += data.dropped;
     if (cancel) return run.result === 'cancelled' ? pass(data, 'expectedCancel') : fail('tooLate', data);
     if (data.details.some(item => ['login','locked','restricted','challenge','http403','http429'].includes(item.code))) {
@@ -240,12 +250,16 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
         const range = chapters.slice(index, index + count);
         if (range.length !== count || !range.every(valid)) return skip('missingTarget');
         if (opened) panel.select(range);
-        selected = range;
-        return pass({ count, fallback: !!args.fallback && entry.url.endsWith('/' + args.fallback + '.html') });
+        // Directory positions exclude appendices. Never serialize entries or plan inputs.
+        const snapshot = { bookId: detailId(), selected: range.map((ch, offset) => ({
+          chapterId: chapterId(ch), position: index + offset + 1
+        })) };
+        selected = { entries: range, snapshot };
+        return pass({ ...snapshot, count, fallback: !!args.fallback && chapterId(entry) === args.fallback });
       }
       case 'sample.language': {
         const directoryInfo = await directory(signal, ms);
-        const entries = args.scope === 'selected' ? selected ?? [] : directoryInfo.chapters.filter(directoryInfo.valid);
+        const entries = args.scope === 'selected' ? selected?.entries ?? [] : directoryInfo.chapters.filter(directoryInfo.valid);
         if (!entries[0]) return skip('missingTarget');
         const stats = {};
         const language = await detectOriginalScript(entries, pool, signal, 3, stats, ms);
@@ -258,11 +272,11 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
       case 'export.start': {
         previous = artifact;
         artifact = undefined;
-        if (!selected || task) return skip('missingTarget');
+        if (!selected || task || selected.snapshot.bookId !== detailId() || !selected.entries.every(catalog.valid)) return skip('missingTarget');
         const mode = args.mode ?? plan.mode;
         if (mode === 'interactive') {
           if (!opened || !panel.ready()) return skip('panel');
-          panel.select(selected);
+          panel.select(selected.entries);
           panel.configure(config);
         }
         task = startExport(mode, args, selected, config, book, structure);
@@ -275,14 +289,14 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
           }, ms);
           run.done.then(() => clearTimeout(timer));
         });
-        return pass({ mode, format: args.format });
+        return pass({ ...run.snapshot, mode, format: args.format });
       }
       case 'export.wait':
         if (!args.stage || args.stage === 'complete') return finish(false, signal);
         if (!task) return skip('noTask');
         await until(() => task.stages.has(args.stage) || task.result || task.timedOut, signal, ms);
         if (task.timedOut) return finish(false, signal);
-        return task.stages.has(args.stage) ? pass({ stage: args.stage }) : fail('stage');
+        return task.stages.has(args.stage) ? pass({ ...task.snapshot, stage: args.stage }) : fail('stage', task.snapshot);
       case 'export.cancel': return finish(true, signal);
       case 'panel.wait':
         if (!opened) return skip('panel');
@@ -389,7 +403,7 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
     await Promise.race([run.done, sleep(1000)]);
     if (!run.result) owner.abort('isolation');
     task = undefined;
-    return run.observed;
+    return run.observed ?? run.snapshot;
   }
 
   function append(op, start, value) {
@@ -499,7 +513,10 @@ export async function execute({ raw, plan, state, pending, delayed, uiLanguage }
     ui.onPause(undefined);
     if (task) {
       const cancelled = await cancelTask();
-      if (report.interruption && cancelled) report.interruption.stage = Object.keys(cancelled.progress).pop();
+      if (report.interruption && cancelled) {
+        report.interruption.data = cancelled;
+        report.interruption.stage = Object.keys(cancelled.progress ?? {}).pop();
+      }
     }
     if (opened) panel.close(owner);
     if (plan.flags.includes('network')) budget();
