@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { createHash } from 'node:crypto';
 import { allRunJobs } from '../../scripts/acceptance/action-jobs.mjs';
-import { checkProduct, cleanupPromotion, dispatch, publish, verifyJobs, verifyReport, verifyRun, sourceRun, verifyTrusted } from '../../scripts/release.mjs';
+import { checkProduct, verifyAdvance, dispatch, publish, verifyJobs, verifyReport, verifyRun, sourceRun, verifyTrusted } from '../../scripts/release.mjs';
 import { betaOnlineIds, betaSamples } from '../../scripts/acceptance/beta-online-cases.mjs';
 import { acceptanceCases, guestCaseIds, allCaseIds } from '../../scripts/acceptance/cases.mjs';
 import { validateBetaBundle } from '../../scripts/acceptance/beta-contract.mjs';
@@ -319,7 +319,7 @@ function promotion(level) {
   const a = { level, intent:stable ? 'Beta 人工验收通过，晋升 Stable' : 'Alpha 人工验收通过，晋升 Beta',
     version, latest:'v2.7.1', run:42, sourceRun:41, sha:git.sha, source:'2'.repeat(40), base:'3'.repeat(40),
     trust:'4'.repeat(40), digest:sha256(bytes), bytes:bytes.length, sourceDigest:sha256(from), notes:sha256(body) };
-  if (stable) Object.assign(a, { main:'5'.repeat(40), badge:'6'.repeat(64) });
+  if (stable) Object.assign(a, { main:a.sha, badge:'6'.repeat(64) });
   const candidate = { file:stable ? 'ESJ-Helper.user.js' : 'ESJ-Helper.beta.user.js', version, sha256:a.digest };
   const part = ids => ({ conclusion:'PASS', checks:ids.map(id =>
     ({ id, status:'PASS', required:true, durationMs:1 })) });
@@ -381,6 +381,7 @@ for (const level of ['beta','stable']) {
   test('Release ' + level + ' resumes a verified draft and never replaces an asset or republishes', async () => {
     const { a, bytes, body, report } = promotion(level);
     let draft, tag, uploads = 0, attempts = 0, published = 0, advances = 0;
+    let deny = true;
     const heads = { main:a.base, dev:a.sha, 'ci-auth':a.trust };
     const request = async (path, options = {}) => {
       assert.equal(!!options.author, path === 'user' || (path.startsWith('releases') && !!options.method));
@@ -402,6 +403,7 @@ for (const level of ['beta','stable']) {
       if (path === 'git/refs/heads/main') {
         assert.equal(level,'stable');
         assert.deepEqual(options.body, { sha:a.main, force:false });
+        if (deny) throw Error('HTTP 403');
         advances++;
         return { object:{ sha:heads.main = a.main } };
       }
@@ -416,7 +418,19 @@ for (const level of ['beta','stable']) {
       return draft;
     };
     const run = () => publish(a, { bytes, body }, () => {}, request);
+    for (const name of ['dev','main','ci-auth']) {
+      const saved = heads[name];
+      heads[name] = a.source;
+      await assert.rejects(run(), /changed/);
+      heads[name] = saved;
+    }
+    if (level === 'stable') {
+      await assert.rejects(run(), /HTTP 403/);
+      assert.equal(heads.main, a.base);
+      deny = false;
+    }
     await assert.rejects(run(), /simulated interruption/);
+    assert.equal(heads.main, level === 'stable' ? a.sha : a.base);
     draft.author.login = 'github-actions[bot]';
     await assert.rejects(run(), /Release author/);
     draft.author.login = 'Mr-233333';
@@ -453,41 +467,47 @@ test('Release stops before writing when author credentials are missing or belong
   assert.equal(request.mock.callCount(), 1);
 });
 
-test('Release cleans only the matching Stable branch after successful channel checks', async () => {
+test('Stable requires a signed descendant and unchanged privileged code', async () => {
   const { a } = promotion('stable');
-  const name = 'promotion/v3.0.0-' + a.sha.slice(0,12);
-  const calls = [];
-  let staging = a.main, latest = 'v3.0.0', main = a.main, fail = false;
-  const request = async (path, options = {}) => {
-    calls.push([path, options]);
-    if (path === 'releases/latest') return { tag_name:latest, draft:false, prerelease:false };
-    if (path === 'git/ref/heads/main') return { object:{ sha:main } };
-    if (path === 'git/ref/heads/' + name) return staging && { object:{ sha:staging } };
-    if (fail) throw Error('denied');
-    staging = undefined;
+  let verified = true, ancestor = a.base, change = 'src/main.js';
+  const request = async path => {
+    if (path === 'commits/' + a.sha) return { sha:a.sha, author:{ login:'Mr-233333' }, commit:{ verification:{ verified } } };
+    if (path.startsWith('compare/')) return { status:'ahead', merge_base_commit:{ sha:ancestor } };
+    assert(path.startsWith('git/trees/'));
+    return { tree:[{ path:change, mode:'100644', sha:path.includes(a.sha) ? a.sha : a.base }] };
   };
-  const run = () => cleanupPromotion(a, 'success', request);
-  await cleanupPromotion(promotion('beta').a, 'success', request);
-  await cleanupPromotion(a, 'failure', request);
-  assert.deepEqual(calls, []);
-  main = a.base;
-  assert.match(await run(), /保留/);
-  main = a.main;
-  latest = a.latest;
-  assert.match(await run(), /保留/);
-  latest = 'v3.0.0';
-  staging = a.base;
-  assert.match(await run(), /保留/);
-  assert(!calls.some(([, options]) => options.method));
-  staging = a.main;
-  fail = true;
-  assert.match(await run(), /未确认/);
-  assert.equal(staging, a.main);
-  fail = false;
-  assert.equal(await run(), '已清理 ' + name);
-  assert.match(await run(), /不存在/);
-  const deletion = ['git/refs/heads/' + name, { method:'DELETE' }];
-  assert.deepEqual(calls.filter(([, options]) => options.method), [deletion, deletion]);
+  await verifyAdvance(a, request);
+  await assert.rejects(verifyAdvance({ ...a, main:a.source }, request));
+  verified = false;
+  await assert.rejects(verifyAdvance(a, request), /Unverified/);
+  verified = true;
+  ancestor = a.source;
+  await assert.rejects(verifyAdvance(a, request), /Diverged/);
+  ancestor = a.base;
+  for (change of ['scripts/release.mjs','scripts/acceptance/build.mjs','.github/workflows/new.yml',
+    '.github/workflows/release.yml','scripts/update-badges.mjs','package-lock.json']) {
+    await assert.rejects(verifyAdvance(a, request), /privileged/);
+  }
+});
+
+test('Merge preserves both histories and main fast-forwards to the exact tested commit', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'esj-history-'));
+  t.after(() => rmSync(cwd, { recursive:true, force:true }));
+  const run = (...args) => execFileSync('git', ['-c','user.name=Fixture','-c','user.email=test@example.invalid',
+    '-c','commit.gpgsign=false',...args], { cwd, encoding:'utf8', stdio:['ignore','pipe','pipe'] }).trim();
+  run('init','-b','main');
+  const commit = name => { run('commit','--allow-empty','-m',name); return run('rev-parse','HEAD'); };
+  commit('base');
+  run('branch','dev');
+  const main = commit('badges');
+  run('switch','dev');
+  const dev = commit('product');
+  run('merge','--no-ff','main','-m','sync');
+  assert.equal(run('show','-s','--format=%P'), dev + ' ' + main);
+  const candidate = commit('stable');
+  run('switch','main');
+  run('merge','--ff-only','dev');
+  assert.equal(run('rev-parse','HEAD'), candidate);
 });
 
 test('Release rejects drills, mismatched runs and missing or unbound AUTH results', async () => {
@@ -544,6 +564,14 @@ test('Release rejects drills, mismatched runs and missing or unbound AUTH result
     assert.throws(() => verifyJobs(rerun.slice(0,-1), level, a.sha, a.run, a.digest, 3));
     assert.doesNotThrow(() => verifyJobs([...common, local, github, auth].map(j => ({ ...j, run_attempt:3 })),
       level, a.sha, a.run, a.digest, 3));
+    const original = [...common, local, github].map(j => ({ ...j, started_at:'2026-01-01T00:00:00Z', completed_at:'2026-01-01T00:01:00Z' }));
+    const copied = original.map(j => ({ ...j, run_attempt:3 }));
+    const copiedRun = () => verifyJobs([...original,...copied,active], level, a.sha, a.run, a.digest, 3);
+    assert.equal(copiedRun().summaryAttempt, 1);
+    copied[0].started_at = '2026-01-01T00:00:01Z';
+    assert.throws(copiedRun, /Stale/);
+    copied[1].completed_at = '2026-01-01T00:02:00Z';
+    assert.equal(copiedRun().summaryAttempt, 3);
     auth.name = auth.name.replace(level, level + '-drill');
     assert.throws(() => verify(local, github));
   }

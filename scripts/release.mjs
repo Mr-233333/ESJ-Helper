@@ -23,7 +23,6 @@ const intents = {
   beta:['Alpha 人工验收通过，晋升 Beta', '自动验收通过后发布 Beta'],
   stable:['Beta 人工验收通过，晋升 Stable', '自动验收通过后发布 Stable']
 };
-const promotionBranch = a => 'promotion/' + tag(a) + '-' + a.sha.slice(0,12);
 const badge = 'assets/badges/version.png';
 const pins = 'scripts/acceptance/stable-baselines.mjs';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -46,7 +45,7 @@ async function api(path, { method = 'GET', body, optional, raw, archive, author 
   assert(credential, 'Missing RELEASE_AUTHOR_TOKEN');
   const binary = Buffer.isBuffer(body);
   const host = binary ? 'uploads.github.com' : 'api.github.com';
-  const url = path === 'graphql' || path === 'user' ? path : 'repos/' + repo + '/' + path;
+  const url = path === 'user' ? path : 'repos/' + repo + '/' + path;
   let response = await fetch('https://' + host + '/' + url, {
     method, redirect:'manual', signal:AbortSignal.timeout(30000), body:binary ? body : JSON.stringify(body),
     headers:{ Authorization:'Bearer ' + credential, 'Content-Type':binary ? 'application/javascript' : 'application/json',
@@ -60,7 +59,6 @@ async function api(path, { method = 'GET', body, optional, raw, archive, author 
     response = await fetch(location, { redirect:'error', signal:AbortSignal.timeout(30000) });
   }
   assert(response.ok, method + ' ' + path + ' HTTP ' + response.status);
-  if (response.status === 204 && method === 'DELETE') return;
   return raw || archive ? Buffer.from(await response.arrayBuffer()) : response.json();
 }
 const file = (sha, path) => api('contents/' + path + '?ref=' + sha, { raw:true });
@@ -113,15 +111,15 @@ function validateScope(a) {
   assert(next[part] > prior[part], 'Target must advance Latest');
   if (a.level === 'stable') {
     assert.match(a.version, version);
-    assert(oid.test(a.main) && digest.test(a.badge));
+    assert(a.main === a.sha && a.sha !== a.base && digest.test(a.badge));
   } else {
     assert.match(a.version, /^\d+\.\d+\.\d+-beta\.[1-9]\d*$/);
     assert(!a.main && !a.badge);
   }
 }
 
-async function signed(sha) {
-  const c = await api('commits/' + sha);
+async function signed(sha, request = api) {
+  const c = await request('commits/' + sha);
   assert(c.sha === sha && c.author?.login === owner && c.commit.verification.verified, 'Unverified commit');
   return c;
 }
@@ -156,7 +154,22 @@ export function verifyJobs(jobs, level, sha, number, sum, attempt = 1) {
     assert(online.every(j => ['success','skipped'].includes(j.conclusion)), 'Online runner selection');
     assert([build, offline, ...online].every(j => j.run_attempt <= summary.run_attempt), 'Stale acceptance summary');
   }
-  return { attempt, summaryAttempt:summary.run_attempt };
+  // GitHub also lists copied successful jobs under the new attempt with
+  // new database IDs. Only an identical completed execution owns the report.
+  const copies = jobs.filter(j => j.name === summary.name && j.conclusion === 'success' &&
+    j.started_at === summary.started_at && j.completed_at === summary.completed_at);
+  const summaryAttempt = Number.isFinite(Date.parse(summary.started_at)) &&
+    Date.parse(summary.completed_at) > Date.parse(summary.started_at)
+    ? Math.min(...copies.map(j => j.run_attempt)) : summary.run_attempt;
+  if (summaryAttempt < summary.run_attempt) {
+    for (const job of latest.values()) {
+      if (job === summary || job.name.startsWith('AUTH ') || job.conclusion === 'skipped' || job.run_attempt <= summaryAttempt) continue;
+      assert(jobs.some(old => old.name === job.name && old.run_attempt <= summaryAttempt &&
+        old.conclusion === 'success' && old.started_at === job.started_at && old.completed_at === job.completed_at &&
+        Number.isFinite(Date.parse(job.started_at)) && Number.isFinite(Date.parse(job.completed_at))), 'Stale copied summary');
+    }
+  }
+  return { attempt, summaryAttempt };
 }
 async function completed(level, sha, number, sum, wait = false) {
   const path = runPath(number);
@@ -289,46 +302,35 @@ export const stableVersion = '${stable}';
   return { text, source:beta.commit, sourceRun:run };
 }
 
-// Only release files are projected onto the pinned main parent. In particular,
-// never sync workflows, release tooling or its executable imports from dev.
-function promoted(path) {
-  return /^(src\/|tests\/|docs\/|scripts\/build\.mjs$|assets\/badges\/version\.png$|ESJ-Helper(?:\.alpha|\.beta)?\.user\.js$|(?:AGENTS|CHANGELOG|DEVELOPMENT|README(?:\.zh-TW)?)\.md$)/.test(path) || path === pins;
-}
-async function tree(sha) {
-  const data = await api('git/trees/' + sha + '?recursive=1');
+async function tree(sha, request) {
+  const data = await request('git/trees/' + sha + '?recursive=1');
   assert(!data.truncated);
-  return Object.fromEntries(data.tree.filter(x => x.type !== 'tree').map(x => [x.path, x.mode + ':' + x.sha]));
+  return new Map(data.tree.filter(x => x.type !== 'tree').map(x => [x.path, x.mode + ':' + x.sha]));
 }
-async function stableTree(a, create) {
-  const parent = await tree(a.base), dev = await tree(a.sha);
-  const expected = { ...parent };
-  const additions = [], deletions = [];
-  for (const path of new Set([...Object.keys(dev), ...Object.keys(parent)])) {
-    if (!promoted(path) || parent[path] === dev[path]) continue;
-    if (!dev[path]) {
-      deletions.push({ path });
-      delete expected[path];
-    } else {
-      assert(dev[path].startsWith('100644:'));
-      expected[path] = dev[path];
-      if (create) additions.push({ path, contents:execFileSync('git', ['show', a.sha + ':' + path]).toString('base64') });
+
+// Main owns the publisher and badge writer. Only the four acceptance workflows
+// pinned by ci-auth may move independently. Stable pins are checked as exact data.
+export async function verifyAdvance(a, request = api) {
+  assert(a.main === a.sha && a.base !== a.sha);
+  await signed(a.sha, request);
+  const diff = await request('compare/' + a.base + '...' + a.sha + '?per_page=1');
+  assert(diff.status === 'ahead' && diff.merge_base_commit.sha === a.base, 'Diverged main');
+  const base = await tree(a.base, request), target = await tree(a.sha, request);
+  // Before the first common-history release only, the reviewed acceptance
+  // dependencies live on the signed Stable tag, not the projected main.
+  const legacyCI = /^(?:\.github\/workflows\/authenticated-preflight\.yml|scripts\/acceptance\/(?:cases|mirrors|report-contract|stable-release|beta-online-cases|circle-dispatch|beta-contract)\.mjs)$/;
+  let previous;
+  const reviewed = /^(?:\.github\/workflows\/|scripts\/(?:release\.mjs$|update-badges\.mjs$|badges\/)|(?:package(?:-lock)?\.json|\.npmrc|\.node-version)$|scripts\/acceptance\/(?:action-jobs|build|candidate|stable-release|report-contract|cases|beta-offline-cases|beta-online-cases|stable-cases|stable-contract|mirrors|circle-dispatch|beta-contract|authenticated)\.mjs$)/;
+  for (const path of new Set([...base.keys(), ...target.keys()])) {
+    if (!reviewed.test(path) || base.get(path) === target.get(path)) continue;
+    if (/^\.github\/workflows\/(?:alpha-acceptance|beta-acceptance|stable-acceptance|authenticated-gate)\.yml$/.test(path)) continue;
+    if (legacyCI.test(path) && a.latest === 'v2.7.3') {
+      const legacy = 'd636f4e61f9bc289a77080b350879c3fccaf1256';
+      previous ??= await tree(legacy, request);
+      if (target.has(path) && target.get(path) === previous.get(path)) continue;
     }
+    assert.fail('Review and register privileged change on main: ' + path);
   }
-  if (create) {
-    const name = promotionBranch(a);
-    const staging = await api(branch(name), { optional:true });
-    if (!staging) await api('git/refs', { method:'POST', body:{ ref:'refs/heads/' + name, sha:a.base } });
-    if (staging && staging.object.sha !== a.base) a.main = staging.object.sha;
-    else {
-      const input = { branch:{ repositoryNameWithOwner:repo, branchName:name }, expectedHeadOid:a.base,
-        message:{ headline:'发布 ESJ Helper ' + a.version }, fileChanges:{ additions, deletions } };
-      const signed = await api('graphql', { method:'POST', body:{ variables:{ input },
-        query:'mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input:$input) { commit { oid } } }' } });
-      a.main = signed.data.createCommitOnBranch.commit.oid;
-    }
-  }
-  assert.equal(single((await signed(a.main)).parents).sha, a.base);
-  assert.deepEqual(await tree(a.main), expected, 'Unexpected main release tree');
 }
 
 function notes(text, v) {
@@ -366,7 +368,7 @@ async function gate(a, log) {
   verifyReport(a, await reportFor(a), summaryAttempt);
   log('游客必测与产物身份已核对');
   log('[可信 AUTH](' + link(await verifyTrusted(a, attempt)) + ') 已通过');
-  const commit = await signed(a.sha);
+  const commit = a.level === 'beta' && await signed(a.sha);
   await signed(a.source);
   await product(a);
   // The pinned reusable job verifies the exact child ID, actor, attempt and PASS job.
@@ -375,7 +377,7 @@ async function gate(a, log) {
   if (a.level === 'beta') {
     assert.equal(hash(await file(a.source, '.github/workflows/alpha-acceptance.yml')), hashes['alpha-acceptance.yml']);
   }
-  for (const name of [artifactName(a.level) + '.yml', 'authenticated-gate.yml']) {
+  for (const name of a.level === 'stable' ? ['alpha-acceptance.yml','beta-acceptance.yml','stable-acceptance.yml','authenticated-gate.yml'] : ['beta-acceptance.yml','authenticated-gate.yml']) {
     assert.equal(hash(await file(a.sha, '.github/workflows/' + name)), hashes[name]);
   }
   if (a.level === 'stable') {
@@ -384,7 +386,7 @@ async function gate(a, log) {
     assert(expected.source === a.source && expected.sourceRun === a.sourceRun && beta.sha256 === a.sourceDigest);
     assert.equal((await file(a.sha, pins)).toString(), expected.text);
     assert.equal(hash(await file(a.sha, badge)), a.badge);
-    await stableTree(a, false);
+    await verifyAdvance(a);
   } else {
     assert.equal(single(commit.parents).sha, a.source);
     await completed('alpha', a.source, a.sourceRun, a.sourceDigest);
@@ -445,7 +447,7 @@ export async function dispatchFromMain(intent, previous, expectedMain) {
     const approved = await baselines(latest, beta.version);
     assert.equal((await file(sha, pins)).toString(), approved.text);
     Object.assign(a, { source:approved.source, sourceRun:approved.sourceRun, sourceDigest:beta.sha256,
-      badge:hash(await file(sha, badge)) });
+      main:sha, badge:hash(await file(sha, badge)) });
   } else {
     a.source = single(commit.parents).sha;
     await signed(a.source);
@@ -453,7 +455,7 @@ export async function dispatchFromMain(intent, previous, expectedMain) {
     a.sourceRun = await priorRun('alpha', a.source, a.sourceDigest);
   }
   await product(a);
-  if (level === 'stable') await stableTree(a, true);
+  if (level === 'stable') await verifyAdvance(a);
   const send = async (workflow, ref, inputs) => (await api('actions/workflows/' + workflow + '.yml/dispatches',
     { method:'POST', body:{ ref, inputs, return_run_details:true } })).workflow_run_id;
   if (previous !== undefined) assert(/^[1-9]\d*$/.test(previous) && id(Number(previous)));
@@ -497,7 +499,7 @@ export async function publish(a, { bytes, body }, log, request = api) {
     assert.equal((await request(branch('dev'))).object.sha, a.sha, 'dev changed');
     assert.equal((await request(branch('ci-auth'))).object.sha, a.trust, 'Trust changed');
     const main = (await request(branch('main'))).object.sha;
-    assert(main === a.base || (stable && main === a.main), 'main changed');
+    assert(main === a.base || (stable && r?.draft && main === a.sha), 'main changed');
     return main;
   }
   await guard();
@@ -524,6 +526,7 @@ export async function publish(a, { bytes, body }, log, request = api) {
     assert.equal(result.object.sha, a.main);
     log('main 已快进');
   }
+  if (stable) assert.equal(await guard(), a.sha);
   const target = await currentTag();
   assert(!target || target === a.sha);
   r = await request(endpoint, { author:true, method:'PATCH', body:{ draft:false, prerelease:!stable, make_latest:String(stable) } });
@@ -574,27 +577,6 @@ async function channels(a, log) {
   throw Error('Channel cache did not converge');
 }
 
-// Run only downstream of a successful Stable channel check. Cleanup never republishes.
-export async function cleanupPromotion(a, channelsResult, request = api) {
-  if (a.level !== 'stable' || channelsResult !== 'success') return '跳过清理';
-  authorize(a);
-  const name = promotionBranch(a);
-  try {
-    const latest = await request('releases/latest');
-    const main = await request(branch('main'));
-    if (latest.tag_name !== tag(a) || latest.draft || latest.prerelease || main.object.sha !== a.main) {
-      return 'Latest 或 main 已变化，保留临时分支';
-    }
-    const staging = await request(branch(name), { optional:true });
-    if (!staging) return '临时分支已不存在';
-    if (staging.object.sha !== a.main) return '临时分支已变化，保留分支';
-    await request('git/refs/heads/' + name, { method:'DELETE' });
-    return '已清理 ' + name;
-  } catch {
-    return '临时分支清理未确认，请核对 ' + name;
-  }
-}
-
 async function action(mode) {
   const env = process.env;
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH));
@@ -617,8 +599,6 @@ async function action(mode) {
       log('条件授权与正式验收一致，允许发布该候选一次。');
     } else if (mode === 'publish') {
       await publish(a, await product(a), log);
-    } else if (mode === 'cleanup') {
-      log(await cleanupPromotion(a, env.CHANNELS_RESULT), true);
     } else {
       assert.equal(mode, 'channels');
       await channels(a, log);

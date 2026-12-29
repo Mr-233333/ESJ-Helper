@@ -15,6 +15,8 @@ maintainer_id="$(gh api user --jq 'select(.login == "Mr-233333") | .id')" &&
 
 本地 Git 配置帮助核对作者身份。维护者正式提交使用以下方式取得 GitHub 验证签名。自动化工作流继续使用各自配置的机器人身份。
 
+开发前获取远端 main 和 dev，核对工作区。用 `git merge-base --is-ancestor origin/main origin/dev` 验证历史。若有新徽章等提交，先在 dev 正常合并并核验签名、双亲和文件树。不可用单父文件复制替代合并。Stable 签名前再次检查，验收期间固定两端。普通 CI 跟随同一历史，ci-auth 单独维护。详见[快进与恢复](docs/release.md#轻量化发布)。
+
 ### GitHub 自动签名
 
 用 `Mr-233333` 登录 GitHub 网页提交，或用同一账号通过 GraphQL `createCommitOnBranch` 提交。在历史 Verified 提交中，`Mr-233333` 是作者，`GitHub`（`web-flow`）是签名提交者。多文件更新可暂存后用以下示例创建签名提交。示例支持普通文件、二进制及删除，发布用主分支按授权快进到同一已验证提交。

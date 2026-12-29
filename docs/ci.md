@@ -20,12 +20,12 @@ gh workflow run stable-acceptance.yml --ref dev -f online_platform=github
 
 ### 常驻发布入口
 
-[Conditional release](../.github/workflows/release.yml) 仅接受维护者在 main 主动调度。由维护者授权注册签名发布工具。调用端按 main 的精确提交加载受审入口，版本 9 契约绑定验收运行与尝试、候选身份、必测阶段及其汇总，具体用例由验收汇总统一管理。发布端保留独立的签名、工作流摘要、作业和可信登录核对。Beta、Stable 必须各自通过对应的离线作业，GitHub 与 CircleCI 在线作业仅允许一路成功，另一路如有记录必须为 skipped。作业须属于同一运行和提交，并采用每个作业的最新记录。变更契约须先验证兼容性并登记相应受审实现，日常用例调整无需同步两份文件。
+[Conditional release](../.github/workflows/release.yml) 仅接受维护者在 main 主动调度。由维护者授权注册签名发布工具。调用端按 main 的精确提交加载受审入口，版本 9 契约绑定验收运行与尝试、候选身份、必测阶段及其汇总，具体用例由验收汇总统一管理。发布端保留独立的签名、工作流摘要、作业和可信登录核对。Beta、Stable 必须各自通过对应的离线作业，GitHub 与 CircleCI 在线作业仅允许一路成功，另一路如有记录必须为 skipped。作业须属于同一运行和提交，并采用每个作业的最新记录。仅重跑 AUTH 时，如 GitHub 复制了成功作业记录，依据同运行同提交的原始起止时间核对汇总及依赖，报告仍绑定实际生成尝试。变更契约须先验证兼容性并登记相应受审实现，日常用例调整无需同步两份文件。
 
 - 调度端使用维护者的 GitHub CLI 登录，需要读取仓库与验收、创建签名提交和分支、调度 Actions 的权限。源验收仍由维护者发起，继续使用原可信流程。调度凭据不传给工作流。
-- 发布端仅检出触发该次运行的 main 提交，不保留检出凭据，不执行候选代码。只读作业使用 `contents: read`、`actions: read`。`publish` 使用 `contents: write` 读取草稿及非强制快进 main。只有 Stable 渠道检查通过后的独立 `cleanup` 作业另有该权限，使用 GITHUB_TOKEN 清理本次精确匹配的晋升分支。仓库规则须允许预期的发版操作，权限受限时停止。保留 `ESJ_AUTH_TRUSTED_SHA`、可信分支、环境和工作流摘要约束，发布端不读取登录 Secret。
+- 发布端仅检出触发该次运行的 main 提交，不保留检出凭据，不执行候选代码。只读作业使用 `contents: read`、`actions: read`。`publish` 使用 `contents: write` 读取草稿及非强制快进 main。渠道复核只读。四份源工作流须与 ci-auth 中的摘要一致，发布及徽章写入工作流、执行依赖的变化须经审阅并在 main 登记。首轮统一历史时仅允许已核对的 v2.7.3 固定树上原有预检和验收依赖差异。仓库规则须允许预期的发版操作，权限受限时停止。保留 `ESJ_AUTH_TRUSTED_SHA`、可信分支、环境和工作流摘要约束，发布端不读取登录 Secret。
 - 仅 `publish` 的发布命令注入仓库 Secret `RELEASE_AUTHOR_TOKEN`。建议使用仅限本仓库、具有 Contents 读写权限的细粒度 PAT。仅用它核对 `GET /user`、创建草稿、上传附件和公开发行。其余 Actions 请求沿用 `GITHUB_TOKEN`。PAT 产生的发行和标签事件不会匹配现有工作流，发布只接受手动调度。
-- 发布运行串行。`gate` 每分钟核对指定源运行，最多等待约 55 分钟。失败先查看对应的 [Actions 运行](https://github.com/Mr-233333/ESJ-Helper/actions) 和[恢复办法](release.md#轻量化发布)。O96 使用合成报告和模拟 API 检查两种授权表达、拒绝、草稿续跑、防重复发布和临时分支清理。
+- 发布运行串行。`gate` 每分钟核对指定源运行，最多等待约 55 分钟。失败先查看对应的 [Actions 运行](https://github.com/Mr-233333/ESJ-Helper/actions) 和[恢复办法](release.md#轻量化发布)。O96 使用合成报告和模拟 API 检查两种授权表达、拒绝、草稿续跑、防重复发布、真实 Git 合并与同 SHA 快进。
 
 ### 受保护的自动验收
 
@@ -40,7 +40,7 @@ gh workflow run stable-acceptance.yml --ref dev -f online_platform=github
 
 ### 独立登录态预检
 
-[Authenticated Preflight](../.github/workflows/authenticated-preflight.yml) 单独手动运行。默认分支只注册同名入口，选择 `main` 时任务跳过。允许执行的分支只有 `dev`，仅仓库维护者账号首次调度可运行，不接受输入参数、任意 ref、PR 或自动重跑。普通游客工作流、发布、徽章和 CircleCI 均不使用该凭据。
+[Authenticated Preflight](../.github/workflows/authenticated-preflight.yml) 单独手动运行。工作流保留 dev 条件，选择 `main` 时任务跳过。允许执行的分支只有 `dev`，仅仓库维护者账号首次调度可运行，不接受输入参数、任意 ref、PR 或自动重跑。普通游客工作流、发布、徽章和 CircleCI 均不使用该凭据。
 
 1. 在 **Settings → Environments → ESJ-authenticated** 限定部署分支为 `dev`，指定维护者为 Required reviewer，关闭管理员绕过。只有一名维护者时允许发起者手动审批。
 2. 在可信设备正常登录专用测试账号，确认 `/my` 有退出入口且无登录表单。在隔离的 Playwright 上下文导出普通 storageState。只接受目标站点 Cookie、空 origins 的 JSON。使用环境内的 **Add environment secret** 或 **Update**，把完整 JSON 存入 `ESJ_TEST_STORAGE_STATE`。也可从受控文件经标准输入配置或更新。
