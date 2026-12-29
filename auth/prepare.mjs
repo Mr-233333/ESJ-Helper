@@ -5,7 +5,7 @@ import { origin, pathFor, saint, childhood } from './plan.mjs';
 
 // These projections run on a blank, offline observer. No site page is mounted.
 // The only rich projection is the approved synopsis, stripped of active content.
-export function catalog({ html, url, book, synopsis }) {
+export function catalog({ html, url, book, synopsis, selectedPath }) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const title = doc.querySelector('.book-detail h2')?.textContent.trim();
   if (!title) return { reason:'CATALOG_TITLE' };
@@ -24,9 +24,15 @@ export function catalog({ html, url, book, synopsis }) {
       if (!a.querySelector('a[href]')) sections.set(parent, a.textContent.trim());
       continue;
     }
-    const link = URL.parse(a.getAttribute('href'), url);
-    if (!link) return { reason:'CATALOG_LINK' };
+    const href = a.getAttribute('href');
+    const link = URL.parse(href, url);
+    if (!link) {
+      if (selectedPath && !href.includes(selectedPath)) continue;
+      return { reason:'CATALOG_LINK' };
+    }
     if (link.origin !== base.origin || !link.pathname.startsWith('/forum/' + book + '/')) continue;
+    // AUTH12 has no positional checks. Project only its approved chapter.
+    if (selectedPath && link.pathname !== selectedPath) continue;
     if (link.search || link.username || link.password || link.hash) return { reason:'CATALOG_LINK' };
     const path = [];
     for (let g = a.closest('details'); g && groups.includes(g); g = g.parentElement.closest('details')) {
@@ -135,19 +141,22 @@ export async function prepare(page, fetchPage, exports, progress = {}) {
   for (const sample of exports) {
     progress.sample = sample.id;
     const { book, ids } = sample;
+    const paths = ids.map(id => pathFor(book, id));
+    const synopsis = book === childhood;
+    if (synopsis && (ids.length !== 1 || ids[0] !== '637588')) throw blocked('CATALOG');
     if (!books.has(book)) {
       const detail = await read(pathFor(book));
+      const selectedPath = synopsis ? paths[0] : undefined;
       let value;
-      try { value = await page.evaluate(catalog, { ...detail, book, synopsis:book === childhood }); }
+      try { value = await page.evaluate(catalog, { ...detail, book, synopsis, selectedPath }); }
       catch { throw blocked('CATALOG_PARSE'); }
       if (!value?.links) throw blocked(value?.reason || 'CATALOG');
       books.set(book, value);
     }
     const { title, links, intro } = books.get(book);
-    const paths = ids.map(id => pathFor(book, id));
     const entries = selectEntries(sample, links, paths);
-    if (book === childhood) {
-      if (!intro || ids.length !== 1 || ids[0] !== '637588') throw blocked('CATALOG');
+    if (synopsis) {
+      if (!intro) throw blocked('CATALOG');
       addresses.add(imageAddress(intro.image).href);
     }
     selections.push({ ...sample, title, entries, intro });

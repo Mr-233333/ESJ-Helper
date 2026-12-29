@@ -234,9 +234,10 @@ test('Offline DOM distinguishes p.non from details and a font declaration from a
     assert.equal(selectEntries(sample, links)[1].path.length, 1);
     const target = '<img class="fr-dib fr-fic" style="width:300px;max-width:100%;height:auto" ' +
       'src="https://images.novelpia.com/a.webp" onerror="bad()">';
-    const intro = (body, head = '<h2>fixture</h2>') => page.evaluate(catalog, {
-      synopsis:true, book:'1724568952', url:origin + '/detail/1724568952.html',
-      html:'<div class="book-detail">' + head + '</div><div id="details">' + body + '</div>' });
+    const intro = (body, head = '<h2>fixture</h2>', rows = '', selectedPath) => page.evaluate(catalog, {
+      synopsis:true, book:'1724568952', url:origin + '/detail/1724568952.html', selectedPath,
+      html:'<div class="book-detail">' + head + '</div><div id="details">' + body + '</div>' +
+        '<div id="chapterList">' + rows + '</div>' });
     const fold = content => '<div class="description"><details open><summary>標題</summary>' +
       '<section onclick="bad()"><b>內容</b><script>bad()</script>' + content + '</section></details></div>';
     const { imageAddress } = await import('./images.mjs');
@@ -253,6 +254,23 @@ test('Offline DOM distinguishes p.non from details and a font declaration from a
       assert.deepEqual(await intro(body, head), { reason:code });
       assert.equal(blockedAt('stable-drill', 'AUTH12', code), 'AUTH12/' + code);
     }
+    // AUTH12 selects one approved chapter by identity and does not use surrounding positions.
+    const introSample = plan('stable').exports.find(s => s.id === 'AUTH12');
+    const selectedPath = '/forum/1724568952/637588.html';
+    const anchor = href => '<a href="' + href + '">章名</a>';
+    const selectIntro = async rows => {
+      const projection = await intro(fold(target), undefined, rows, selectedPath);
+      return projection.reason ?? selectEntries(introSample, projection.links)[0].href;
+    };
+    const unrelated = anchor('/forum/1724568952/999999.html?sort=asc#chapter') + anchor('https://[bad');
+    assert.equal(await selectIntro(unrelated + anchor(selectedPath)), selectedPath);
+    for (const href of [selectedPath + '?session=fixture', selectedPath + '#chapter',
+      'https://name:fixture@www.esjzone.one' + selectedPath, 'https://[bad' + selectedPath]) {
+      assert.equal(await selectIntro(anchor(href) + anchor(selectedPath)), 'CATALOG_LINK');
+    }
+    await assert.rejects(selectIntro(unrelated), { reason:'POSITION' });
+    await assert.rejects(selectIntro(anchor(selectedPath).repeat(2)), { reason:'POSITION' });
+    assert.deepEqual(await intro(fold(target), undefined, unrelated), { reason:'CATALOG_LINK' });
     const external = await intro(fold(target.replace('images.novelpia.com', 'other.invalid')));
     assert.throws(() => imageAddress(external.intro.image), { reason:'IMAGE_HOST' });
     const inspect = text => page.evaluate(extract, { check: { text: 'inspect', images: false },
