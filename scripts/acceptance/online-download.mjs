@@ -10,6 +10,20 @@ const fixedPaths = new Set(downloadChapters.map(chapter => chapter.path));
 const elapsedFormat = /^(?:(\d+)h(\d{2})m(\d{2})|(\d+)m(\d{2})|(\d+))s$/;
 export const exportBudgetMs = 60_000;
 
+// Only reuse this page's verified GET responses. Reader navigations stay live.
+export async function reuseChapters(page, reference, pending = []) {
+  await page.route(/\/forum\/\d+\/\d+\.html(?:[?#].*)?$/, route => {
+    const req = route.request();
+    const match = reference.chapters.find(ch => ch.html && ch.url === req.url());
+    if (req.method() !== 'GET') return route.abort();
+    if (match && req.resourceType() === 'fetch') {
+      return route.fulfill({ contentType:'text/html; charset=utf-8', body:match.html });
+    }
+    if (match || pending.some(ch => req.url() === new URL(ch.path, reference.source).href)) return route.continue();
+    return route.abort();
+  });
+}
+
 export async function probeCompanionChapter(page, budget, chapter = downloadChapters[1]) {
   const result = await page.evaluate(async ({ bookTitle, chapter, budget }) => {
     const url = new URL(chapter.path, location.origin);

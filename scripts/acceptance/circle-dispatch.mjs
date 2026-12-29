@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { declaredVersions } from './build.mjs';
-import { circleRunFingerprint, validateCandidate, validateCircleRun, validateReport } from './report-contract.mjs';
+import { circleRunFingerprint, validateCircleRun } from './report-contract.mjs';
 import { validateBetaBundle } from './beta-contract.mjs';
 import { candidateRole } from './candidate.mjs';
 
@@ -45,13 +44,13 @@ function trustedArtifact(value) {
 }
 
 export async function dispatchCircle({ token, slug, definition, git, versions, candidateSha, remote,
-  suite = 'alpha', role = 'alpha',
+  suite, role,
   fetcher = fetch, interval = 8_000, signal = AbortSignal.timeout(remoteLimit) }) {
   requireCondition(token && /^circleci\/[\w-]+\/[\w-]+$/.test(slug ?? '') && uuid.test(definition ?? ''),
     'CircleCI secret or project/pipeline variables are missing or invalid');
   requireCondition(git.branch === 'dev' && /^[a-f0-9]{40}$/.test(git.sha), 'CircleCI requires a trusted dev commit');
   const projectPath = '/project/' + slug;
-  const extended = suite !== 'alpha';
+  assert(['beta', 'stable'].includes(suite) && (suite === 'stable' ? role === 'stable' : ['alpha','beta'].includes(role)));
   const workflowName = suite + '-online';
   let workflow;
   async function send(label, url, { method = 'GET', body, authenticated = false, cleanup = false } = {}) {
@@ -94,7 +93,7 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
     const pipeline = await call('CircleCI pipeline trigger', projectPath + '/pipeline/run', {
       method: 'POST', body: { definition_id: definition, config: { branch: 'dev' }, checkout: { branch: 'dev' },
         parameters: suite === 'stable' ? { stable_acceptance: true } :
-          extended ? { beta_acceptance: role } : { online_acceptance: true } },
+          { beta_acceptance: role } },
     });
     requireCondition(uuid.test(pipeline.id ?? ''), 'CircleCI did not return a valid Pipeline run ID');
     remote.pipelineId = pipeline.id;
@@ -148,14 +147,11 @@ export async function dispatchCircle({ token, slug, definition, git, versions, c
     requireCondition(reports.length === 1, 'CircleCI report artifact is missing or duplicated');
     const report = await artifact(reports[0].url);
     const identity = { git, versions, platform: 'CircleCI' };
-    const result = extended ? validateBetaBundle(report, { ...identity, mode: 'online', role, sha: candidateSha })
-      : validateReport(report, { ...identity, mode: 'site-online' });
+    const result = validateBetaBundle(report, { ...identity, mode:'online', role, sha:candidateSha });
     const fingerprint = circleRunFingerprint(remote);
-    const alpha = extended ? report.alpha : report;
-    validateCircleRun(alpha, fingerprint);
-    if (!extended) validateCandidate(report.candidate, versions.alpha, candidateSha, result === 'PASS');
+    validateCircleRun(report, fingerprint);
     requireCondition(job.status === (result === 'PASS' ? 'success' : 'failed'), 'CircleCI job status disagrees with report conclusion');
-    alpha.circleRun = { fingerprint };
+    report.circleRun = { fingerprint };
     remote.fingerprint = fingerprint;
     console.log('CircleCI acceptance report identity verified');
     return report;
@@ -179,19 +175,18 @@ async function main() {
   for (const event of ['SIGINT', 'SIGTERM']) process.once(event, () => stop.abort());
   const output = process.env.ESJ_CIRCLE_REPORT;
   const root = fileURLToPath(new URL('../../', import.meta.url));
-  const suite = process.env.ESJ_CIRCLE_SUITE ?? 'alpha';
+  const suite = process.env.ESJ_CIRCLE_SUITE;
   try {
     assert(output && process.env.GITHUB_EVENT_NAME === 'workflow_dispatch', 'CircleCI relay requires a manually dispatched workflow');
-    assert(['alpha', 'beta', 'stable'].includes(suite));
+    assert(['beta', 'stable'].includes(suite));
     const role = candidateRole();
-    const candidateSha = suite !== 'alpha' ? process.env.ESJ_CANDIDATE_SHA :
-      createHash('sha256').update(readFileSync(join(root, 'ESJ-Helper.alpha.user.js'))).digest('hex');
+    const candidateSha = process.env.ESJ_CANDIDATE_SHA;
     assert(/^[0-9a-f]{64}$/.test(candidateSha ?? ''), 'Missing candidate build SHA-256');
     const report = await dispatchCircle({ token: process.env.CIRCLECI_TOKEN, slug: process.env.CIRCLECI_PROJECT_SLUG,
       definition: process.env.CIRCLECI_PIPELINE_ID, git: { branch: process.env.GITHUB_REF_NAME, sha: process.env.GITHUB_SHA },
       versions: declaredVersions(root), candidateSha, suite, role,
       remote, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(
-        { alpha: remoteLimit, beta: 1_380_000, stable: 1_620_000 }[suite])]) });
+        { beta: 1_380_000, stable: 1_620_000 }[suite])]) });
     mkdirSync(dirname(output), { recursive: true });
     writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
     appendFileSync(process.env.GITHUB_OUTPUT, 'report=' + JSON.stringify(report) + '\n');

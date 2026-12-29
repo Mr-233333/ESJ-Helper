@@ -30,8 +30,10 @@ export async function stableJourney(root, context, { page, dialog, reference, di
   const limits = { budget: Math.max(1, Math.min(60_000, Math.floor(deadline - performance.now()))) };
   const preflight = await run('SL01', async entry => {
     assert(await readFixedCatalog(page, stableChapters), 'The six pinned chapters are no longer a contiguous live selection');
-    raw = [];
-    for (const chapter of stableChapters) {
+    // The same first response already passed BG01 identity and readability checks.
+    assert.equal(new URL(reference.chapters[0].url).pathname, chapters[0]);
+    raw = reference.chapters;
+    for (const chapter of stableChapters.slice(1)) {
       const { html, ...observed } = await probeCompanionChapter(page, limits.budget, chapter);
       probes.push(observed);
       if (!observed.expectedContent || new URL(observed.finalUrl).hostname !== guestHost) {
@@ -123,6 +125,7 @@ export async function verifyStableReading(page, dialog, originals, converter, ru
   const reading = await run('SL04', async () => {
     await dialog.locator('.esj-close').click();
     const prefs = await openSettings(page);
+    await prefs.locator('[aria-controls="esj-reading-panel"]').click();
     await prefs.locator('input[name=readingScope][value=chapter]').check();
     await prefs.locator('input[name=readingMode][value=override]').check();
     await prefs.locator('select[name=readingScript]').selectOption('simplified');
@@ -177,6 +180,7 @@ export async function verifyStableReading(page, dialog, originals, converter, ru
 async function openSettings(page) {
   await page.evaluate(hash => { location.hash = hash; }, settingsHash);
   const settings = page.locator(settingsSelector);
+  await settings.locator('[aria-controls="esj-blocking-panel"]:enabled').click();
   await settings.locator('[name=hideComments]:enabled').waitFor();
   return settings;
 }

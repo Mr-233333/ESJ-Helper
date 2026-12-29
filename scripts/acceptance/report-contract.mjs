@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { acceptanceCases, advisoryCaseIds, allCaseIds, missingCases } from './cases.mjs';
+import { acceptanceCases, allCaseIds, missingCases } from './cases.mjs';
 
-export const schemaVersion = 8;
+export const schemaVersion = 9;
 export function conclusion(entries) {
   const required = entries.filter(entry => entry.required);
   if (required.some(entry => entry.status === 'FAIL')) return 'FAIL';
@@ -21,7 +21,7 @@ export function assertCases(expected, entries) {
     assert(statuses.includes(entry.status) && Number.isFinite(entry.durationMs) && entry.durationMs >= 0 &&
       typeof entry.required === 'boolean', 'Invalid check result: ' + entry.id);
     if (expected.includes(entry.id)) {
-      assert.equal(entry.required, !advisoryCaseIds.includes(entry.id), 'Case required flag changed: ' + entry.id);
+      assert.equal(entry.required, true, 'Case required flag changed: ' + entry.id);
     } else {
       assert(!allCaseIds.includes(entry.id), 'Unexpected core case in this report: ' + entry.id);
     }

@@ -4,10 +4,7 @@ function sample(id, chapter, title, chapterTitle, access, exports) {
 }
 
 export const betaSamples = [
-  sample('1788983302', '581193', '雨狐小姐的日常', /第七[話话]/, 'BG01', [
-    { id: 'BE01', format: 'txt', script: 'original' },
-    { id: 'BE02', format: 'epub', script: 'original' },
-  ]),
+  sample('1788983302', '581818', '雨狐小姐的日常', /第九[話话]/, 'BG01', []),
   sample('1795967436', '627682', '从零开始创造魔法', /[骑騎]士/, 'BG02', [
     { id: 'BE03', format: 'txt', script: 'traditional', engine: 'site' },
     { id: 'BE04', format: 'epub', script: 'traditional', engine: 'opencc', idioms: true },

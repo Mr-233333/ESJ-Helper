@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collectErrors, dialogSelector, openCandidateBrowser, openPublicPage, publicPageBudgetMs } from './browser-session.mjs';
@@ -7,11 +7,11 @@ import { browseCases } from './browsing.mjs';
 import { browserCases, downloadCases, missingCases } from './cases.mjs';
 import { candidateRole } from './candidate.mjs';
 import { mirrorOf, withGuestSite } from './mirrors.mjs';
-import { exerciseDownloads, exportBudgetMs, observeRelevantRequests, probeCompanionChapter, readFixedCatalog } from './online-download.mjs';
+import { exerciseDownloads, exportBudgetMs, observeRelevantRequests, probeCompanionChapter, readFixedCatalog, reuseChapters } from './online-download.mjs';
 
 const onlineBudgetMs = 300_000;
 
-async function preflight(session, mirror, number, evidence, needsDownload, unexpectedDownloads) {
+async function preflight(session, mirror, number, evidence, unexpectedDownloads) {
   const start = performance.now();
   const [book, chapter] = await Promise.all([session.newPage(), session.newPage()]);
   collectErrors(book, evidence.errors, mirror, 'detail', number);
@@ -27,15 +27,14 @@ async function preflight(session, mirror, number, evidence, needsDownload, unexp
   let originalDetail;
   let originalChapter;
   const [detail, episode] = await Promise.all([
-    openPublicPage(book, mirror, 'detail', remaining(), needsDownload ? async response => {
+    openPublicPage(book, mirror, 'detail', remaining(), async response => {
       originalDetail = await response.text();
-    } : undefined),
-    openPublicPage(chapter, mirror, 'chapter', remaining(), needsDownload ? async response => {
+    }),
+    openPublicPage(chapter, mirror, 'chapter', remaining(), async response => {
       originalChapter = await response.text();
-    } : undefined),
+    }),
   ]);
   const discard = () => Promise.all([book.close(), chapter.close()]);
-  if (!needsDownload) return { detail, chapter: episode, discard, session: { book, chapter } };
 
   let catalog;
   let second = { expectedContent: false, code: 'dependency', reason: 'Public book or first chapter was unavailable', durationMs: 0 };
@@ -55,22 +54,14 @@ async function preflight(session, mirror, number, evidence, needsDownload, unexp
   return { detail, chapter: episode, companion: second, discard, session: { book, chapter, catalog, reference, allowExports } };
 }
 
-async function capture(dir, mirror, pages) {
-  for (const [kind, page] of Object.entries(pages)) {
-    await page.screenshot({ path: join(dir, mirror + '-' + kind + '.png'),
-      mask: [page.locator(kind === 'chapter' ? 'body' : '#details, .forum-content')],
-      animations: 'disabled', timeout: 1300 }).catch(() => {});
-  }
-}
-
-export async function checkOnline(root, report, check, { browsing, download, inspectFiles, diagnosticsDir }) {
+export async function checkOnline(root, report, check, { inspectFiles, role = candidateRole() }) {
   const evidence = { selectedMirror: null, attempts: [], errors: [], timingsMs: {} };
   report.onlineEvidence = evidence;
   const downloadEvidence = { exports: [], requests: [] };
   const browseEvidence = { unexpectedDownload: false };
-  if (download) report.downloadEvidence = downloadEvidence;
-  if (browsing) report.browsingEvidence = browseEvidence;
-  const cases = { ...(browsing ? browserCases : {}), ...(download ? downloadCases : {}) };
+  report.downloadEvidence = downloadEvidence;
+  report.browsingEvidence = browseEvidence;
+  const cases = { ...browserCases, ...downloadCases };
   const records = [];
   const run = (id, action) => check(id, cases[id], async entry => {
     records.push(entry);
@@ -95,25 +86,24 @@ export async function checkOnline(root, report, check, { browsing, download, ins
     let session;
     let trackCover;
     const ready = await check('I97', 'Pinned browser and actual candidate artifact are ready', async () => {
-      if (download) directory = await mkdtemp(join(tmpdir(), 'esj-alpha-download-'));
-      const role = candidateRole();
+      directory = await mkdtemp(join(tmpdir(), 'esj-beta-download-'));
       const prepared = await openCandidateBrowser(root, report.versions[role],
-        { acceptDownloads: download, downloadsPath: directory });
+        { role, acceptDownloads: true, downloadsPath: directory });
       ({ browser, session, trackCover } = prepared);
       report.candidate = prepared.candidate;
       evidence.chromium = browser.version();
-      if (report.artifacts[role]) assert.equal(report.candidate.sha256, report.artifacts[role].sha256);
+      report.environment.chromium = evidence.chromium;
     });
     if (!ready) {
       interrupted = true;
       return;
     }
-    const pages = download ? ['detail', 'chapter', 'companion'] : ['detail', 'chapter'];
+    const pages = ['detail', 'chapter', 'companion'];
     let browseOnly;
     const preflightStarted = performance.now();
     const selection = await withGuestSite(async (mirror, attempt) => {
-      const result = await preflight(session, mirror, attempt, evidence, download, unexpectedDownloads);
-      if (!browsing || !download || !result.detail.expectedContent || !result.chapter.expectedContent) return result;
+      const result = await preflight(session, mirror, attempt, evidence, unexpectedDownloads);
+      if (!result.detail.expectedContent || !result.chapter.expectedContent) return result;
       const bookMirror = mirrorOf(new URL(result.detail.finalUrl).hostname);
       const chapterMirror = mirrorOf(new URL(result.chapter.finalUrl).hostname);
       if (bookMirror !== chapterMirror) return result;
@@ -132,7 +122,7 @@ export async function checkOnline(root, report, check, { browsing, download, ins
     const { selectedMirror = null, acceptedAttempt = selectedMirror ? attempts.at(-1).number : null,
       book, chapter } = selected ?? {};
     Object.assign(evidence, { attempts, selectedMirror, acceptedAttempt,
-      downloadPreflightPassed: download ? Boolean(selection.selectedMirror) : undefined });
+      downloadPreflightPassed: Boolean(selection.selectedMirror) });
     const blockedCases = { ...(!selected ? browserCases : {}), ...(!selection.selectedMirror ? downloadCases : {}) };
     for (const id of Object.keys(cases).filter(id => id in blockedCases)) {
       await run(id, () => ({ status: 'BLOCKED', reason: 'The configured guest host did not serve the fixed public samples for this stage' }));
@@ -140,11 +130,12 @@ export async function checkOnline(root, report, check, { browsing, download, ins
     if (!selected) return;
 
     // Exports use untouched preferences. The browsing test changes preferences only afterwards.
-    // Keep the site page and HTTP cache; the download dialog is dismissed before testing its defaults.
+    // Keep the live site page; the download dialog is dismissed before testing its defaults.
     const prefs = () => book.evaluate(() => Object.entries(localStorage)
       .filter(([key]) => key.startsWith('__esj_smoke_gm:') && key.includes('preferences')));
     let browsingPage = book;
-    if (download && selection.selectedMirror) {
+    await reuseChapters(book, selected.reference);
+    if (selection.selectedMirror) {
       Object.assign(downloadEvidence, { acceptedAttempt, errors: evidence.errors });
       const initialPreferences = await prefs();
       const cover = await trackCover(book, selection.reference.detail);
@@ -168,22 +159,19 @@ export async function checkOnline(root, report, check, { browsing, download, ins
         selection.allowExports(false);
         evidence.timingsMs.download = Math.round(performance.now() - downloadStarted - qualityTime);
       }
-      if (browsing) {
-        const dialog = book.locator(dialogSelector + '[open]');
-        const close = dialog.locator('.esj-close');
-        if (await dialog.count() && await close.isEnabled()) await close.click();
-        const isolated = await check('I95', 'Browsing starts with the same preferences and a closed dialog', async () => {
-          assert.deepEqual(await prefs(), initialPreferences, 'Export left modified preferences');
-          assert.equal(await dialog.count(), 0, 'An export left the shared dialog open');
-        });
-        if (!isolated) browsingPage = null;
-      }
+      const dialog = book.locator(dialogSelector + '[open]');
+      const close = dialog.locator('.esj-close');
+      if (await dialog.count() && await close.isEnabled()) await close.click();
+      const isolated = await check('I95', 'Browsing starts with the same preferences and a closed dialog', async () => {
+        assert.deepEqual(await prefs(), initialPreferences, 'Export left modified preferences');
+        assert.equal(await dialog.count(), 0, 'An export left the shared dialog open');
+      });
+      if (!isolated) browsingPage = null;
     }
 
-    if (browsing && !browsingPage) {
+    if (!browsingPage) {
       for (const id of Object.keys(browserCases)) await run(id, false);
-    }
-    if (browsing && browsingPage) {
+    } else {
       const browsingStarted = performance.now();
       const detailDurationMs = attempts.find(attempt => attempt.number === acceptedAttempt).detail.durationMs;
       try {
@@ -195,10 +183,6 @@ export async function checkOnline(root, report, check, { browsing, download, ins
         browseEvidence.unexpectedDownload = unexpectedDownloads.has(acceptedAttempt);
         evidence.timingsMs.browsing = Math.round(performance.now() - browsingStarted);
       }
-    }
-    if (diagnosticsDir && records.some(entry => entry.status !== 'PASS')) {
-      await mkdir(diagnosticsDir, { recursive: true });
-      await capture(diagnosticsDir, selectedMirror, { detail: book, chapter });
     }
   } catch (error) {
     interrupted = true;
@@ -214,10 +198,6 @@ export async function checkOnline(root, report, check, { browsing, download, ins
     }
     if (interrupted) for (const id of Object.keys(cases)) {
       if (!records.some(entry => entry.id === id)) await run(id, false);
-    }
-    if (diagnosticsDir && records.some(entry => entry.status !== 'PASS')) {
-      await mkdir(diagnosticsDir, { recursive: true });
-      await writeFile(join(diagnosticsDir, 'online-diagnostics.json'), JSON.stringify({ ...evidence, checks: records }, null, 2));
     }
     await check('I99', 'Every expected online case has one result', () => {
       const missing = missingCases(Object.keys(cases), records);

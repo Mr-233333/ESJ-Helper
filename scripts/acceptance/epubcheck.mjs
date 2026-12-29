@@ -45,6 +45,8 @@ export async function checkEpubCompliance(file, entry) {
       .slice(0, 20).map(message => ({
         code: /^[A-Z]{2,4}-\d{3}(?:_[a-z0-9]+)?$/i.test(message.ID) ? message.ID : undefined,
         severity: message.severity.toLowerCase(),
+        // Only expose the exact structural finding, never arbitrary publication text.
+        missingNav: message.message === 'Error while parsing file: Exactly one manifest item must declare the "nav" property (number of "nav" items: 0).' || undefined,
         syntax: /\b(?:attribute|element) "[a-z][\w:.-]*" (?:not allowed here|incomplete(?:; missing required element "[a-z][\w:.-]*")?)/i
             .exec(message.message)?.[0],
         locations: (message.locations ?? []).slice(0, 4).map(location => ({

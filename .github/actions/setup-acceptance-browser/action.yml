@@ -8,7 +8,7 @@ inputs:
     description: Install the pinned desktop WebKit used in Beta offline checks
     default: 'false'
   candidate:
-    description: Candidate role, with Beta and Stable built in a temporary directory
+    description: Test checked-in Alpha/Beta bytes or build Stable in a temporary directory
     default: alpha
 runs:
   using: composite
@@ -30,7 +30,7 @@ runs:
       if: github.job == 'offline'
       shell: bash
       run: |
-        if [ "${{ inputs.candidate }}" = alpha ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
+        if [ "${{ inputs.candidate }}" != stable ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
         node scripts/acceptance/test-data.mjs
     - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
       with:
@@ -44,7 +44,7 @@ runs:
       shell: bash
       run: npm exec --prefix tests/offline -- playwright install --with-deps webkit
     - name: Prepare a fresh release candidate outside the checkout
-      if: inputs.candidate == 'beta' || inputs.candidate == 'stable'
+      if: inputs.candidate == 'stable'
       env:
         ESJ_ACCEPTANCE_CANDIDATE: ${{ inputs.candidate }}
       shell: bash

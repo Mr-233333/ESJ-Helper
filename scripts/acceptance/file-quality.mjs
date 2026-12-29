@@ -30,6 +30,11 @@ function bookReference({ html, chapterPaths }) {
       const label = node.querySelector(':scope > summary')?.textContent.trim();
       if (label) pathToChapter.unshift({ label, index: [...doc.querySelectorAll('#chapterList details')].indexOf(node) });
     }
+    const markers = [...doc.querySelectorAll('#chapterList details, #chapterList p.non')];
+    const marker = markers.findLast(node => node.parentElement.closest('details') === link.closest('details') &&
+      node.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING &&
+      (node.matches('details') || /[^\s\u200b]/.test(node.textContent)));
+    if (marker?.matches('p.non')) pathToChapter.push({ label:marker.textContent.trim(), index:'label' + markers.indexOf(marker) });
     return pathToChapter;
   });
   return { title, author, tags, synopsis, groups };
@@ -157,8 +162,11 @@ export function chapterProjections({ chapters, synopsis, beta }) {
       structure = { ruby: rubies.filter(node => !degraded.has(node)).flatMap(shapes), annotations, breaks,
         parentheses: [...body.querySelectorAll('ruby rp')].filter(node => !ordinary(node)).map(node => node.textContent) };
     }
+    const preceding = body.previousElementSibling;
+    const heading = preceding?.matches('div.entry-navigation') ? preceding.previousElementSibling : preceding;
     return { txt, mapped: Boolean(mapped), hasInjectedMarkup, images, blocks, runs: runProjection(body, discarded), structure,
-      title: beta && !source ? doc.querySelector('h1')?.textContent : undefined,
+      title: source ? (heading?.matches('h2:not([hidden])') ? heading.textContent.trim() : undefined) :
+        doc.querySelector('h1')?.textContent,
       separators: body.querySelectorAll('hr, [role=separator]').length };
   });
   let description;
@@ -168,7 +176,7 @@ export function chapterProjections({ chapters, synopsis, beta }) {
       .forEach(node => node.remove());
     root.querySelectorAll('hr').forEach(node => node.replaceWith('\n───\n'));
     root.querySelectorAll('br').forEach(node => node.replaceWith('\n'));
-    root.querySelectorAll('blockquote,div,dl,figure,figcaption,h1,h2,h3,h4,h5,h6,ol,p,pre,table,ul,li,dt,dd,tr,td,th')
+    root.querySelectorAll('blockquote,details,summary,div,dl,figure,figcaption,h1,h2,h3,h4,h5,h6,ol,p,pre,table,ul,li,dt,dd,tr,td,th')
       .forEach(node => {
         node.before(' ');
         node.after(' ');
@@ -210,7 +218,23 @@ function epubPackage({ sources, packagePath }) {
     }));
   }
   const content = entries.get('contents');
-  const contentsTree = content && tree(docs.get('OEBPS/' + content.href)?.querySelector('body > ol'));
+  const contents = content && docs.get('OEBPS/' + content.href);
+  const contentsTitle = contents?.querySelector('body > h1')?.textContent;
+  const contentsLinks = [...contents.querySelectorAll('a[href]')].map(link => {
+    const groups = [];
+    for (let node = link.closest('details'); node; node = node.parentElement.closest('details')) {
+      const summary = node.querySelector(':scope > summary')?.textContent.trim();
+      if (summary) groups.unshift(summary);
+    }
+    const scope = link.closest('details') || contents.querySelector('#chapterList');
+    const markers = [...scope.querySelectorAll('p.non, details')].filter(node =>
+      node.parentElement.closest('details') === link.closest('details') &&
+      (node.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      (node.matches('details') || /[^\s\u200b]/.test(node.textContent)));
+    const last = markers.at(-1);
+    if (last?.matches('p.non')) groups.push(last.textContent.trim());
+    return { label:link.textContent.trim(), href:link.getAttribute('href'), groups };
+  });
   const links = [];
   const targets = {};
   for (const [path, doc] of docs) {
@@ -227,7 +251,7 @@ function epubPackage({ sources, packagePath }) {
     description: values('description'), language: values('language'), coverMeta: opf.querySelector('metadata > meta[name=cover]')?.getAttribute('content'),
     manifest, spine, toc: ncx?.id,
     navTree, ncxTree: ncxTree(docs.get('OEBPS/' + ncx?.href)?.querySelector('navMap')),
-    contentsTree, links, targets,
+    contentsTitle, contentsLinks, links, targets,
   };
 }
 
@@ -270,8 +294,10 @@ function compareNavigation(pkg, reference, titles, convert, traditional = false)
   const navigation = [...front, ...groupTrees];
   assert(equal(pkg.navTree, navigation), 'EPUB Nav hierarchy, labels or chapter jumps disagree with the original catalog');
   assert(equal(pkg.ncxTree, navigation), 'EPUB NCX hierarchy or chapter jumps disagree with Nav');
-  assert(equal(pkg.contentsTree, navigation.filter(item => item.href !== 'contents.xhtml')),
-    'Embedded contents do not match the navigation hierarchy');
+  const embedded = titles.map((label, i) => ({ label, href:'chapter' + (i + 1) + '.xhtml',
+    groups:reference.groups[i].map(group => convert(group.label)) }));
+  assert(pkg.contentsTitle === (traditional ? '目錄' : '目录') && equal(pkg.contentsLinks, embedded),
+    'Embedded contents title, group paths, labels or chapter links disagree with the selected catalog');
 }
 
 function checkReferences(archive, pkg, coverStatus) {
@@ -365,7 +391,7 @@ export async function inspectOnlineQuality(root, check, files) {
       const header = [convert ? convert(book.title) : book.title, ...(book.author ? ['作者：' + book.author] : []),
         '共 ' + selection.count + ' 章', '来源：' + reference.source, '='.repeat(40)].join('\n');
       const expected = header + '\n\n' + sources.chapters.map((chapter, index) =>
-        (convert ? convert(reference.titles[index]) : reference.titles[index]) + '\n\n' +
+        (convert ? convert(chapter.title || reference.titles[index]) : chapter.title || reference.titles[index]) + '\n\n' +
         (convert && !chapter.mapped ? convert(chapter.txt) : chapter.txt)).join('\n\n\n');
       assert(!actual.includes('\ufffd') && !actual.includes('[抓取失败:'), 'TXT contains a replacement character or a fetch-failure placeholder');
       assert(actual.normalize('NFC') === expected.normalize('NFC'), 'TXT differs from the complete original chapter bodies, chapter order, headers or image placeholders');
@@ -430,9 +456,10 @@ export async function inspectOnlineQuality(root, check, files) {
         if (unavailable) return { status: 'BLOCKED', reason: 'A public chapter illustration could not be retrieved', details: { url: publicAddress(unavailable) } };
       }
       assertChapterContent(sources, actual, convert);
+      assert(equal(actual.chapters.map(chapter => chapter.title),
+        sources.chapters.map((chapter, i) => convert(chapter.title || reference.titles[i]))),
+        'EPUB chapter heading differs from the selected source chapter');
       if (profile) {
-        assert(equal(actual.chapters.map(chapter => chapter.title), reference.titles.map(convert)),
-          'EPUB chapter heading differs from the selected source chapter');
         entry.details = {
           chapters: sources.chapters.map((chapter, index) => checkRubyAndBreaks(chapter, actual.chapters[index], convert)),
           illustrations: await verifyIllustrations(page, files.cover, archive, sources.chapters, actual.chapters, pkg.manifest),
