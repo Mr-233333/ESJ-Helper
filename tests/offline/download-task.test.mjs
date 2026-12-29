@@ -545,6 +545,14 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   const tipRow = exportField(page, '.esj-tip');
   const tip = tipRow.locator('.esj-tip-text');
   const tipEffects = () => tipRow.evaluate(node => node.getAnimations({ subtree: true }).length);
+  // ResizeObserver runs on real rendering updates, even while the test clock is paused.
+  const afterTipLayout = () => tipRow.evaluate(row => new Promise(resolve => {
+    const observer = new ResizeObserver(() => {
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(row);
+  }));
   const track = exportField(page, '[role=progressbar]');
   const capsule = track.locator('.esj-progress-capsule');
   assertProgressMotion(await sampleProgressMotion(track));
@@ -570,7 +578,7 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   await page.clock.runFor(320);
   const expanded = await estimatedHeight();
   // Advance the export clock explicitly while the browser samples native Web Animations.
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 100)));
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 2000)));
   await exportField(page, 'button[value=txt]').click();
   assert.equal(await options.getAttribute('inert'), '');
   assert.equal(await exportField(page, '[name=title]').isDisabled(), true);
@@ -610,7 +618,7 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   const normal = await sampleTipTurns(tipRow, { distances: [6, 0, .5, 2, 4, 10, 18, null] });
   assertTipTurns(normal);
   await page.setViewportSize({ width: 235, height: 840 });
-  await page.clock.runFor(48);
+  await afterTipLayout();
   const narrow = await sampleTipTurns(tipRow, { interrupt: true });
   assertTipTurns(narrow);
   assert.deepEqual(narrow.interrupted, [3, 0]);
@@ -623,14 +631,14 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
     }
     node.style.width = `${node.getBoundingClientRect().width - 38}px`;
   });
-  await page.clock.runFor(48);
+  await afterTipLayout();
   assert.deepEqual(await tipRow.evaluate(node => {
     const text = node.querySelector('.esj-tip-text').getBoundingClientRect();
     const star = node.querySelector('svg').getBoundingClientRect();
     return [node.getAnimations({ subtree: true }).length, Math.round(text.left - star.right)];
   }), [1, 6]);
   await tipRow.evaluate(node => { node.style.width = ''; });
-  await page.clock.runFor(48);
+  await afterTipLayout();
   const first = await tip.textContent();
   const tipIndex = downloadTips.findIndex(pair => pair[0] + '…' === first);
   assert.ok(tipIndex >= 0);
