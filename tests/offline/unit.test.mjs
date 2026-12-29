@@ -153,6 +153,23 @@ test('O05 Legacy local settings migrate once and shared values win across mirror
     else delete globalThis.localStorage;
   });
   const { defaultPreferences, readPreferences, savePreferences, readEarlyStylePreferences } = await import('../../src/preferences.js');
+  const { appearanceFields, readInitialAppearance } = await import('../../src/preferences.js');
+  const { darkAt } = await import('../../src/site/appearance.js');
+  const clock = { appearanceMode:'clock' };
+  for (const [start,end,expected] of [['09:00','17:00',[false,true,true,false,false]],
+    ['19:00','06:00',[false,true,true,false,true]]]) {
+    const fields = appearanceFields({ ...clock, appearanceStart:start, appearanceEnd:end });
+    const at = ([hour,minute], offset) => darkAt(fields, false, new Date(2026,0,5,+hour,+minute + offset));
+    const a = start.split(':'), b = end.split(':');
+    assert.deepEqual([at(a,-1),at(a,0),at(b,-1),at(b,0),at([0,0],0)], expected);
+  }
+  assert.equal(appearanceFields(clock).appearanceMode, 'clock');
+  for (const appearanceStart of [null,'9:00','24:00','03:60','06:00','00:00 ']) {
+    assert.deepEqual(appearanceFields({ ...clock, appearanceStart }), appearanceFields({}));
+  }
+  for (const mode of ['site','system','dark']) for (const system of [true,false]) {
+    assert.equal(darkAt({ appearanceMode:mode }, system), mode === 'dark' || mode === 'system' && system);
+  }
   assert.equal(defaultPreferences.appleBooksFoldPagination, false);
   const migrated = { ...defaultPreferences, readingScope: 'chapter', readingMode: 'override', readingScript: 'traditional', hideComments: true, hideSocialIcons: true };
   assert.deepEqual(await readPreferences(), migrated);
@@ -178,6 +195,23 @@ test('O05 Legacy local settings migrate once and shared values win across mirror
   assert.deepEqual(await readPreferences(), defaultPreferences);
   assert.equal(readEarlyStylePreferences().hideComments, false);
   assert.equal(readEarlyStylePreferences().blockAds, false);
+  const saved = { ...defaultPreferences, appearanceMode:'dark', appearanceDepth:'black' };
+  assert.equal(await savePreferences(saved), 'shared');
+  const seed = 'esj-helper-appearance';
+  assert.deepEqual(JSON.parse(local.get(seed)), appearanceFields(saved));
+  globalThis.GM.getValue = () => { throw Error('temporary'); };
+  assert.equal((await readPreferences()).appearanceDepth, 'black');
+  globalThis.GM.setValue = globalThis.GM.getValue;
+  assert.equal(await savePreferences(defaultPreferences), 'temporary');
+  assert.equal((await readPreferences()).appearanceMode, 'system');
+  assert.deepEqual(readInitialAppearance(), appearanceFields(saved));
+  delete globalThis.GM;
+  globalThis.GM_getValue = () => JSON.stringify({ appearanceMode:'site' });
+  globalThis.GM_setValue = () => {};
+  t.after(() => { delete globalThis.GM_getValue; delete globalThis.GM_setValue; });
+  const sync = await import('../../src/preferences.js?sync');
+  assert.equal(sync.readInitialAppearance().appearanceMode, 'site');
+  assert.equal((await sync.readPreferences()).appearanceMode, 'site');
 });
 
 test('O55 Image body limits fall back once to serial validated byte ranges', async t => {

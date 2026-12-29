@@ -1,7 +1,7 @@
 import { setExpanded } from './dialog-view.js';
 import { switchDebug } from '../debug/navigation.js';
 import { switchDiagnostics } from '../diagnostic-store.js';
-import { defaultPreferences, downloadConcurrencyTiers, hasSharedPreferenceStorage, readPreferences, savePreferences } from '../preferences.js';
+import { validTimes, defaultPreferences, downloadConcurrencyTiers, hasSharedPreferenceStorage, readPreferences, savePreferences } from '../preferences.js';
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
 import { SCRIPT_VERSION } from '../updates.js';
 import { translations } from './messages.js';
@@ -32,6 +32,20 @@ export function confirmSettings(dialog, action) {
 }
 
 const labels = {
+  appearance: ['外觀', '外观'],
+  lookHint: ['設定網站配色與切換時間', '设置网站配色与切换时间'],
+  theme: ['主題', '主题'],
+  site: ['沿用網站', '沿用网站'],
+  system: ['跟隨系統', '跟随系统'],
+  clock: ['固定時間', '固定时间'],
+  dark: ['固定暗色', '固定暗色'],
+  depth: ['暗色深度', '暗色深度'],
+  gray: ['柔灰', '柔灰'],
+  standard: ['標準', '标准'],
+  black: ['深黑', '深黑'],
+  darkStart: ['暗色開始', '暗色开始'],
+  darkEnd: ['暗色結束', '暗色结束'],
+  clockInvalid: ['請選擇不同的起止時間。', '请选择不同的起止时间。'],
   exportHint: ['設定匯出時的簡繁轉換', '设置导出时的简繁转换'],
   readingHint: ['設定閱讀時的簡繁轉換', '设置阅读时的简繁转换'],
   appleBooks: ['Apple Books 相容', 'Apple Books 兼容'],
@@ -106,6 +120,14 @@ function modeOptions(name, modes = ['default', 'auto', 'override']) {
     <input name="${name}" type="radio" value="${mode}" ${index === 0 ? 'checked' : ''}>
     <span data-label="${mode}Mode"></span>
   </label>`).join('');
+}
+
+function appearanceRow(name, title, options) {
+  const attrs = `name="${name}" class="form-control"`;
+  const control = options
+    ? `<select ${attrs}>${options.map(key => `<option value="${key}" data-label="${key}"></option>`).join('')}</select>`
+    : `<input type="time" ${attrs} required>`;
+  return `<label class="esj-setting-row"><span data-label="${title}"></span>${control}</label>`;
 }
 
 function concurrencyOptions(name) {
@@ -198,6 +220,16 @@ export function mountSettingsControls(container, updates) {
       <div class="card-body">
         <form id="esj-reading-preferences">
           <fieldset data-preference-fields disabled>
+            <div class="esj-embed-options">
+              ${fold('appearance', 'appearance', 'lookHint')}
+                <div class="esj-setting-options">
+                  ${appearanceRow('appearanceMode', 'theme', ['site','system','clock','dark'])}
+                  ${appearanceRow('appearanceDepth', 'depth', ['gray','standard','black'])}
+                  ${appearanceRow('appearanceStart', 'darkStart')}
+                  ${appearanceRow('appearanceEnd', 'darkEnd')}
+                </div>
+              </div></div>
+            </div>
             <div class="esj-embed-options">
               ${fold('blocking', 'blockingSettings', 'blockingHint', false)}
                 <div class="esj-setting-options">
@@ -293,6 +325,24 @@ export function mountSettingsControls(container, updates) {
   const { embedSynopsis, embedContents, appleBooksToc, appleBooksFoldPagination, randomSuffix, fontMode, exportMode, script, engine, idioms } = form.elements;
   const readingForm = container.querySelector('#esj-reading-preferences');
   const { hideComments, hideSocialIcons, blockAds, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
+  const { appearanceMode, appearanceDepth, appearanceStart, appearanceEnd } = readingForm.elements;
+  let times = defaultPreferences;
+  for (const field of [appearanceStart, appearanceEnd]) {
+    if (typeof field.showPicker !== 'function') continue;
+    function openPicker(event) {
+      if (event.defaultPrevented || !event.isTrusted ||
+          (event.pointerType !== 'touch' && event.clientX < field.getBoundingClientRect().right - 44)) return;
+      try {
+        field.showPicker();
+        field.toggleAttribute('data-picker', true);
+        event.preventDefault();
+      } catch {
+        field.removeAttribute('data-picker');
+        field.removeEventListener('click', openPicker);
+      }
+    }
+    field.addEventListener('click', openPicker);
+  }
   const networkForm = container.querySelector('#esj-network-preferences');
   const { chapterConcurrency, imageConcurrency } = networkForm.elements;
   const preferenceFields = container.querySelectorAll('[data-preference-fields]');
@@ -328,7 +378,10 @@ export function mountSettingsControls(container, updates) {
 
   function refreshOptions() {
     form.querySelector('[data-mode]').textContent = labels[exportMode.value + 'Mode'][languageIndex];
-    readingForm.querySelector('[data-mode]').textContent = labels[readingScope.value + 'Mode'][languageIndex];
+    readingForm.querySelector('[aria-controls=esj-appearance-panel] [data-mode]').textContent = labels[appearanceMode.value][languageIndex];
+    appearanceDepth.parentElement.hidden = appearanceMode.value === 'site';
+    appearanceStart.parentElement.hidden = appearanceEnd.parentElement.hidden = appearanceMode.value !== 'clock';
+    readingForm.querySelector('[aria-controls=esj-reading-panel] [data-mode]').textContent = labels[readingScope.value + 'Mode'][languageIndex];
     const original = script.value === 'original';
     options.hidden = options.disabled = exportMode.value === 'default';
     engine.disabled = original;
@@ -359,6 +412,17 @@ export function mountSettingsControls(container, updates) {
   }
 
   function saveForm(event) {
+    if (event.target === appearanceStart || event.target === appearanceEnd) {
+      if (!validTimes(appearanceStart.value, appearanceEnd.value)) {
+        event.target.setCustomValidity(labels.clockInvalid[languageIndex]);
+        event.target.reportValidity();
+        event.target.setCustomValidity('');
+        appearanceStart.value = times.appearanceStart;
+        appearanceEnd.value = times.appearanceEnd;
+        return;
+      }
+      times = { appearanceStart:appearanceStart.value, appearanceEnd:appearanceEnd.value };
+    }
     saveStatus.textContent = '';
     saveStatus = event.currentTarget.querySelector('[data-save-status]');
     void persistPreferences({
@@ -372,6 +436,10 @@ export function mountSettingsControls(container, updates) {
       script: script.value,
       engine: engine.value,
       idioms: idioms.checked,
+      appearanceMode: appearanceMode.value,
+      appearanceDepth: appearanceDepth.value,
+      appearanceStart: times.appearanceStart,
+      appearanceEnd: times.appearanceEnd,
       hideComments: hideComments.checked,
       hideSocialIcons: hideSocialIcons.checked,
       blockAds: blockAds.checked,
@@ -415,6 +483,11 @@ export function mountSettingsControls(container, updates) {
     script.value = preferences.script;
     engine.value = preferences.engine;
     idioms.checked = preferences.idioms;
+    times = preferences;
+    appearanceMode.value = preferences.appearanceMode;
+    appearanceDepth.value = preferences.appearanceDepth;
+    appearanceStart.value = preferences.appearanceStart;
+    appearanceEnd.value = preferences.appearanceEnd;
     hideComments.checked = preferences.hideComments;
     hideSocialIcons.checked = preferences.hideSocialIcons;
     blockAds.checked = preferences.blockAds;

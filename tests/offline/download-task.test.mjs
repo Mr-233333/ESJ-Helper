@@ -552,7 +552,8 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   const colors = () => track.evaluate(el => [el, el.firstElementChild].map(n => getComputedStyle(n).backgroundColor));
   assert.deepEqual(await colors(), ['rgb(232, 235, 232)', 'rgb(79, 117, 93)']);
   await page.emulateMedia({ colorScheme: 'dark' });
-  assert.deepEqual(await colors(), ['rgb(65, 77, 70)', 'rgb(152, 198, 169)']);
+  await page.waitForSelector('html[data-esj-dark=standard]');
+  assert.deepEqual(await colors(), ['rgb(66, 83, 74)', 'rgb(157, 204, 172)']);
   await page.emulateMedia({ colorScheme: 'light' });
   const options = exportField(page, '.esj-options');
   const engine = exportField(page, '.esj-engine-motion');
@@ -603,9 +604,13 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   await page.clock.runFor(128);
   assert.notEqual(await capsule.getAttribute('style'), hiddenStyle);
   assert.deepEqual(await page.evaluate(() => wake.calls), ['screen', 'screen']);
+  // The frame sweep seeks Web Animations manually. Keep its CPU time out of
+  // the two-second wake retry and the export's elapsed-time assertions.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 100)));
   await page.evaluate(() => wake.current.release());
   const normal = await sampleTipTurns(tipRow, { distances: [6, 0, .5, 2, 4, 10, 18, null] });
   assertTipTurns(normal);
+  await page.clock.resume();
   await page.setViewportSize({ width: 235, height: 840 });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const narrow = await sampleTipTurns(tipRow, { interrupt: true });

@@ -1,3 +1,4 @@
+import { mountAppearance } from './site/appearance.js';
 import { mountSettingsFooter } from './ui/settings.js';
 import { mountSettingsPage, mountSettingsPageStyles, prepareSettingsRoute } from './ui/settings-page.js';
 import { mountSettingsNavigation, mountSettingsNavigationStyles } from './ui/settings-navigation.js';
@@ -12,12 +13,12 @@ import { mountEarlyStyles, mountLegacyCommunityWrappers } from './site/early-sty
 import { watchMountTargets, whenDocumentNode, whenSiteReady } from './site/startup.js';
 import { mountUiTypography } from './ui/typography.js';
 
-function start(finishSettingsRoute) {
+function start(finishSettingsRoute, refreshAppearance) {
   if (!mountUiTypography()) {
     finishSettingsRoute?.();
     return;
   }
-  const initialPreferences = mountEarlyStyles();
+  const initialPreferences = mountEarlyStyles(refreshAppearance);
   mountSettingsPageStyles();
   mountSettingsNavigationStyles();
   const updates = createUpdateChecker();
@@ -28,7 +29,7 @@ function start(finishSettingsRoute) {
   let gearPanel;
   let gearToggle;
   let gear;
-  let languageControls;
+  let languageControls, colorControls;
   let readingScope = 'default';
   let downloadActions;
   const reading = mountOnlineReading(pageTitle, scope => {
@@ -40,7 +41,8 @@ function start(finishSettingsRoute) {
     if (!gearPanel || !gearToggle) return;
     gear = mountSettingsFooter(updates, gearPanel, gearToggle);
     gear.setReadingScope(readingScope);
-    if (languageControls) gear.attachReadingHint(languageControls);
+    if (languageControls) gear.attachLanguage(languageControls);
+    if (colorControls) gear.attachColor(colorControls);
   }
 
   function watchGear(customizer) {
@@ -53,10 +55,14 @@ function start(finishSettingsRoute) {
         gearToggle = toggle;
         mountGear();
       }],
+      ['.customizer-body .customizer-color-switch', group => {
+        colorControls = group;
+        gear?.attachColor(group);
+      }],
       ['.customizer-body .customizer-text-switch > .trans[data-encode]', option => {
         languageControls = option.parentElement;
         connectSiteLanguage(languageControls);
-        gear?.attachReadingHint(languageControls);
+        gear?.attachLanguage(languageControls);
       }]
     ]);
   }
@@ -111,13 +117,17 @@ function start(finishSettingsRoute) {
 
 // Some userscript managers ignore @noframes.
 if (window.self === window.top) {
-  const finishSettingsRoute = prepareSettingsRoute();
-  whenDocumentNode(() => document.head, () => {
-    try {
-      start(finishSettingsRoute);
-    } catch (error) {
-      finishSettingsRoute?.();
-      throw error;
-    }
+  whenDocumentNode(() => document.documentElement, root => {
+    if (document.getElementById('esj-appearance')) return;
+    const refreshAppearance = mountAppearance(root);
+    const finishSettingsRoute = prepareSettingsRoute();
+    whenDocumentNode(() => document.head, () => {
+      try {
+        start(finishSettingsRoute, refreshAppearance);
+      } catch (error) {
+        finishSettingsRoute?.();
+        throw error;
+      }
+    });
   });
 }

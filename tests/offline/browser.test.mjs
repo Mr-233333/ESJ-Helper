@@ -676,6 +676,12 @@ test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and e
   for (const href of new Set(playOrder.map(point => point[2]))) {
     assert.equal(new Set(playOrder.filter(point => point[2] === href).map(point => point[1])).size, 1);
   }
+  await page.emulateMedia({ colorScheme:'dark' });
+  await page.waitForSelector('html[data-esj-managed]');
+  const dark = openEpub(await download(page, 'epub'));
+  for (const id of ['synopsis','contents','chapter1','chapter2','chapter3','chapter4']) {
+    assert.equal(dark.xml(id + '.xhtml'), epub.xml(id + '.xhtml'));
+  }
   await checkRichExport(t);
 });
 
@@ -1275,7 +1281,129 @@ test('O21 Settings save through reload, and reset can be canceled or confirmed',
   assert.equal(await contents.isChecked(), true);
 });
 
+async function appearanceReplay(t) {
+  const html = (await fixture('detail'))
+    .replace('<head>', `<head><script>
+      queueMicrotask(() => { window.beforeBody = [!!document.body, getComputedStyle(document.documentElement).backgroundColor]; });
+      </script><style>body,.offcanvas-wrapper{background:white!important}
+      #integration p{color:#777} #integration p:hover,#integration p.active{background:#fffcec}
+      .fr-toolbar{background:white} .btn-primary{color:white;background:blue}</style>`)
+    .replace('<div class="customizer-text-switch">', `<h4 class="customizer-title">色彩</h4>
+      <div class="customizer-color-switch" aria-disabled="false"><a href="#choice">選色</a></div>
+      <h4 class="customizer-title">語言</h4><div class="customizer-text-switch">`)
+    .replace('<section id="book">', `<section id="book">
+      <div class="alert-danger"><a class="btn-primary btn-send">發送</a><a class="btn-primary btn-modify">修改</a>
+      <button class="btn-danger" disabled>停用</button><input type="submit" class="btn-success"></div>
+      <div class="fr-box"><div class="fr-toolbar"><div class="fr-color-set"><span style="background:#9365b8">色</span></div></div>
+      <div class="fr-element" contenteditable><b style="color:#fba026">編輯</b></div></div>`)
+    .replace('<div id="chapterList">', `<div id="integration"><div id="chapterList">
+      <details open><summary><strong><span style="color:#00a885;font-size:18px">作者</span></strong></summary>
+      <p class="non" style="background:#553982;color:white">說明</p><hr style="background:linear-gradient(red,blue)">
+      <a href="#test"><p>章節</p></a><a href="/forum/9001/101.html">第一章</a><p class="active">已選</p></details></div></div><div>`);
+  const { page } = await checkout(t, { candidate:true, duplicate:true, clock:true, hasTouch:true,
+    init: () => {
+      localStorage.setItem('esj-helper-appearance', JSON.stringify({ appearanceMode:'dark', appearanceDepth:'gray',
+        appearanceStart:'19:00', appearanceEnd:'06:00' }));
+      window.pref = new Promise(resolve => { window.confirmTheme = resolve; });
+      window.GM = { getValue:key => key === 'esj-helper-preferences' ? window.pref : null, setValue() {} };
+      window.GM_getValue = () => '{"appearanceMode":"site"}';
+      window.GM_setValue = () => {};
+    },
+    async respond(route,url) {
+      if (url.pathname !== bookPath) return;
+      await route.fulfill({ contentType:'text/html;charset=utf-8', body:html });
+      return true;
+    }
+  });
+  await page.goto(origin + bookPath);
+  const css = (selector, key = 'color') => page.locator(selector).first().evaluate((el,k) => getComputedStyle(el)[k], key);
+  const bg = selector => css(selector, 'backgroundColor');
+  const colors = page.locator('.customizer-color-switch');
+  const rich = () => page.locator('#chapterList').innerHTML();
+  const original = await rich();
+  assert.deepEqual(await page.evaluate(() => beforeBody), [false,'rgb(54, 57, 60)']);
+  assert.equal(await page.locator('#esj-appearance').count(), 1);
+  await page.clock.fastForward(31 * 60000);
+  assert.equal(await bg('body'), 'rgb(54, 57, 60)');
+  assert.equal(await colors.getAttribute('aria-disabled'), 'true');
+  assert.match(await page.locator('.esj-managed-note').evaluate(el => el.shadowRoot.textContent), /已由外觀選項接管/);
+  assert.equal(await colors.locator('a').evaluate(a => { a.focus(); return a.matches(':focus'); }), false);
+  await page.evaluate(() => confirmTheme(JSON.stringify({ appearanceMode:'dark', appearanceDepth:'standard' })));
+  await page.waitForSelector('html[data-esj-dark=standard]');
+  assert.equal(await bg('.offcanvas-wrapper'), 'rgb(24, 26, 27)');
+  assert.equal(await bg('.fr-toolbar'), 'rgb(36, 39, 40)');
+  assert.equal(await css('.fr-element b'), 'rgb(251, 160, 38)');
+  assert.equal(await bg('.fr-color-set span'), 'rgb(147, 101, 184)');
+  assert.equal(await css('.btn-danger:disabled'), 'rgb(178, 188, 197)');
+  assert.equal(await css('.book-detail .btn-danger'), 'rgb(255, 175, 185)');
+  for (const key of ['.btn-send','.btn-modify']) assert.equal(await css(key), 'rgb(136, 204, 235)');
+  assert.equal(await css('input[type=submit]'), 'rgb(159, 220, 189)');
+  assert.equal(await bg('#esj-download-trigger'), 'rgb(79, 117, 93)');
+  assert.equal(await bg('#chapterList .active'), 'rgb(36, 72, 90)');
+  await page.locator('#chapterList a p').hover();
+  assert.equal(await bg('#chapterList a p'), 'rgb(45, 53, 59)');
+  const set = async (appearanceMode, appearanceDepth = 'black') => {
+    await page.evaluate(p => {
+      window.pref = JSON.stringify(p);
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, { appearanceMode, appearanceDepth });
+    await page.waitForSelector(appearanceMode === 'site' ? 'html:not([data-esj-managed])' : 'html[data-esj-dark=' + appearanceDepth + ']');
+  };
+  for (const [mode,depth] of [['dark','gray'],['dark','standard'],['dark','black'],['site']]) {
+    await set(mode,depth);
+    const expected = { gray:'rgb(54, 57, 60)', standard:'rgb(24, 26, 27)', black:'rgb(7, 8, 9)' };
+    if (depth) assert.equal(await bg('body'), expected[depth]);
+    assert.equal(await css('summary span'), 'rgb(0, 168, 133)');
+    assert.equal(await css('summary span','fontSize'), '18px');
+    assert.equal(await bg('p.non'), 'rgb(85, 57, 130)');
+    assert.match(await css('#chapterList hr','backgroundImage'), /linear-gradient/);
+    assert.equal(await rich(), original);
+  }
+  assert.equal(await colors.getAttribute('aria-disabled'), 'false');
+  assert.equal(await bg('body'), 'rgb(255, 255, 255)');
+  // Cross a minute boundary without waiting for real time. A hidden tab
+  // reconciles with local wall time when it becomes visible again.
+  await page.clock.setSystemTime(new Date(await page.evaluate(() => +new Date(2026,0,1,18,59,50))));
+  await page.evaluate(() => {
+    window.pref = JSON.stringify({ appearanceMode:'clock' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(await page.locator('html').getAttribute('data-esj-dark'), null);
+  await page.clock.fastForward(11000);
+  assert.equal(await page.locator('html').getAttribute('data-esj-dark'), 'standard');
+  const hide = value => page.evaluate(value => {
+    Object.defineProperty(document,'hidden',{ configurable:true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, value);
+  await hide(true);
+  await page.clock.fastForward(11 * 3600000);
+  assert.equal(await page.locator('html').getAttribute('data-esj-dark'), 'standard');
+  await hide(false);
+  await page.waitForSelector('html:not([data-esj-dark])');
+  await set('site');
+  const setID = (selector, id) => page.locator(selector).evaluate((el,id) => { el.id = id; }, id);
+  await setID('header.navbar','mycolor-1');
+  await page.waitForSelector('html[data-esj-dark=standard]');
+  await setID('.offcanvas-wrapper','mycolor-0');
+  await page.waitForSelector('html:not([data-esj-dark])');
+  await setID('.offcanvas-wrapper','mycolor-6');
+  await page.waitForSelector('html[data-esj-dark=standard]');
+  assert.equal(await bg('body'), 'rgb(255, 255, 255)');
+  assert.equal(await colors.getAttribute('aria-disabled'), 'false');
+  await page.emulateMedia({ colorScheme:'dark' });
+  assert.equal(await bg('body'), 'rgb(255, 255, 255)');
+  await page.locator('#chapterList a[href="#test"]').tap();
+  assert.match(page.url(), /#test$/);
+  await showExport(page);
+  assert.equal(await bg('#esj-download-dialog'), 'rgb(36, 39, 40)');
+  await set('dark');
+  assert.equal(await bg('#esj-download-dialog'), 'rgb(17, 20, 23)');
+  assert.equal(await bg('#esj-download-panel .esj-epub'), 'rgb(60, 102, 77)');
+  assert.equal(await page.locator('.offcanvas-wrapper').getAttribute('id'), 'mycolor-6');
+}
+
 test('O22 Double initialization mounts one set of controls and the settings route restores page content', async t => {
+  await appearanceReplay(t);
   const { page } = await checkout(t, { candidate: true, duplicate: true });
   await page.goto(origin + bookPath + settingsHash);
   await profile(page).waitFor();

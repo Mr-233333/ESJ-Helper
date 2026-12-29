@@ -21,13 +21,11 @@ export function mountSettingsFooter(updates, panel, toggle) {
         max-height: calc(100dvh - 85px);
         overflow-y: auto;
       }
-      .esj-helper-customizer .esj-customizer-reading-hint {
-        margin: -8px 0 12px;
-        color: #c2cdd8;
-        font-size: 13px;
-        line-height: 1.5;
+      .esj-helper-customizer .esj-managed-note {
+        font-size:12px; font-weight:400; opacity:.8; white-space:normal;
       }
-      .esj-helper-customizer .esj-customizer-reading-hint[hidden] { display: none; }
+      .esj-helper-customizer [data-esj-locked] { opacity:.42; filter:grayscale(1); }
+      .esj-helper-customizer [data-esj-locked] a { pointer-events:none; }
       .customizer-toggle > .esj-helper-update-dot:not([hidden]) {
         position: absolute;
         top: 8px;
@@ -44,13 +42,53 @@ export function mountSettingsFooter(updates, panel, toggle) {
   document.head.appendChild(panelStyle);
   panel.classList.add('esj-helper-customizer');
 
-  const readingHint = document.createElement('p');
-  readingHint.className = 'esj-customizer-reading-hint';
-  readingHint.hidden = true;
-  const readingHintText = document.createElement('span');
-  // Shadow DOM shields selectors, but text still inherits the host's font.
-  readingHintText.style.fontFamily = uiFontFamily;
-  readingHint.attachShadow({ mode: 'open' }).append(readingHintText);
+  function lockGroup(messages) {
+    const note = document.createElement('span');
+    note.className = 'esj-managed-note';
+    const text = document.createElement('span');
+    text.style.fontFamily = uiFontFamily;
+    note.attachShadow({ mode:'open' }).append(text);
+    let group, previous, locked = false;
+
+    function update() {
+      if (!group) return;
+      if (locked && !previous) {
+        previous = { inert:group.hasAttribute('inert'), aria:group.getAttribute('aria-disabled') };
+        group.setAttribute('inert', '');
+        group.setAttribute('aria-disabled', 'true');
+        group.setAttribute('data-esj-locked', '');
+        const heading = group.previousElementSibling;
+        if (heading?.matches('.customizer-title')) heading.append(note);
+      } else if (!locked && previous) {
+        group.toggleAttribute('inert', previous.inert);
+        if (previous.aria === null) group.removeAttribute('aria-disabled');
+        else group.setAttribute('aria-disabled', previous.aria);
+        group.removeAttribute('data-esj-locked');
+        note.remove();
+        previous = undefined;
+      }
+    }
+    return {
+      attach(node) {
+        group = node;
+        // Older engines without inert still need keyboard and pointer protection.
+        group.addEventListener('click', event => {
+          if (locked && event.isTrusted) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        }, true);
+        update();
+      },
+      set(value) { locked = value; update(); },
+      translate(simple) { text.textContent = messages[Number(simple)]; },
+    };
+  }
+  const language = lockGroup([' (已由簡繁轉換選項接管)', ' (已由简繁转换选项接管)']);
+  const color = lockGroup([' (已由外觀選項接管)', ' (已由外观选项接管)']);
+  const syncColor = () => color.set(document.documentElement.hasAttribute('data-esj-managed'));
+  new MutationObserver(syncColor).observe(document.documentElement, { attributes:true, attributeFilter:['data-esj-managed'] });
+  syncColor();
 
   const footer = document.createElement('div');
   footer.id = 'esj-helper-settings';
@@ -118,9 +156,10 @@ export function mountSettingsFooter(updates, panel, toggle) {
   function refresh() {
     const lang = readInterfaceLanguage();
     const simplified = lang === 'zh-Hans';
-    footer.lang = readingHint.lang = lang;
+    footer.lang = lang;
     moreSettings.textContent = translations.moreSettings[Number(simplified)];
-    readingHintText.textContent = simplified ? '简繁转换已由插件接管' : '簡繁轉換已由外掛接管';
+    language.translate(simplified);
+    color.translate(simplified);
     refreshUpdateIndicators();
     if (renderResult) resultText.textContent = renderResult(simplified);
     updateLink.href = updatePageUrl(simplified);
@@ -155,12 +194,9 @@ export function mountSettingsFooter(updates, panel, toggle) {
   document.addEventListener('visibilitychange', updates.autoCheckUpdate);
   updates.autoCheckUpdate();
   return {
-    attachReadingHint(languageSwitch) {
-      languageSwitch.after(readingHint);
-    },
-    setReadingScope(scope) {
-      readingHint.hidden = scope === 'default';
-    },
+    attachLanguage: language.attach,
+    attachColor: color.attach,
+    setReadingScope(scope) { language.set(scope === 'site'); },
     finishLayout() {
       if (footer.nextElementSibling) panel.append(footer);
     }

@@ -7,37 +7,36 @@ export function debugOverlay(controller, total, text) {
   host.id = 'esj-debug-overlay';
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
-    dialog { --green:#4f755d; --veil:255,255,255; --ink:#202a25;
+    dialog { color-scheme:var(--esj-scheme);
       border:0; padding:0; margin:0; inset:0; width:100%; max-width:none; height:100%; height:100dvh;
-      max-height:none; box-sizing:border-box; position:fixed; overflow:hidden; color:var(--ink);
+      max-height:none; box-sizing:border-box; position:fixed; overflow:hidden; color:var(--esj-ink,#202a25);
       font:15px/1.4 ${uiFontFamily}; touch-action:none; user-select:none; overscroll-behavior:none;
-      background:linear-gradient(rgba(var(--veil),.26),rgba(var(--veil),.5) 49%,rgba(var(--veil),.96) 72%,rgb(var(--veil))); }
+      background:linear-gradient(rgba(var(--esj-veil),.26),rgba(var(--esj-veil),.5) 49%,rgba(var(--esj-veil),.96) 72%,rgb(var(--esj-veil))); }
     dialog[open] { display:grid; justify-items:center; grid-template-rows:64px 1fr auto; align-items:center; }
     dialog::backdrop { background:transparent; }
     header,footer,section,nav { display:flex; align-items:center; justify-content:center; }
-    header { gap:10px; padding:5px 12px; border-radius:16px; background:rgba(var(--veil),.8); }
-    header::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--green); animation:pulse 2s ease-in-out infinite; }
+    header { gap:10px; padding:5px 12px; border-radius:16px; background:rgba(var(--esj-veil),.8); }
+    header::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--esj-accent); animation:pulse 2s ease-in-out infinite; }
     @keyframes pulse { 50% { box-shadow:0 0 0 5px rgba(116,169,133,.21); } }
     dialog[data-idle] header::before { animation:none; }
     main { grid-row:3; width:min(100%,360px); padding-bottom:max(16px,env(safe-area-inset-bottom)); }
     section { gap:16px; font-variant-numeric:tabular-nums; }
     aside { position:relative; width:60px; height:60px; display:grid; place-items:center; font-size:17px; }
-    aside svg { position:absolute; inset:0; color:var(--green); transform:rotate(-90deg); }
+    aside svg { position:absolute; inset:0; color:var(--esj-accent); transform:rotate(-90deg); }
     small,footer { opacity:.76; display:block; font-size:13px; margin-top:6px; }
     footer { display:flex; gap:7px; margin-top:24px; }
     nav { position:relative; height:46px; margin-top:20px; }
     button { position:absolute; width:min(43%,148px); height:100%; border:1px solid; border-radius:12px;
-      background:rgba(var(--veil),.78); color:var(--green); font:inherit; cursor:pointer;
+      background:rgba(var(--esj-veil),.78); color:var(--esj-accent); font:inherit; cursor:pointer;
       transition:transform 280ms ease,opacity 180ms ease; }
     #debug-state:focus { outline:none; }
-    button:focus-visible { outline:2px solid var(--green); outline-offset:3px; }
+    button:focus-visible { outline:2px solid var(--esj-accent); outline-offset:3px; }
     button:disabled { cursor:default; }
     button span { transition:opacity 120ms ease; }
     [data-pause] { z-index:1; }
-    [data-stop] { color:var(--esj-danger,#dc3545); opacity:0; pointer-events:none; }
+    [data-stop] { color:var(--esj-danger); opacity:0; pointer-events:none; }
     [data-idle] [data-pause] { transform:translateX(calc(-50% - 6px)); }
     [data-idle] [data-stop] { transform:translateX(calc(50% + 6px)); opacity:1; transition-delay:60ms; pointer-events:auto; }
-    @media (prefers-color-scheme:dark) { dialog { --veil:0,0,0; --green:#98c6a9; --ink:#f3f7f4; } }
     @media (max-height:480px) {
       dialog[open] { grid-template-rows:38px 1fr auto; }
       main { padding-bottom:6px; } aside { width:46px; height:46px; font-size:14px; }

@@ -52,13 +52,13 @@ export function createDialogView(actions) {
       dialog {
         position: fixed; inset: 0; width: min(420px, calc(100% - 28px));
         max-height: calc(100% - 28px); max-height: calc(100dvh - 28px);
-        margin: auto; padding: clamp(16px, 5vw, 24px); border: 1px solid #e3e3e3; border-radius: 16px;
-        background: #fff; color: #242424; font: inherit; font-family: ${uiFontFamily};
-        line-height: 1.45; color-scheme: light;
+        margin: auto; padding: clamp(16px, 5vw, 24px); border: 1px solid var(--esj-line,#e3e3e3); border-radius: 16px;
+        background: var(--esj-panel); color: var(--esj-ink,#242424); font: inherit; font-family: ${uiFontFamily};
+        line-height: 1.45; color-scheme: var(--esj-scheme);
         box-shadow: 0 16px 48px rgb(0 0 0 / 16%); overflow: auto; overscroll-behavior: contain;
       }
-      dialog::backdrop { background: rgb(0 0 0 / 30%); }
-      :focus-visible { outline: 2px solid #4f755d; outline-offset: 2px; }
+      dialog::backdrop { background: var(--esj-backdrop); }
+      :focus-visible { outline: 2px solid var(--esj-accent); outline-offset: 2px; }
       header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
       h2 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 650; }
       #esj-dialog-title:focus { outline: none; }
@@ -72,8 +72,8 @@ export function createDialogView(actions) {
       }
       .esj-close {
         position: relative; display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 36px;
-        padding: 0; border: 1px solid #d6d6d6; border-radius: 9px;
-        background: #fff; color: #46564c; cursor: pointer;
+        padding: 0; border: 1px solid var(--esj-line,#d6d6d6); border-radius: 9px;
+        background: var(--esj-control); color: var(--esj-ink,#46564c); cursor: pointer;
       }
       .esj-close::before { content: ""; position: absolute; inset: -5px -4px; }
       .esj-close-icon { position: relative; width: 16px; height: 16px; }
@@ -84,20 +84,20 @@ export function createDialogView(actions) {
       .esj-close-icon::before { transform: rotate(45deg); }
       .esj-close-icon::after { transform: rotate(-45deg); }
       @media (hover: hover) {
-        .esj-close:hover:not(:disabled) { background: #f4f4f4; }
+        .esj-close:hover:not(:disabled) { background: var(--esj-hover,#f4f4f4); }
       }
-      .esj-close:active:not(:disabled) { background: #e8eee9; }
-      .esj-meta { display: grid; gap: 8px; margin: 0 0 16px; padding: 12px 0; border-block: 1px solid #e8e8e8; }
+      .esj-close:active:not(:disabled) { background: var(--esj-hover,#e8eee9); }
+      .esj-meta { display: grid; gap: 8px; margin: 0 0 16px; padding: 12px 0; border-block: 1px solid var(--esj-line,#e8e8e8); }
       .esj-meta-row { display: grid; grid-template-columns: 3em minmax(0, 1fr); gap: 12px; align-items: center; }
-      .esj-meta-row label { color: #5b5b5b; font-size: 14px; }
+      .esj-meta-row label { color: var(--esj-secondary,#5b5b5b); font-size: 14px; }
       fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
       .esj-section + .esj-section { margin-top: 16px; }
       .esj-label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 650; }
       .esj-range { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; }
-      .esj-separator { color: #5b5b5b; font-size: 14px; }
+      .esj-separator { color: var(--esj-secondary,#5b5b5b); font-size: 14px; }
       input, select {
         width: 100%; min-width: 0; height: 42px; margin: 0; padding: 0 10px;
-        border: 1px solid #d6d6d6; border-radius: 9px; background: #fff; color: #242424; font-size: 16px;
+        border: 1px solid var(--esj-line,#d6d6d6); border-radius: 9px; background: var(--esj-control); color: var(--esj-ink,#242424); font-size: 16px;
       }
       #esj-export-script[data-inset-arrow] {
         appearance: none; padding-right: 34px; text-overflow: ellipsis;
@@ -107,38 +107,38 @@ export function createDialogView(actions) {
         background-size: 5px 6px; background-repeat: no-repeat;
       }
       [hidden] { display: none !important; }
-      .esj-engine { margin-top: 10px; padding: 6px 12px; border: 1px solid #e8e8e8; border-radius: 9px; }
+      .esj-engine { margin-top: 10px; padding: 6px 12px; border: 1px solid var(--esj-line,#e8e8e8); border-radius: 9px; }
       .esj-choice, .esj-idioms { display: flex; align-items: center; gap: 9px; min-height: 34px; font-size: 14px; }
-      .esj-choice input { width: 16px; height: 16px; accent-color: #4f755d; }
-      .esj-choice input:disabled + span { color: #767676; }
-      .esj-idioms { justify-content: space-between; border-top: 1px solid #e8e8e8; margin-top: 5px; padding: 7px 0 1px; }
+      .esj-choice input { width: 16px; height: 16px; accent-color: var(--esj-accent); }
+      .esj-choice input:disabled + span { color: var(--esj-secondary,#767676); }
+      .esj-idioms { justify-content: space-between; border-top: 1px solid var(--esj-line,#e8e8e8); margin-top: 5px; padding: 7px 0 1px; }
       .esj-switch { position: relative; flex: 0 0 36px; height: 22px; }
       .esj-switch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-      .esj-switch-track { display: block; height: 100%; padding: 2px; border-radius: 11px; background: #767676; }
+      .esj-switch-track { display: block; height: 100%; padding: 2px; border-radius: 11px; background: var(--esj-secondary,#767676); }
       .esj-switch-track::before {
         display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff; content: "";
       }
-      .esj-switch input:focus-visible + .esj-switch-track { outline: 2px solid #4f755d; outline-offset: 2px; }
-      .esj-switch input:checked + .esj-switch-track { background: #4f755d; }
+      .esj-switch input:focus-visible + .esj-switch-track { outline: 2px solid var(--esj-accent); outline-offset: 2px; }
+      .esj-switch input:checked + .esj-switch-track { background: var(--esj-accent); }
       .esj-switch input:checked + .esj-switch-track::before { transform: translateX(14px); }
       .esj-hint, .esj-preview, .esj-status, .esj-elapsed {
-        margin: 6px 0 0; color: #5b5b5b; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+        margin: 6px 0 0; color: var(--esj-secondary,#5b5b5b); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
       }
       .esj-preview { margin-top: 2px; }
       .esj-preview:empty, .esj-status:empty { display: none; }
       .esj-password, .esj-details { font-size: 14px; overflow-wrap: anywhere; }
-      .esj-password small { display:block; color:#677580; }
+      .esj-password small { display:block; color:var(--esj-secondary,#677580); }
       .esj-password-actions { margin:5px 0 8px; }
       .esj-unlock { display:grid; margin:5px 0; }
       .esj-unlock > * { grid-area:1/1; min-width:0; }
       .esj-unlock a {
         display:flex; align-items:center; justify-content:center; gap:6px; height:42px;
-        color:#395d45; background:#edf5ef; border:1px solid #81a48b; border-radius:9px; text-decoration:none;
+        color:var(--esj-ink-action,#395d45); background:var(--esj-action-bg,#edf5ef); border:1px solid var(--esj-line,#81a48b); border-radius:9px; text-decoration:none;
       }
       .esj-password:not([data-manual]) a, .esj-password[data-manual] .esj-unlock > div {
         opacity:0; visibility:hidden; pointer-events:none;
       }
-      .esj-password input[aria-invalid=true] { border-color:#b53a3a; outline-color:#b53a3a; background:#fff6f6; }
+      .esj-password input[aria-invalid=true] { border-color:var(--esj-danger); outline-color:var(--esj-danger); background:var(--esj-error-bg,#fff6f6); }
       @media (prefers-reduced-motion: no-preference) {
         .esj-unlock > * { transition:opacity 200ms ease, visibility 200ms; }
         .esj-unlock input { transition:border-color 200ms ease, background-color 200ms ease; }
@@ -146,31 +146,32 @@ export function createDialogView(actions) {
       }
       .esj-password .esj-choice input { flex:0 0 16px; }
       .esj-password-actions button { flex:1; }
-      .esj-password button[data-confirm] { background:#4f755d; color:white; border-color:#4f755d; }
-      .esj-password [role=alert] { overflow:hidden; font-size:13px; color:#a43131; }
+      .esj-password button[data-confirm] { background:var(--esj-primary,#4f755d); color:white; border-color:var(--esj-primary,#4f755d); }
+      .esj-password [data-confirm]:hover:not(:disabled) { background:var(--esj-primary-active,#40614d); }
+      .esj-password [role=alert] { overflow:hidden; font-size:13px; color:var(--esj-danger); }
       .esj-outcome { position: relative; display:flex; align-items:baseline; gap:8px; justify-content:space-between; }
-      .esj-outcome[data-result-state] { align-items:center; margin:0 0 14px; color:#465f50; }
+      .esj-outcome[data-result-state] { align-items:center; margin:0 0 14px; color:var(--esj-ink-action,#465f50); }
       .esj-outcome[data-result-state] .esj-status { color:inherit; font-size:16px; font-weight:600; margin:0; flex:1; }
-      .esj-outcome[data-result-state="partial"] { color:#946529; }
+      .esj-outcome[data-result-state="partial"] { color:var(--esj-warning,#946529); }
       .esj-outcome:not([data-result-state]) svg { display:none; }
       .esj-outcome svg { flex:0 0 18px; }
-      .esj-details > div { box-shadow:inset 0 1px #e8e8e8, inset 0 -1px #e8e8e8; }
+      .esj-details > div { box-shadow:inset 0 1px var(--esj-line,#e8e8e8), inset 0 -1px var(--esj-line,#e8e8e8); }
       .esj-details[data-expanded] { margin-bottom:6px; }
-      .esj-size { white-space:nowrap; font-size:13px; color:#677580; }
+      .esj-size { white-space:nowrap; font-size:13px; color:var(--esj-secondary,#677580); }
       .esj-details [data-result] {
         display:grid; grid-template-columns:16px auto minmax(0,1fr); align-items:center;
-        gap:5px 8px; margin:16px 0; color:#5b5b5b;
+        gap:5px 8px; margin:16px 0; color:var(--esj-secondary,#5b5b5b);
       }
-      .esj-details svg { color:#718079; }
-      .esj-details span:last-of-type { color:#242424; }
+      .esj-details svg { color:var(--esj-ink-action,#718079); }
+      .esj-details span:last-of-type { color:var(--esj-ink,#242424); }
       .esj-details span:last-of-type, .esj-details small { text-align:right; }
-      .esj-details small { grid-column:2/-1; margin-top:-2px; color:#677580; font-size:13px; }
-      .esj-details :is(span, small).esj-warning { color:#a25b26; }
+      .esj-details small { grid-column:2/-1; margin-top:-2px; color:var(--esj-secondary,#677580); font-size:13px; }
+      .esj-details :is(span, small).esj-warning { color:var(--esj-warning,#a25b26); }
       .esj-body { position:relative; display:flow-root; }
       .esj-body[data-moving] { overflow:hidden; }
       .esj-body[data-moving] .esj-motion, .esj-options.esj-motion, .esj-status-row .esj-motion { transition:none; }
       .esj-input-slot { min-width:0; flex:1; height:42px; }
-      .esj-input-slot:empty { border:1px solid #d6d6d6; border-radius:9px; }
+      .esj-input-slot:empty { border:1px solid var(--esj-line,#d6d6d6); border-radius:9px; }
       .esj-status-row { margin-top: 10px; }
       .esj-meta input:disabled { opacity: .68; }
       ${motionStyles()}
@@ -178,16 +179,16 @@ export function createDialogView(actions) {
 
       .esj-progress-box { padding: 8px 1px 1px; }
       .esj-progress-track {
-        --track-height: 8px; height: var(--track-height); margin-bottom: 10px; border-radius: var(--track-height); background: #e8ebe8; position: relative; overflow: hidden;
+        --track-height: 8px; height: var(--track-height); margin-bottom: 10px; border-radius: var(--track-height); background: var(--esj-track,#e8ebe8); position: relative; overflow: hidden;
       }
       .esj-progress-capsule {
         position: absolute; inset: 0 auto 0 0; width: 30%; min-width: min(100%, var(--track-height));
-        border-radius: inherit; background: #4f755d;
+        border-radius: inherit; background: var(--esj-accent);
       }
       .esj-progress-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .esj-progress-actions button {
-        min-height: 36px; padding: 5px 10px; border: 1px solid #d6d6d6; border-radius: 9px;
-        background: #fff; color: #46564c; font-size: 14px; cursor: pointer;
+        min-height: 36px; padding: 5px 10px; border: 1px solid var(--esj-line,#d6d6d6); border-radius: 9px;
+        background: var(--esj-control); color: var(--esj-ink,#46564c); font-size: 14px; cursor: pointer;
       }
       .esj-result-actions { flex-wrap: wrap; gap: 4px; }
       .esj-result-buttons { display: flex; gap: 6px; margin-left: auto; white-space: nowrap; }
@@ -195,10 +196,10 @@ export function createDialogView(actions) {
         .esj-result-buttons { gap: 3px; }
         .esj-result-buttons button { padding-inline: 4px; }
       }
-      .esj-progress-actions [data-cancel-download] { border-color: #c75151; color: #c75151; }
+      .esj-progress-actions [data-cancel-download] { border-color:currentColor; color:var(--esj-cancel,#c75151); }
       .esj-tip {
         position: relative; display: grid; justify-items: center; align-items: center;
-        margin: 0; padding-top: 8px; text-align: center; color: #586e60; font-size: 13px;
+        margin: 0; padding-top: 8px; text-align: center; color: var(--esj-secondary,#586e60); font-size: 13px;
         visibility: hidden;
       }
       .esj-tip[data-showing] { visibility: inherit; }
@@ -211,7 +212,7 @@ export function createDialogView(actions) {
       .esj-tip-measure { position: absolute; visibility: hidden; pointer-events: none; }
       @supports ((background-clip: text) or (-webkit-background-clip: text)) {
         .esj-tip[data-animating] .esj-tip-text {
-          background-image: linear-gradient(90deg, #586e60 34%, #91a798 50%, #586e60 66%);
+          background-image: linear-gradient(90deg, var(--esj-secondary,#586e60) 34%, var(--esj-ink,#91a798) 50%, var(--esj-secondary,#586e60) 66%);
           background-size: 300% 100%; background-repeat: no-repeat;
           -webkit-background-clip: text; background-clip: text; color: transparent;
           animation: esj-tip-shimmer 3s linear infinite;
@@ -227,9 +228,8 @@ export function createDialogView(actions) {
         .esj-tip[data-animating] .esj-tip-text { animation: none !important; }
         .esj-tip[data-animating] .esj-tip-text { color: inherit; }
       }
-      .esj-status[data-error] { color: #a43131; }
-      dialog[data-probe] :is(.esj-status[data-error],.esj-warning,[role=alert],[data-cancel-download]) { color:var(--esj-danger,#dc3545); }
-      dialog[data-probe] [data-cancel-download] { border-color:currentColor; }
+      .esj-status[data-error] { color: var(--esj-danger); }
+      dialog[data-probe] :is(.esj-status[data-error],.esj-warning,[role=alert],[data-cancel-download]) { color:var(--esj-danger); }
       .esj-elapsed {
         margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums;
       }
@@ -240,33 +240,17 @@ export function createDialogView(actions) {
       }
       .esj-more-settings[aria-disabled="true"] { opacity: .55; cursor: default; }
       .esj-formats button {
-        height: 42px; padding: 0 8px; border: 1px solid #d6d6d6; border-radius: 9px;
-        background: #fff; color: #333; font-size: 14px; font-weight: 650; white-space: nowrap; cursor: pointer;
+        height: 42px; padding: 0 8px; border: 1px solid var(--esj-line,#d6d6d6); border-radius: 9px;
+        background: var(--esj-control); color: var(--esj-ink,#333); font-size: 14px; font-weight: 650; white-space: nowrap; cursor: pointer;
       }
       @media (max-width: 360px) {
         .esj-formats { gap: 8px; }
         .esj-formats button { padding-inline: 4px; }
       }
-      .esj-formats .esj-epub { background: #46614f; border-color: #46614f; color: #fff; }
-      .esj-formats button:hover:not(:disabled) { background: #f4f4f4; }
-      .esj-formats .esj-epub:hover:not(:disabled) { background: #384f40; border-color: #384f40; }
+      .esj-formats .esj-epub { background: var(--esj-primary,#46614f); border-color: var(--esj-primary,#46614f); color: #fff; }
+      .esj-formats button:hover:not(:disabled) { background: var(--esj-hover,#f4f4f4); }
+      .esj-formats .esj-epub:hover:not(:disabled) { background: var(--esj-primary-active,#384f40); border-color: var(--esj-primary-active,#384f40); }
       button:disabled { opacity: .55; cursor: default; }
-      @media (prefers-color-scheme: dark) {
-        dialog { background:#252b28; color:#f4f7f5; color-scheme:dark; border-color:#58655e; }
-        input, select, .esj-close, .esj-progress-actions button:not([data-confirm]), .esj-formats button:not(.esj-epub) {
-          background:#303834; color:#f4f7f5; border-color:#708077;
-        }
-        .esj-meta-row label, .esj-password small, .esj-status, .esj-hint, .esj-preview, .esj-elapsed, .esj-separator,
-        .esj-outcome[data-result-state], .esj-details [data-result], .esj-details span:last-of-type,
-        .esj-details small, .esj-tip, .esj-size { color:#c0ccc5; }
-        .esj-progress-track { background:#414d46; }
-        .esj-progress-capsule { background:#98c6a9; }
-        .esj-password .esj-unlock input[aria-invalid=true] { background:#422c2c; border-color:#ff9999; outline-color:#ff9999; }
-        .esj-unlock a { color:#d8f6e0; background:#304839; }
-        .esj-password [role=alert], .esj-status[data-error], .esj-progress-actions button[data-cancel-download] { color:#ffa8a8; }
-        .esj-details :is(span, small).esj-warning, .esj-outcome[data-result-state="partial"] { color:#efbf87; }
-        .esj-tip[data-animating] .esj-tip-text { background-image:linear-gradient(90deg,#b0c8b5 34%,#fff 50%,#b0c8b5 66%); }
-      }
     </style>
     <dialog id="esj-download-dialog" aria-labelledby="esj-dialog-title">
       <header>

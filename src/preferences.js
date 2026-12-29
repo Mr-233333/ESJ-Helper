@@ -1,6 +1,7 @@
 import { userscriptStorage } from './platform/userscript-storage.js';
 
 const storageKey = 'esj-helper-preferences';
+const appearanceKey = 'esj-helper-appearance';
 const earlyStyleKey = 'esj-helper-early-styles';
 const earlyStyleMaxAge = 30 * 60 * 1000;
 
@@ -9,7 +10,32 @@ export const downloadConcurrencyTiers = {
   imageConcurrency: [1, 3, 4],
 };
 
+const appearanceDefaults = {
+  appearanceMode: 'system',
+  appearanceDepth: 'standard',
+  appearanceStart: '19:00',
+  appearanceEnd: '06:00',
+};
+
+export function validTimes(start, end) {
+  const valid = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+  return valid(start) && valid(end) && start !== end;
+}
+
+export function appearanceFields(data) {
+  const { appearanceMode: mode, appearanceDepth: depth, appearanceStart: start = appearanceDefaults.appearanceStart,
+    appearanceEnd: end = appearanceDefaults.appearanceEnd } = data;
+  const valid = validTimes(start, end);
+  return {
+    appearanceMode: mode === 'site' || mode === 'dark' || (valid && mode === 'clock') ? mode : 'system',
+    appearanceDepth: depth === 'gray' || depth === 'black' ? depth : 'standard',
+    appearanceStart: valid ? start : appearanceDefaults.appearanceStart,
+    appearanceEnd: valid ? end : appearanceDefaults.appearanceEnd,
+  };
+}
+
 export const defaultPreferences = Object.freeze({
+  ...appearanceDefaults,
   embedSynopsis: true,
   embedContents: true,
   appleBooksToc: false,
@@ -56,6 +82,7 @@ function parsePreferences(value) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
     const legacyReading = data.readingScope === undefined && ['auto', 'override'].includes(data.readingMode);
     return {
+      ...appearanceFields(data),
       embedSynopsis: data.embedSynopsis !== false,
       embedContents: data.embedContents !== false,
       appleBooksToc: data.appleBooksToc === true,
@@ -81,6 +108,28 @@ function parsePreferences(value) {
 
 function readLocalPreferences() {
   try { return parsePreferences(localStorage.getItem(storageKey)); } catch { return null; }
+}
+
+// Only async managers need a mirror-local paint seed. It has no ad-cache TTL.
+let lastAppearance, unconfirmedRead = false;
+export function readInitialAppearance() {
+  if (!sharedStorage) return readLocalPreferences() ?? defaultPreferences;
+  try {
+    if (sharedStorage.readSync) return parsePreferences(sharedStorage.readSync()) ?? readLocalPreferences() ?? defaultPreferences;
+    const seed = JSON.parse(localStorage.getItem(appearanceKey));
+    if (seed) return appearanceFields(seed);
+  } catch { /* Use system theme until the first confirmed read. */ }
+  return appearanceDefaults;
+}
+
+function confirmAppearance(preferences) {
+  unconfirmedRead = false;
+  lastAppearance = appearanceFields(preferences);
+  if (!sharedStorage || sharedStorage.readSync) return;
+  try {
+    const value = JSON.stringify(lastAppearance);
+    if (localStorage.getItem(appearanceKey) !== value) localStorage.setItem(appearanceKey, value);
+  } catch { /* Shared storage remains authoritative. */ }
 }
 
 function earlyStyles(preferences) {
@@ -126,9 +175,14 @@ export function readPreferences() {
         // A mirror with no preferences should not claim the shared store before migration.
         if (legacy) await sharedStorage.write(JSON.stringify(legacy));
         const preferences = shared ?? legacy ?? defaultPreferences;
+        confirmAppearance(preferences);
         cacheEarlyStyles(preferences);
         return preferences;
-      } catch { cacheEarlyStyles(); }
+      } catch {
+        unconfirmedRead = !lastAppearance;
+        cacheEarlyStyles();
+        return { ...(readLocalPreferences() ?? defaultPreferences), ...(lastAppearance ?? appearanceFields(readInitialAppearance())) };
+      }
     }
     return readLocalPreferences() ?? defaultPreferences;
   });
@@ -140,9 +194,12 @@ export function savePreferences(preferences) {
   return queuePreferenceAction(async () => {
     try {
       const value = JSON.stringify(preferences);
+      // Never promote an unconfirmed paint seed during an unrelated form save.
+      if (unconfirmedRead && preferences !== defaultPreferences) throw Error('Shared preferences unavailable');
       if (sharedStorage) await sharedStorage.write(value);
       else localStorage.setItem(storageKey, value);
       unsavedPreferences = undefined;
+      confirmAppearance(preferences);
       cacheEarlyStyles(preferences);
       return sharedStorage ? 'shared' : 'local';
     } catch {

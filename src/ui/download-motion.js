@@ -36,7 +36,7 @@ export function createDownloadMotion(dialog) {
     const copy = element.cloneNode(true);
     if (status) {
       copy.textContent = status;
-      copy.style.cssText = 'color:' + getComputedStyle(element).color + ';font-size:13px';
+      copy.style.fontSize = '13px';
     }
     copy.style.marginTop = '0';
     copy.querySelectorAll('select').forEach((select, i) => {
@@ -98,7 +98,7 @@ export function createDownloadMotion(dialog) {
     const source = visible && +getComputedStyle(visible).opacity > +getComputedStyle(message).opacity ? visible : message;
     const alpha = Number(getComputedStyle(source || node).opacity);
     const previous = source?.textContent;
-    const color = source && getComputedStyle(source).color;
+    const error = source?.hasAttribute('data-error');
     regions.get(node)?.();
     update();
     const after = node.getBoundingClientRect().height;
@@ -115,7 +115,8 @@ export function createDownloadMotion(dialog) {
       label.dataset.statusFade = '';
       label.setAttribute('aria-hidden', 'true');
       label.inert = true;
-      label.style.cssText = 'position:absolute;inset:0 0 auto;color:' + color;
+      label.style.cssText = 'position:absolute;inset:0 0 auto';
+      label.toggleAttribute('data-error', error);
       label.textContent = previous;
       node.append(label);
       play(label, [{ opacity: alpha }, { opacity: 0 }], 180);

@@ -14,7 +14,7 @@ export function mountUiTypography() {
     .esj-helper-settings-link > span,
     .esj-footer-settings-link,
     #esj-helper-settings,
-    .customizer .customizer-body .esj-customizer-reading-hint,
+    .customizer .customizer-body .esj-managed-note,
     #esj-download-panel,
     #esj-download-trigger,
     #esj-download-trigger > span {
@@ -31,8 +31,7 @@ export function mountUiTypography() {
     }
 
     /* The chapter's external stylesheet sets these properties on every p. */
-    #esj-helper-settings-page p,
-    .customizer .customizer-body .esj-customizer-reading-hint {
+    #esj-helper-settings-page p {
       font-weight: inherit !important;
       white-space: inherit;
       text-shadow: inherit;

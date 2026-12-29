@@ -3,6 +3,7 @@ export function userscriptStorage(key) {
     return { read: () => GM.getValue(key, null), write: value => GM.setValue(key, value) };
   }
   if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
-    return { read: () => GM_getValue(key, null), write: value => GM_setValue(key, value) };
+    const read = () => GM_getValue(key, null);
+    return { read, readSync: read, write: value => GM_setValue(key, value) };
   }
 }

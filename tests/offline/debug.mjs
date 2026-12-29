@@ -399,6 +399,7 @@ export async function checkProtocol(t, browser) {
   await page.locator('[data-stop]:enabled').waitFor();
   assert(await focusedState());
   const count = page.locator('#esj-debug-overlay [data-count]');
+  assert.equal(await count.evaluate(el => getComputedStyle(el).getPropertyValue('--esj-veil').trim()), '24,26,27');
   const frozen = await count.innerText();
   assert.match(frozen, /[12] \/ 4/);
   await page.waitForTimeout(450);
@@ -461,6 +462,8 @@ export async function checkProtocol(t, browser) {
   await page.reload();
   const recover = page.locator('[data-warning=recover]');
   await recover.waitFor();
+  assert.deepEqual(await recover.locator('button').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).color)),
+    ['rgb(255, 175, 185)', 'rgb(159, 220, 189)']);
   assert.equal(JSON.parse(gm.get('esj-helper-debug-report')).completed, 1);
   assert.equal(await pause.count(), 0);
   await recover.locator('[value=confirm]').click();

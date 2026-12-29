@@ -114,6 +114,8 @@ export async function checkDiagnostics(t, browser) {
   assert(!await toggle.isChecked());
   await toggle.click();
   assert(await warn.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  assert.deepEqual(await warn.locator('h2,b').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).color)),
+    ['rgb(255, 175, 185)', 'rgb(255, 175, 185)']);
   await warn.locator('[value=confirm]').click();
   await page.goto(origin + bookPath + '?fresh=1' + settingsHash);
   await menu.click();

@@ -99,8 +99,8 @@ const button = (key, attrs) => `<button class="btn btn-primary btn-sm" type="but
 const warning = (name, body, action) => `<dialog class="card esj-reset-dialog esj-warning" data-warning="${name}" aria-labelledby="warn-${name}">
   <div class="card-header"><h2 id="warn-${name}" tabindex="-1" autofocus>${label('warn')}</h2></div>
   <div class="card-body">${body}<form method="dialog">
-    <button class="btn btn-outline-secondary btn-sm">${label('cancel')}</button>
-    <button class="btn btn-danger btn-sm" value="confirm">${label(action)}</button>
+    <button class="btn btn-${name === 'recover' ? 'danger' : 'outline-secondary'} btn-sm">${label(name === 'recover' ? 'stop' : 'cancel')}</button>
+    <button class="btn btn-${name === 'recover' ? 'success' : name === 'finish' ? 'primary' : 'danger'} btn-sm" value="confirm">${label(action)}</button>
   </form></div></dialog>`;
 
 export function toolRoute() {
@@ -227,7 +227,6 @@ export function mountTools(page, main, showRoute, siteReady) {
   const enable = find('[data-warning=enable]');
   const recovery = find('[data-warning=recover]');
   recovery.querySelector('h2 span').dataset.toolLabel = 'debug';
-  recovery.querySelector('button span').dataset.toolLabel = 'stop';
   debug.querySelector('h2 span').dataset.toolLabel = 'execute';
   const choose = find('[data-import]');
   const finish = find('[data-warning=finish]');
@@ -461,9 +460,6 @@ export function mountTools(page, main, showRoute, siteReady) {
   }
   let initialized = false;
   siteReady.then(async () => {
-    const resetButton = main.querySelector('[data-reset-preferences]');
-    const red = resetButton && getComputedStyle(resetButton).backgroundColor;
-    if (red && red !== 'rgba(0, 0, 0, 0)') page.style.setProperty('--esj-danger', red);
     try { await load(true); } finally { initialized = true; runLanguage = undefined; }
   });
   window.addEventListener('pagehide', () => {

@@ -113,7 +113,7 @@ function createAdVisibility() {
   };
 }
 
-export function mountEarlyStyles() {
+export function mountEarlyStyles(refreshAppearance) {
   const applyAds = createAdVisibility();
   const css = document.createElement('style');
   css.id = 'esj-helper-early-styles';
@@ -157,6 +157,7 @@ export function mountEarlyStyles() {
     const preferences = await readPreferences();
     if (request === revision) {
       clearTimeout(confirmation);
+      refreshAppearance(preferences);
       apply(preferences);
     }
     return preferences;

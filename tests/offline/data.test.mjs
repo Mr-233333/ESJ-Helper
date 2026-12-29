@@ -15,7 +15,7 @@ let browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
-test('O42 Four equal separators, bilingual settings and hidden export preferences retain values', async t => {
+test('O42 Five equal separators, bilingual settings and hidden export preferences retain values', async t => {
   const detail = await readFile(new URL('./fixtures/detail.html', import.meta.url), 'utf8');
   const adFixture = `
     <style>.m-b-15 { margin-bottom: 15px; } .m-b-20 { margin-bottom: 20px; }</style>
@@ -90,7 +90,7 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
       for (const row of visible('.esj-setting-row')) {
         const left = row.firstElementChild, right = row.lastElementChild;
         check(Math.abs(center(left) - center(right)) <= 1, 'row alignment ' + (right.name || left.textContent.slice(0, 6)));
-        check(rect(left).right <= rect(right).left && row.scrollWidth <= row.clientWidth + 1, 'row overflow');
+        check(rect(left).right <= rect(right).left && row.scrollWidth <= row.clientWidth + 1, 'row overflow ' + (right.name || left.textContent) + ' ' + row.scrollWidth + '/' + row.clientWidth);
         if (right.matches('.esj-setting-switch')) check(rect(right).width === 38 && rect(right).height === 22, 'switch');
       }
       check(document.documentElement.scrollWidth <= innerWidth, 'page overflow');
@@ -101,7 +101,7 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
         const box = version.parentElement;
         check(version.textContent.startsWith('V') && box.scrollWidth <= box.clientWidth + 1 &&
           box.scrollHeight <= box.clientHeight + 1, 'version');
-        check(visible('.esj-fold [data-mode]').length === 2 && !node.querySelector('[aria-controls=esj-apple-panel] [data-mode]'), 'modes');
+        check(visible('.esj-fold [data-mode]').length === 3 && !node.querySelector('[aria-controls=esj-apple-panel] [data-mode]'), 'modes');
         for (const mode of visible('.esj-fold [data-mode]')) {
           check(Math.abs(center(mode) - center(mode.nextElementSibling)) <= 1, 'mode alignment');
         }
@@ -125,6 +125,7 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
   for (const width of [1100, 768, 320]) {
     await page.emulateMedia({ colorScheme: width === 768 ? 'dark' : 'light' });
     await page.setViewportSize({ width, height: 780 });
+    await page.waitForSelector(width === 768 ? 'html[data-esj-dark=standard]' : 'html:not([data-esj-dark])');
     if (width !== 768) {
       assert(await root.locator('.esj-settings-card:visible').evaluateAll(cards =>
         cards.length === 4 && cards.every(card => getComputedStyle(card).backgroundColor === 'rgb(255, 255, 255)')));
@@ -137,7 +138,7 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
         (node.nextElementSibling.querySelector('legend') ?? node.nextElementSibling).getBoundingClientRect().top - bottom,
         css.borderBottomWidth, css.borderBottomColor];
     }));
-    assert.deepEqual(lines, Array(4).fill([16, 12, '1px', 'rgb(225, 231, 236)']));
+    assert.deepEqual(lines, Array(5).fill([16, 12, '1px', width === 768 ? 'rgb(70, 78, 84)' : 'rgb(225, 231, 236)']));
     const type = await root.evaluate(node => {
       const fields = node.querySelectorAll('[data-preference-fields]');
       const styles = selector => [...fields].flatMap(field =>
@@ -160,10 +161,28 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
     }), true);
   };
   await hidden();
-  assert.equal(await root.locator('.esj-fold[aria-expanded=false]').count(),4);
+  assert.equal(await root.locator('.esj-fold[aria-expanded=false]').count(),5);
   assert(!await blockAds.isChecked() && !await adClass());
   assert(await blockAds.evaluate(el => { el.focus(); return !el.matches(':focus') && !!el.closest('[inert]'); }));
   assert.equal(await adStyle('#ad-google', 'display'), 'block');
+  assert.equal(await root.locator('#esj-reading-preferences .esj-fold').first().getAttribute('aria-controls'), 'esj-appearance-panel');
+  await fold('appearance').press('Enter');
+  const look = root.locator('[name=appearanceMode]');
+  const start = root.locator('[name=appearanceStart]');
+  await look.selectOption('site');
+  assert(await root.locator('[name=appearanceDepth]').isHidden());
+  await page.emulateMedia({ colorScheme:'dark' });
+  await root.locator('#esj-appearance-panel').evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)));
+  await layout();
+  await look.selectOption('clock');
+  await start.fill('06:00');
+  assert.equal(await start.inputValue(), '19:00');
+  await start.fill('20:15');
+  await root.locator('[name=appearanceDepth]').selectOption('black');
+  await look.selectOption('site');
+  assert(await start.isHidden());
+  await page.emulateMedia({ colorScheme:'light' });
+  await fold('appearance').click();
   await fold('blocking').press('Enter');
   const comments = root.locator('[name=hideComments]');
   const social = root.locator('[name=hideSocialIcons]');
@@ -250,12 +269,17 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
   await checkGap('#esj-export-mode-hint', group);
   assert.equal(await reading.isVisible(), false);
   assert.equal(await modes.isVisible(), false);
+  const language = page.locator('.customizer-text-switch');
   await scope('chapter');
+  assert.equal(await language.getAttribute('aria-disabled'), null);
   for (const key of ['auto', 'override']) {
     await modes.locator('[value=' + key + ']').check();
     await checkGap('#esj-reading-mode-hint', reading);
   }
   await scope('site');
+  assert.equal(await language.getAttribute('aria-disabled'), 'true');
+  assert.equal(await fold('appearance').locator('[data-mode]').textContent(), '沿用網站');
+  assert.equal(await start.inputValue(), '20:15');
   await fold('reading').click();
   assert.equal(await fold('reading').locator('[data-mode]').textContent(), '全站覆寫');
   await fold('reading').press('Space');
@@ -274,6 +298,8 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
     assert.equal(await root.locator('[data-label=appleBooksFoldPagination]').textContent(), simplified ? '折叠分页兼容' : '摺疊分頁相容');
     assert.equal(await root.locator('[data-label=foldPaginationHint]').textContent(), simplified ?
       '改善展开后跳页，可能增加空白页' : '改善展開後跳頁，可能增加空白頁');
+    assert.equal(await fold('appearance').locator('strong').textContent(), simplified ? '外观' : '外觀');
+    assert.equal(await fold('appearance').locator('[data-mode]').textContent(), simplified ? '沿用网站' : '沿用網站');
     assert.equal(await fold('blocking').locator('strong').textContent(), simplified ? '屏蔽设置' : '隱藏設定');
     assert.equal(await root.locator('[data-label=blockAdsHint]').textContent(), simplified ?
       '隐藏已知广告，不拦截广告请求或追踪' : '隱藏已知廣告，不攔截廣告請求或追蹤');
@@ -307,6 +333,9 @@ test('O42 Four equal separators, bilingual settings and hidden export preference
   await root.locator('[data-reset-preferences]').click();
   await reset.press('Enter');
   assert(!await apple.isChecked() && !await pagination.isChecked() && !await suffix.isChecked());
+  assert.equal(await look.inputValue(), 'system');
+  assert.equal(await start.inputValue(), '19:00');
+  assert.equal(await language.getAttribute('aria-disabled'), null);
   assert(!await blockAds.isChecked() && !await adClass() && !await social.isChecked());
   assert.equal(await page.locator('.esj-pure-ad-wrapper').count(), 0);
   assert.equal(await adStyle('#ad-google', 'display'), 'block');
