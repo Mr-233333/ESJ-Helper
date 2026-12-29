@@ -309,6 +309,29 @@ test('Octet-stream requires a recognized raster on the exact approved host', asy
   await assert.rejects(sample(png, 'https://sub.images.novelpia.com/fixture'), { status: 'BLOCKED' });
 });
 
+test('Image Chest is exact and chapter-only and still requires safe URLs and raster bytes', async () => {
+  const { imageAddress, illustrations } = await import('./images.mjs');
+  const url = 'https://cdn.imgchest.com/files/sample.jpg';
+  assert.throws(() => imageAddress(url), { reason:'IMAGE_HOST' });
+  let reads = 0;
+  const read = async (address, timeout) => {
+    reads++;
+    assert.equal(address.href, url);
+    assert(timeout > 0 && timeout <= 30000);
+    return { mime:'application/octet-stream', bytes:Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xd9]) };
+  };
+  for (const forbidden of [url.replace('https:', 'http:'), url.replace('https://', 'https://user:pass@'),
+    url.replace('/files/', ':8443/files/'), url.replace('cdn.imgchest.com', 'other.imgchest.com'),
+    url.replace('cdn.imgchest.com', 'cdn.imgchest.com.invalid'), url + '?key=synthetic', url + '#sample']) {
+    await assert.rejects(illustrations(new Set([url, forbidden]), read), { status:'BLOCKED' });
+  }
+  assert.equal(reads, 0);
+  await assert.rejects(illustrations(new Set([url]), async () =>
+    ({ mime:'application/octet-stream', bytes:Buffer.from('<html>not an image</html>') })), { reason:'IMAGE_SIGNATURE' });
+  assert.equal((await illustrations(new Set([url, url]), read))[0].mime, 'image/jpeg');
+  assert.equal(reads, 1);
+});
+
 test('Blocked locations expose only fixed plan slots and reason codes', () => {
   assert.equal(blockedAt('stable-drill', 'AUTH05.4', 'FONT_EVIDENCE'), 'AUTH05.4/FONT_EVIDENCE');
   assert.equal(blockedAt('stable-drill', 'IMAGES', 'IMAGE_SIZE'), 'IMAGES/IMAGE_SIZE');

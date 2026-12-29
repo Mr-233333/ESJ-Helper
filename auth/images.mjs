@@ -1,12 +1,12 @@
 import { get } from 'node:https';
 import { blocked, mapThree } from './reader.mjs';
 
-// Only image paths found inside an approved chapter or the one approved synopsis. Match the established
-// reviewed host exactly, without redirects, query strings or session headers.
-export function imageAddress(value) {
+// Approved chapter illustrations may also come from Image Chest. The fixed synopsis
+// remains restricted to Novelpia. Image requests are anonymous and never follow redirects.
+export function imageAddress(value, { chapter = false } = {}) {
   let url;
   try { url = new URL(value); } catch { throw blocked('IMAGE_URL'); }
-  if (url.hostname !== 'images.novelpia.com') {
+  if (url.hostname !== 'images.novelpia.com' && !(chapter && url.hostname === 'cdn.imgchest.com')) {
     const error = blocked('IMAGE_HOST');
     if (safeHost(url.hostname)) error.imageHost = url.hostname;
     throw error;
@@ -80,7 +80,8 @@ function anonymous(url, timeout) {
 
 export async function illustrations(addresses, read = anonymous) {
   if (addresses.size > 36) throw blocked('IMAGE_COUNT');
-  const urls = [...addresses].map(imageAddress);
+  // The synopsis URL is checked with the stricter host rule before joining this queue.
+  const urls = [...addresses].map(address => imageAddress(address, { chapter:true }));
   let total = 0;
   const deadline = Date.now() + 180000;
   return mapThree(urls, async url => {
