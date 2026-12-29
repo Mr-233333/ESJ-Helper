@@ -1282,24 +1282,9 @@ test('O21 Settings save through reload, and reset can be canceled or confirmed',
 });
 
 async function appearanceReplay(t) {
-  const html = (await fixture('detail'))
-    .replace('<head>', `<head><script>
-      queueMicrotask(() => { window.beforeBody = [!!document.body, getComputedStyle(document.documentElement).backgroundColor]; });
-      </script><style>body,.offcanvas-wrapper{background:white!important}
-      #integration p{color:#777} #integration p:hover,#integration p.active{background:#fffcec}
-      .fr-toolbar{background:white} .btn-primary{color:white;background:blue}</style>`)
-    .replace('<div class="customizer-text-switch">', `<h4 class="customizer-title">色彩</h4>
-      <div class="customizer-color-switch" aria-disabled="false"><a href="#choice">選色</a></div>
-      <h4 class="customizer-title">語言</h4><div class="customizer-text-switch">`)
-    .replace('<section id="book">', `<section id="book">
-      <div class="alert-danger"><a class="btn-primary btn-send">發送</a><a class="btn-primary btn-modify">修改</a>
-      <button class="btn-danger" disabled>停用</button><input type="submit" class="btn-success"></div>
-      <div class="fr-box"><div class="fr-toolbar"><div class="fr-color-set"><span style="background:#9365b8">色</span></div></div>
-      <div class="fr-element" contenteditable><b style="color:#fba026">編輯</b></div></div>`)
-    .replace('<div id="chapterList">', `<div id="integration"><div id="chapterList">
-      <details open><summary><strong><span style="color:#00a885;font-size:18px">作者</span></strong></summary>
-      <p class="non" style="background:#553982;color:white">說明</p><hr style="background:linear-gradient(red,blue)">
-      <a href="#test"><p>章節</p></a><a href="/forum/9001/101.html">第一章</a><p class="active">已選</p></details></div></div><div>`);
+  const html = (await fixture('appearance')).replace('<head>', `<head><script>
+    queueMicrotask(() => { window.beforeBody = [!!document.body, getComputedStyle(document.documentElement).backgroundColor]; });
+    </script>`);
   const { page } = await checkout(t, { candidate:true, duplicate:true, clock:true, hasTouch:true,
     init: () => {
       localStorage.setItem('esj-helper-appearance', JSON.stringify({ appearanceMode:'dark', appearanceDepth:'gray',
@@ -1310,6 +1295,11 @@ async function appearanceReplay(t) {
       window.GM_setValue = () => {};
     },
     async respond(route,url) {
+      if (url.origin !== origin) return;
+      if (url.pathname === '/assets/img/user-cover-img.jpg') {
+        await route.fulfill({ status:204 });
+        return true;
+      }
       if (url.pathname !== bookPath) return;
       await route.fulfill({ contentType:'text/html;charset=utf-8', body:html });
       return true;
@@ -1321,16 +1311,56 @@ async function appearanceReplay(t) {
   const colors = page.locator('.customizer-color-switch');
   const rich = () => page.locator('#chapterList').innerHTML();
   const original = await rich();
+  const swatches = await colors.locator('a').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).backgroundColor));
+  assert.deepEqual(swatches, ['rgb(255, 255, 255)', 'rgb(24, 26, 27)', 'rgb(60, 60, 60)', 'rgb(172, 214, 255)',
+    'rgb(179, 217, 217)', 'rgb(218, 177, 213)', 'rgb(208, 208, 208)']);
+  assert.equal(await css('.customizer-color-switch','opacity'), '0.42');
+  assert.equal(await css('.customizer-color-switch','filter'), 'none');
+  await page.evaluate(() => document.body.classList.add('offcanvas-open'));
+  assert.equal(await css('.site-backdrop','opacity'), '0.2');
   assert.deepEqual(await page.evaluate(() => beforeBody), [false,'rgb(54, 57, 60)']);
   assert.equal(await page.locator('#esj-appearance').count(), 1);
   await page.clock.fastForward(31 * 60000);
   assert.equal(await bg('body'), 'rgb(54, 57, 60)');
   assert.equal(await colors.getAttribute('aria-disabled'), 'true');
   assert.match(await page.locator('.esj-managed-note').evaluate(el => el.shadowRoot.textContent), /已由外觀選項接管/);
-  assert.equal(await colors.locator('a').evaluate(a => { a.focus(); return a.matches(':focus'); }), false);
+  assert.equal(await colors.locator('a').evaluateAll(nodes => nodes.some(a => { a.focus(); return a.matches(':focus'); })), false);
   await page.evaluate(() => confirmTheme(JSON.stringify({ appearanceMode:'dark', appearanceDepth:'standard' })));
   await page.waitForSelector('html[data-esj-dark=standard]');
   assert.equal(await bg('.offcanvas-wrapper'), 'rgb(24, 26, 27)');
+  assert.equal(await bg('.site-backdrop'), 'rgb(24, 26, 27)');
+  for (const selector of ['.widget-title h3','.card-title>a','.user-data h4']) {
+    assert.equal(await css(selector), 'rgb(225, 229, 232)', selector);
+  }
+  for (const selector of ['#HoverTreeScroll .linktit','.widget-title .text-right>a','.card-ep>a']) {
+    assert.equal(await css(selector), 'rgb(136, 204, 235)', selector);
+  }
+  assert.equal(await css('.user-data span'), 'rgb(178, 188, 197)');
+  assert.equal(await css('.avatar-photo','borderTopColor'), 'rgb(70, 78, 84)');
+  assert.equal(await css('.avatar-photo','filter'), 'none');
+  assert.match(await css('.user-cover','backgroundImage'), /^repeating-linear-gradient/);
+  const cover = page.locator('.user-cover');
+  const stock = await cover.getAttribute('style');
+  await cover.evaluate(el => { el.style.backgroundImage = 'linear-gradient(red, blue)'; });
+  assert.match(await css('.user-cover','backgroundImage'), /^linear-gradient/);
+  await cover.evaluate((el,style) => el.setAttribute('style',style), stock);
+  assert.equal(await bg('.bootstrap-tagsinput'), 'rgb(41, 45, 47)');
+  assert.equal(await css('.bootstrap-tagsinput','borderTopColor'), 'rgb(70, 81, 90)');
+  assert.equal(await bg('.bootstrap-tagsinput input'), 'rgba(0, 0, 0, 0)');
+  await page.locator('#blocked').fill('測試項');
+  assert.equal(await page.locator('#blocked').inputValue(), '測試項');
+  assert.equal(await css('.bootstrap-tagsinput','borderTopColor'), 'rgb(136, 204, 235)');
+  for (const selector of ['.second-toolbar','.fr-element','.fr-dropdown-content']) {
+    assert.equal(await bg(selector), 'rgb(36, 39, 40)', selector);
+  }
+  assert.equal(await css('.fr-separator','backgroundColor'), 'rgb(70, 78, 84)');
+  assert.equal(await css('.form-edit hr','borderTopColor'), 'rgb(70, 78, 84)');
+  assert.equal(await css('.nav-tabs .nav-link.active','borderBottomColor'), 'rgb(36, 72, 90)');
+  assert.equal(await bg('.btn-sort'), 'rgb(41, 45, 47)');
+  assert.equal(await css('.btn-prev','borderTopColor'), 'rgb(70, 81, 90)');
+  assert.equal(await css('.btn-next'), 'rgb(178, 188, 197)');
+  assert.equal(await bg('.description .card'), 'rgb(85, 57, 130)');
+  assert.equal(await css('.description a'), 'rgb(255, 208, 128)');
   assert.equal(await bg('.fr-toolbar'), 'rgb(36, 39, 40)');
   assert.equal(await css('.fr-element b'), 'rgb(251, 160, 38)');
   assert.equal(await bg('.fr-color-set span'), 'rgb(147, 101, 184)');
@@ -1352,7 +1382,10 @@ async function appearanceReplay(t) {
   for (const [mode,depth] of [['dark','gray'],['dark','standard'],['dark','black'],['site']]) {
     await set(mode,depth);
     const expected = { gray:'rgb(54, 57, 60)', standard:'rgb(24, 26, 27)', black:'rgb(7, 8, 9)' };
-    if (depth) assert.equal(await bg('body'), expected[depth]);
+    if (depth) {
+      assert.equal(await bg('body'), expected[depth]);
+      assert.equal(await bg('.site-backdrop'), expected[depth]);
+    }
     assert.equal(await css('summary span'), 'rgb(0, 168, 133)');
     assert.equal(await css('summary span','fontSize'), '18px');
     assert.equal(await bg('p.non'), 'rgb(85, 57, 130)');
@@ -1360,6 +1393,9 @@ async function appearanceReplay(t) {
     assert.equal(await rich(), original);
   }
   assert.equal(await colors.getAttribute('aria-disabled'), 'false');
+  assert.equal(await css('.customizer-color-switch','opacity'), '1');
+  assert.deepEqual(await colors.locator('a').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).backgroundColor)), swatches);
+  assert.equal(await bg('.site-backdrop'), 'rgb(255, 255, 255)');
   assert.equal(await bg('body'), 'rgb(255, 255, 255)');
   // Cross a minute boundary without waiting for real time. A hidden tab
   // reconciles with local wall time when it becomes visible again.
@@ -1399,7 +1435,14 @@ async function appearanceReplay(t) {
   await set('dark');
   assert.equal(await bg('#esj-download-dialog'), 'rgb(17, 20, 23)');
   assert.equal(await bg('#esj-download-panel .esj-epub'), 'rgb(60, 102, 77)');
-  assert.equal(await page.locator('.offcanvas-wrapper').getAttribute('id'), 'mycolor-6');
+  for (const preset of ['mycolor-1','mycolor-6']) {
+    await setID('.offcanvas-wrapper',preset);
+    assert.equal(await css('#HoverTreeScroll .linktit'), 'rgb(136, 204, 235)');
+    assert.equal(await css('.widget-title h3'), 'rgb(225, 229, 232)');
+    assert.equal(await css('.btn-prev','borderTopColor'), 'rgb(61, 72, 82)');
+    assert.equal(await css('summary span'), 'rgb(0, 168, 133)');
+    assert.equal(await page.locator('.offcanvas-wrapper').getAttribute('id'), preset);
+  }
 }
 
 test('O22 Double initialization mounts one set of controls and the settings route restores page content', async t => {

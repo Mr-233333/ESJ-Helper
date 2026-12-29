@@ -569,6 +569,8 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   assert.equal(await engine.getAttribute('inert'), '');
   await page.clock.runFor(320);
   const expanded = await estimatedHeight();
+  // Advance the export clock explicitly while the browser samples native Web Animations.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 100)));
   await exportField(page, 'button[value=txt]').click();
   assert.equal(await options.getAttribute('inert'), '');
   assert.equal(await exportField(page, '[name=title]').isDisabled(), true);
@@ -604,15 +606,11 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   await page.clock.runFor(128);
   assert.notEqual(await capsule.getAttribute('style'), hiddenStyle);
   assert.deepEqual(await page.evaluate(() => wake.calls), ['screen', 'screen']);
-  // The frame sweep seeks Web Animations manually. Keep its CPU time out of
-  // the two-second wake retry and the export's elapsed-time assertions.
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 100)));
   await page.evaluate(() => wake.current.release());
   const normal = await sampleTipTurns(tipRow, { distances: [6, 0, .5, 2, 4, 10, 18, null] });
   assertTipTurns(normal);
-  await page.clock.resume();
   await page.setViewportSize({ width: 235, height: 840 });
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.clock.runFor(48);
   const narrow = await sampleTipTurns(tipRow, { interrupt: true });
   assertTipTurns(narrow);
   assert.deepEqual(narrow.interrupted, [3, 0]);
@@ -625,14 +623,14 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
     }
     node.style.width = `${node.getBoundingClientRect().width - 38}px`;
   });
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.clock.runFor(48);
   assert.deepEqual(await tipRow.evaluate(node => {
     const text = node.querySelector('.esj-tip-text').getBoundingClientRect();
     const star = node.querySelector('svg').getBoundingClientRect();
     return [node.getAnimations({ subtree: true }).length, Math.round(text.left - star.right)];
   }), [1, 6]);
   await tipRow.evaluate(node => { node.style.width = ''; });
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.clock.runFor(48);
   const first = await tip.textContent();
   const tipIndex = downloadTips.findIndex(pair => pair[0] + '…' === first);
   assert.ok(tipIndex >= 0);
@@ -693,6 +691,7 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   await page.clock.runFor(1000);
   assert.equal(await exportField(page, '[role=timer]').textContent(), finalTime);
   assert.equal(await capsule.getAttribute('style'), cancelledStyle);
+  await page.clock.resume();
   await returnToDownloadSettings(page);
   assert.equal(await exportField(page, '[name=end]').inputValue(), '1');
   assert.equal(await exportField(page, '[name=title]').isEnabled(), true);

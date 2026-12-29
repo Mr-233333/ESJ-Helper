@@ -57,7 +57,7 @@ export function createDialogView(actions) {
         line-height: 1.45; color-scheme: var(--esj-scheme);
         box-shadow: 0 16px 48px rgb(0 0 0 / 16%); overflow: auto; overscroll-behavior: contain;
       }
-      dialog::backdrop { background: var(--esj-backdrop); }
+      dialog::backdrop { background: var(--esj-backdrop,rgb(0 0 0 / 30%)); }
       :focus-visible { outline: 2px solid var(--esj-accent); outline-offset: 2px; }
       header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
       h2 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 650; }
@@ -138,7 +138,7 @@ export function createDialogView(actions) {
       .esj-password:not([data-manual]) a, .esj-password[data-manual] .esj-unlock > div {
         opacity:0; visibility:hidden; pointer-events:none;
       }
-      .esj-password input[aria-invalid=true] { border-color:var(--esj-danger); outline-color:var(--esj-danger); background:var(--esj-error-bg,#fff6f6); }
+      .esj-password input[aria-invalid=true] { border-color:var(--esj-feedback-error,#b53a3a); outline-color:var(--esj-feedback-error,#b53a3a); background:var(--esj-error-bg,#fff6f6); }
       @media (prefers-reduced-motion: no-preference) {
         .esj-unlock > * { transition:opacity 200ms ease, visibility 200ms; }
         .esj-unlock input { transition:border-color 200ms ease, background-color 200ms ease; }
@@ -148,11 +148,11 @@ export function createDialogView(actions) {
       .esj-password-actions button { flex:1; }
       .esj-password button[data-confirm] { background:var(--esj-primary,#4f755d); color:white; border-color:var(--esj-primary,#4f755d); }
       .esj-password [data-confirm]:hover:not(:disabled) { background:var(--esj-primary-active,#40614d); }
-      .esj-password [role=alert] { overflow:hidden; font-size:13px; color:var(--esj-danger); }
+      .esj-password [role=alert] { overflow:hidden; font-size:13px; color:var(--esj-feedback-error,#a43131); }
       .esj-outcome { position: relative; display:flex; align-items:baseline; gap:8px; justify-content:space-between; }
       .esj-outcome[data-result-state] { align-items:center; margin:0 0 14px; color:var(--esj-ink-action,#465f50); }
       .esj-outcome[data-result-state] .esj-status { color:inherit; font-size:16px; font-weight:600; margin:0; flex:1; }
-      .esj-outcome[data-result-state="partial"] { color:var(--esj-warning,#946529); }
+      .esj-outcome[data-result-state="partial"] { color:var(--esj-feedback-warning,#946529); }
       .esj-outcome:not([data-result-state]) svg { display:none; }
       .esj-outcome svg { flex:0 0 18px; }
       .esj-details > div { box-shadow:inset 0 1px var(--esj-line,#e8e8e8), inset 0 -1px var(--esj-line,#e8e8e8); }
@@ -166,7 +166,7 @@ export function createDialogView(actions) {
       .esj-details span:last-of-type { color:var(--esj-ink,#242424); }
       .esj-details span:last-of-type, .esj-details small { text-align:right; }
       .esj-details small { grid-column:2/-1; margin-top:-2px; color:var(--esj-secondary,#677580); font-size:13px; }
-      .esj-details :is(span, small).esj-warning { color:var(--esj-warning,#a25b26); }
+      .esj-details :is(span, small).esj-warning { color:var(--esj-feedback-warning,#a25b26); }
       .esj-body { position:relative; display:flow-root; }
       .esj-body[data-moving] { overflow:hidden; }
       .esj-body[data-moving] .esj-motion, .esj-options.esj-motion, .esj-status-row .esj-motion { transition:none; }
@@ -196,7 +196,7 @@ export function createDialogView(actions) {
         .esj-result-buttons { gap: 3px; }
         .esj-result-buttons button { padding-inline: 4px; }
       }
-      .esj-progress-actions [data-cancel-download] { border-color:currentColor; color:var(--esj-cancel,#c75151); }
+      .esj-progress-actions [data-cancel-download] { border-color:currentColor; color:var(--esj-feedback-error,#c75151); }
       .esj-tip {
         position: relative; display: grid; justify-items: center; align-items: center;
         margin: 0; padding-top: 8px; text-align: center; color: var(--esj-secondary,#586e60); font-size: 13px;
@@ -228,8 +228,8 @@ export function createDialogView(actions) {
         .esj-tip[data-animating] .esj-tip-text { animation: none !important; }
         .esj-tip[data-animating] .esj-tip-text { color: inherit; }
       }
-      .esj-status[data-error] { color: var(--esj-danger); }
-      dialog[data-probe] :is(.esj-status[data-error],.esj-warning,[role=alert],[data-cancel-download]) { color:var(--esj-danger); }
+      .esj-status[data-error] { color: var(--esj-feedback-error,#a43131); }
+      dialog[data-probe] :is(.esj-status[data-error],.esj-warning,[role=alert],[data-cancel-download]) { color:var(--esj-feedback-error,var(--esj-danger)); }
       .esj-elapsed {
         margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums;
       }

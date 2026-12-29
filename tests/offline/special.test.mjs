@@ -196,7 +196,7 @@ test('O35 Password queue pauses dispatch, verifies reuse once, recovers and coun
   assert.equal(await password.getAttribute('aria-invalid'), 'true');
   await page.emulateMedia({ colorScheme:'dark' });
   await page.waitForSelector('html[data-esj-dark=standard]');
-  assert.equal(await exportField(page, '.esj-password [role=alert]').evaluate(el => getComputedStyle(el).color), 'rgb(255, 175, 185)');
+  assert.equal(await exportField(page, '.esj-password [role=alert]').evaluate(el => getComputedStyle(el).color), 'rgb(255, 178, 178)');
   await page.emulateMedia({ colorScheme:'light' });
   assert.equal(await exportField(page, '[data-visit]').isVisible(), false);
   assert.equal(await exportField(page, '[data-text=passwordContext]').count(), 0);

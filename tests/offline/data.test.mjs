@@ -131,6 +131,14 @@ test('O42 Five equal separators, bilingual settings and hidden export preference
         cards.length === 4 && cards.every(card => getComputedStyle(card).backgroundColor === 'rgb(255, 255, 255)')));
       assert.equal(await page.locator('#host-card').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(244, 245, 251)');
     }
+    const tracks = await root.locator('.esj-setting-switch').evaluateAll(nodes => nodes.map(el => [
+      getComputedStyle(el).backgroundColor, getComputedStyle(el,'::before').backgroundColor, el.checked,
+    ]));
+    assert(tracks.some(([, , checked]) => checked) && tracks.some(([, , checked]) => !checked));
+    for (const [track, knob, checked] of tracks) {
+      assert.equal(track, checked ? 'rgb(8, 125, 171)' : 'rgb(117, 131, 142)');
+      assert.equal(knob, 'rgb(255, 255, 255)');
+    }
     const lines = await root.locator('.esj-embed-options').evaluateAll(groups => groups.map(node => {
       const css = getComputedStyle(node);
       const bottom = node.getBoundingClientRect().bottom;
@@ -228,6 +236,7 @@ test('O42 Five equal separators, bilingual settings and hidden export preference
   assert.equal(await fold('apple').getAttribute('aria-expanded'), 'true');
   await fold('export').click();
   await mode('auto');
+  assert.equal(await root.locator('[name=exportMode]:checked').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(8, 125, 171)');
   assert.equal(await fold('export').locator('[data-mode]').textContent(), '自動偵測');
   await group.locator('[name=script]').selectOption('traditional');
   await group.locator('[name=engine]').selectOption('opencc');

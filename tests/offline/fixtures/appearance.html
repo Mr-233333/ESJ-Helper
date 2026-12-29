@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-Hant" class="csstransforms3d">
+<head><meta charset="utf-8"><title>外觀回歸 - ESJ Zone</title>
+<style>
+/* Paint inputs taken from the offline, redacted site samples. */
+body,.offcanvas-wrapper { background:white!important; }
+a { color:#0da9ef; }
+h3,h4,h5 { color:#374250; }
+hr,.widget-title,.entry-navigation { border:0; border-top:1px solid #e1e7ec; }
+.widget-title { display:flex; justify-content:space-between; }
+.card-other { color:#9da9b9!important; }
+.user-info-wrapper .user-cover { background-color:#f5f5f5; min-height:50px; }
+.user-info-wrapper .user-info .user-avatar>img { border:5px solid #fff; border-radius:50%; }
+.user-info-wrapper .user-info .user-avatar .edit-avatar { background:#fff; color:#606975; }
+.site-backdrop { height:12px; background:#fff; opacity:0; }
+.csstransforms3d .offcanvas-open .site-backdrop { opacity:.2; }
+.bootstrap-tagsinput { background:#fff; border:1px solid #dbe2e8; border-radius:9px; }
+.bootstrap-tagsinput input { border:none; background:transparent; }
+.fr-box.fr-basic .fr-wrapper { background:#fff; border:1px solid #ccc; border-bottom-color:#efefef; }
+.fr-toolbar,.fr-popup,.fr-command.fr-btn+.fr-dropdown-menu { background:#fff; }
+.fr-toolbar .fr-command.fr-btn { color:#333; background:transparent; }
+.fr-toolbar .fr-command.fr-btn svg path { fill:#333; }
+.fr-toolbar .fr-command.fr-btn.fr-dropdown.fr-active { background:#d6d6d6; }
+.fr-separator { background:#ebebeb; display:inline-block; width:1px; height:1em; }
+.second-toolbar { border:1px solid #ccc; border-top:0; background:#fff; border-radius:0 0 10px 10px; }
+.fr-box .fr-counter { color:#999; }
+.nav-tabs .nav-link { color:#606975; }
+.nav-tabs .nav-link.active { background:#fff; border-bottom:1px solid #fff; }
+.btn-primary { color:white; background:blue; }
+#integration p { color:#777; }
+#integration p:hover,#integration p.active { background:#fffcec; }
+:is(#mycolor-1,#mycolor-6) h3,:is(#mycolor-1,#mycolor-6) #HoverTreeScroll li h3 a,
+:is(#mycolor-1,#mycolor-6) .card-body,:is(#mycolor-1,#mycolor-6) .column,
+:is(#mycolor-1,#mycolor-6) .user-data span,:is(#mycolor-1,#mycolor-6) .btn-outline-secondary,
+:is(#mycolor-1,#mycolor-6) #integration p { color:#ccc!important; }
+.customizer-color-switch>a { display:inline-block; width:20px; height:20px; border-radius:50%; }
+</style></head>
+<body>
+<div class="site-backdrop"></div>
+<header class="navbar">
+  <nav class="site-menu"><ul><li class="active"><a href="/"><span>首頁</span></a></li></ul></nav>
+  <div class="customizer">
+    <button class="customizer-toggle" type="button">齒輪</button>
+    <div class="customizer-body">
+      <h4 class="customizer-title">色彩</h4>
+      <div class="customizer-color-switch" aria-disabled="false">
+        <a id="mycolor-0" class="active" href="#choice" style="background:#fff" aria-label="白"></a>
+        <a id="mycolor-1" href="#choice" style="background:#181a1b" aria-label="暗"></a>
+        <a id="mycolor-6" href="#choice" style="background:#3c3c3c" aria-label="灰"></a>
+        <a id="mycolor-2" href="#choice" style="background:#acd6ff" aria-label="藍"></a>
+        <a id="mycolor-3" href="#choice" style="background:#b3d9d9" aria-label="青"></a>
+        <a id="mycolor-4" href="#choice" style="background:#dab1d5" aria-label="紫"></a>
+        <a id="mycolor-5" href="#choice" style="background:#d0d0d0" aria-label="銀"></a>
+      </div>
+      <h4 class="customizer-title">語言</h4>
+      <div class="customizer-text-switch"><a class="trans active" href="#language" data-encode="0">原</a>
+        <a class="trans" href="#language" data-encode="1">簡</a><a class="trans" href="#language" data-encode="2">繁</a></div>
+    </div>
+  </div>
+</header>
+<div class="offcanvas-wrapper">
+  <section id="book">
+    <div id="HoverTreeScroll"><ul><li><h3><a class="linktit" href="#news">站點公告</a></h3></li></ul></div>
+    <div class="widget-title card-other"><div class="column"><h3>最新更新</h3></div>
+      <div class="column text-right"><a href="#latest">查看更多</a></div></div>
+    <div class="card"><div class="card-body">
+      <h5 class="card-title"><a href="#book">測試書</a></h5>
+      <div class="card-ep"><a href="/forum/9001/101.html">最新章節</a></div>
+      <div class="card-other"><div class="column">閱讀次數</div></div>
+    </div></div>
+    <aside class="user-info-wrapper">
+      <div class="user-cover" style="background-image:url(/assets/img/user-cover-img.jpg)"><div class="info-label">等級</div></div>
+      <form class="user-info"><div class="user-avatar">
+        <div class="edit-avatar"><i class="icon-refresh-ccw"></i><input type="file" aria-label="頭像"></div>
+        <img class="avatar-photo" width="64" height="64" alt="測試頭像">
+      </div><div class="user-data"><h4>測試帳號</h4><span>測試日期</span></div></form>
+    </aside>
+    <form class="form-edit">
+      <div class="form-group"><label for="blocked">黑名單</label><div class="input-group">
+        <div class="bootstrap-tagsinput"><input id="blocked" type="text" placeholder="輸入名稱"></div>
+      </div></div>
+      <hr>
+      <div class="form-group"><div class="fr-box fr-basic fr-top">
+        <div class="fr-toolbar"><button class="fr-command fr-btn fr-dropdown fr-active" type="button">選項</button>
+          <div class="fr-dropdown-menu"><div class="fr-dropdown-wrapper"><div class="fr-dropdown-content">段落</div></div></div>
+          <span class="fr-separator"></span><div class="fr-color-set"><span style="background:#9365b8">色</span></div>
+        </div>
+        <div class="fr-wrapper"><div class="fr-element fr-view" contenteditable><b style="color:#fba026">編輯</b></div></div>
+        <div class="second-toolbar"><span class="fr-counter">計數</span></div>
+      </div></div>
+    </form>
+    <div class="book-detail"><h2>外觀回歸</h2><div class="sp-buttons"><a class="btn btn-danger">收藏</a>
+      <a class="btn btn-secondary btn-sort" href="#sort">排序</a></div></div>
+    <div class="alert alert-danger"><a class="btn-primary btn-send">發送</a><a class="btn-primary btn-modify">修改</a>
+      <button class="btn-danger" disabled>停用</button><input type="submit" class="btn-success"></div>
+    <div class="description"><div class="card" style="background:#553982"><a class="btn btn-primary" style="color:#ffd080" href="#note">作者連結</a></div></div>
+    <ul class="nav nav-tabs"><li class="nav-item"><a class="nav-link active" href="#list"><span>目錄</span></a></li>
+      <li class="nav-item"><a class="nav-link" href="#comment">評論</a></li></ul>
+    <div id="integration"><div id="chapterList">
+      <details open><summary><strong><span style="color:#00a885;font-size:18px">作者</span></strong></summary>
+      <p class="non" style="background:#553982;color:white">說明</p><hr style="background:linear-gradient(red,blue)">
+      <a href="#test"><p>章節</p></a><a href="/forum/9001/101.html">第一章</a><p class="active">已選</p></details>
+    </div></div>
+    <div class="entry-navigation"><div class="column"><a href="#prev" class="btn btn-outline-secondary btn-prev">前章</a></div>
+      <div class="column"><a href="#next" class="btn btn-outline-secondary btn-next disabled">下章</a></div></div>
+  </section>
+  <footer class="site-footer"><span class="footer-copyright">測試頁尾</span></footer>
+</div>
+</body></html>

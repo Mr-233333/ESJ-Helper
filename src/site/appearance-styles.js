@@ -1,96 +1,202 @@
 // Native dark uses the standard Helper palette without recoloring the website.
-const tokens = 'page panel control text muted link edge gear hover selected selected-text solid danger success warning field placeholder veil'.split(' ');
+const tokens = 'page panel control text muted link edge gear hover selected selected-text danger success warning field placeholder veil'.split(' ');
 const palettes = {
-  gray: ['#36393c','#3d4246','#484d51','#f2f4f5','#ccd6df','#a6ddf7','#636b72','#454d56','#50585e','#35586a','#e4f3fb','#a2d8f3','#ffb5bc','#a6dfc2','#f6d09a','#5c6870','#a3b2be','54,57,60'],
-  standard: ['#181a1b','#242728','#292d2f','#e1e5e8','#b2bcc5','#88cceb','#464e54','#303942','#2d353b','#24485a','#e3f3fb','#9bd5f1','#ffafb9','#9fdcbd','#f1cc93','#46515a','#a9b7c3','24,26,27'],
-  black: ['#070809','#111417','#1a1e21','#e1e5e8','#aab6bf','#88cceb','#343d45','#222a31','#252c33','#203e4e','#e1f3fe','#98d4f1','#ffb4bd','#9cdcbf','#f1cb90','#3d4852','#a9b7c3','7,8,9'],
+  gray: ['#36393c','#3d4246','#484d51','#f2f4f5','#ccd6df','#a6ddf7','#636b72','#454d56','#50585e','#35586a','#e4f3fb','#ffb5bc','#a6dfc2','#f6d09a','#5c6870','#a3b2be','54,57,60'],
+  standard: ['#181a1b','#242728','#292d2f','#e1e5e8','#b2bcc5','#88cceb','#464e54','#303942','#2d353b','#24485a','#e3f3fb','#ffafb9','#9fdcbd','#f1cc93','#46515a','#a9b7c3','24,26,27'],
+  black: ['#070809','#111417','#1a1e21','#e1e5e8','#aab6bf','#88cceb','#343d45','#222a31','#252c33','#203e4e','#e1f3fe','#ffb4bd','#9cdcbf','#f1cb90','#3d4852','#a9b7c3','7,8,9'],
 };
 const site = ':root[data-esj-managed]';
-const controls = ':is(.form-control,.form-select,textarea,select,input:is([type=text],[type=search],[type=password],[type=email],:not([type])))';
-const button = ':is(.btn-primary,.btn-forum,.btn-outline-primary,.btn-danger,.btn-outline-danger,.btn-warning,.btn-outline-warning,.btn-success,.btn-outline-success,.btn-info,.btn-outline-info,.btn-secondary,.btn-outline-secondary,.btn-default,.btn-light,button[type=submit],input[type=submit]):not(#esj-download-trigger,.customizer *)';
-const actions = `:is(${site},:root[data-esj-dark] #esj-helper-settings-page) ${button}`;
+const helper = ':root[data-esj-dark] #esj-helper-settings-page';
+const authored = ':is(.description,.forum-content,.comment-text,#chapterList,.fr-element)';
+const chrome = `:not(:where(${authored},${authored} *,.customizer *))`;
+// The two native dark presets give these site roles ID-scoped !important colors.
+const nativeDark = `${site} :where(header.navbar,.offcanvas-wrapper):is(#mycolor-1,#mycolor-6)`;
+const siteText = `:is(${site},${nativeDark})`;
+const fields = ':is(.form-control,.form-select,textarea,select,input:is([type=text],[type=search],[type=password],[type=email],:not([type])))';
+const buttons = ':is(.btn-primary,.btn-forum,.btn-outline-primary,.btn-danger,.btn-outline-danger,.btn-warning,.btn-outline-warning,.btn-success,.btn-outline-success,.btn-info,.btn-outline-info,.btn-secondary,.btn-outline-secondary,.btn-default,.btn-light,.btn-sort)';
+const actions = `:is(${siteText},${helper}) ${buttons}${chrome}:not(#esj-download-trigger)`;
+const unavailable = ':is(:disabled,.disabled,[aria-disabled=true],.pagination .disabled>a,.bootpag .disabled>a)';
+const interactive = ':is(:hover,:focus-visible,:active)';
+const links = ':is(.nav-link:not(.nav-tabs .nav-link),.navi-link,.list-group-item,.page-link,.pagination a,.bootpag a,.dropdown-item)';
+const active = ':is(.active>.page-link,.pagination .active>a,.pagination .active>span,.bootpag .active>a,.bootpag .active>span,.nav-link.active,.nav-item.show>.nav-link,.list-group-item.active,.list-group-item[aria-current=page],.dropdown-item.active,.dropdown-item:active,.tag.active)';
+const stockCover = '/assets/img/user-cover-img.jpg';
+const stockCoverUrls = [stockCover, ...['www.esjzone.one','esjzone.one','www.esjzone.cc','esjzone.cc'].map(host => 'https://' + host + stockCover)];
+const stockCovers = stockCoverUrls.flatMap(url => ['"', "'", ''].map(quote =>
+  '[style*=' + JSON.stringify('url(' + quote + url + quote + ')') + ']')).join(',');
+const editorButtons = ':is(.fr-toolbar,.fr-popup,.fr-modal) :is(.fr-command.fr-btn,.fr-dropdown-list a,.fr-action-buttons button.fr-command):not(.fr-color-set *)';
 
 export const appearanceStyles = `
   :root {
     --esj-scheme:light; --esj-panel:#fff; --esj-control:#fff; --esj-text:#606975; --esj-muted:#677580;
-    --esj-link:#087dab; --esj-edge:#e1e7ec; --esj-field:#75838e; --esj-solid:#087dab; --esj-danger:#dc3545;
-    --esj-accent:#4f755d; --esj-veil:255,255,255; --esj-backdrop:rgb(0 0 0 / 30%);
+    --esj-link:#087dab; --esj-edge:#e1e7ec; --esj-field:#75838e; --esj-danger:#dc3545;
+    --esj-accent:#4f755d; --esj-veil:255,255,255;
   }
   ${Object.entries(palettes).map(([depth, values]) =>
     `:root[data-esj-dark="${depth}"]{${tokens.map((name,i) => '--esj-' + name + ':' + values[i]).join(';')}}`).join('')}
   :root[data-esj-dark] {
     --esj-scheme:dark; --esj-accent:#9dccac; --esj-track:#42534a; --esj-error-bg:#45292d;
     --esj-primary:#3c664d; --esj-primary-active:#335741; --esj-backdrop:rgba(0,0,0,.62);
-    --esj-cancel:var(--esj-danger); --esj-ink-action:var(--esj-accent); --esj-action-bg:var(--esj-control);
+    --esj-feedback-error:#ffb2b2; --esj-feedback-warning:#ffd09a;
+    --esj-ink-action:var(--esj-accent); --esj-action-bg:var(--esj-control);
     --esj-ink:var(--esj-text); --esj-secondary:var(--esj-muted); --esj-line:var(--esj-edge);
   }
 
   ${site} { color-scheme:dark; }
-  ${site}, ${site} body, ${site} :is(.offcanvas-wrapper,header.navbar,.page-title,.offcanvas-container,.site-footer,.topbar) {
+  ${site}, ${site} body, ${site} :is(.offcanvas-wrapper,header.navbar,.page-title,.offcanvas-container,.site-footer,.site-backdrop)${chrome} {
     background-color:var(--esj-page)!important; color:var(--esj-text)!important;
   }
   ${site} .customizer :is(.customizer-body,.customizer-toggle) { background-color:var(--esj-gear)!important; }
-  ${site} :is(.card,.card-header,.card-footer,.sub-menu,.dropdown-menu,.toolbar-dropdown,.modal-content,.comment-body,.comment-header,
-    .user-info-wrapper,.user-info-wrapper .info-label,.list-group-item,.page-link,.pagination a,.site-search) {
+  ${site} :is(.topbar,.card,.card-header,.card-footer,.sub-menu,.dropdown-menu,.toolbar-dropdown,.modal-content,.comment-body,.comment-header,
+    .user-info-wrapper,.user-info-wrapper>.user-cover,.list-group-item,.page-link,.pagination a,.bootpag a,.site-search)${chrome} {
     background-color:var(--esj-panel)!important; color:var(--esj-text)!important; border-color:var(--esj-edge)!important;
   }
-  ${site} :is(.page-title h1,.product-title a,.card-title,.card-title>a,.card-author>a,.toolbar .search,.toolbar .account,
-    .site-menu li span,.navi-link,.nav-link,.dropdown-item,.widget-links li>a,.widget-categories li>a,.forum-board a,.forum-list td,
-    .book-detail>h2,.forum-detail>h2,.forum-content-report .mark-fixed,.single-post-meta a,.offcanvas-menu a) { color:var(--esj-text)!important; }
-  ${site} :is(.navbar,.site-branding,.site-search,.offcanvas-toggle,.tab-content,.nav-tabs,.table td,.table th) {
+
+  /* Titles, links and metadata in the site's own lists and chrome. */
+  ${siteText} :is(.page-title h1,.widget-title h3,.widget-title:is(h2,h3,h4),.product-title a,.card-title,.card-title>a,.card-author>a,
+    .user-data h4,.offcanvas-container .user-name,.offcanvas-menu .back-btn>a,.toolbar .search,.toolbar .account,
+    .site-menu li span,.site-menu a,.offcanvas-menu a,.offcanvas-toggle,.menu-toggle,.sidebar-close,.search-tools :is(.clear-search,.close-search),
+    .navi-link,.nav-link,.dropdown-item,.forum-board a,.forum-board td,.forum-list td,.book-detail>h2:not([style]),.forum-detail>h2:not([style]),
+    .comment .reply-link,.comment-body .show-more,.modal-title,.modal .close,.entry-navigation .view-all)${chrome} { color:var(--esj-text)!important; }
+  ${siteText} :is(#HoverTreeScroll h3>a.linktit,.widget-title .column>a,.card-body .card-ep a,.widget-categories a,.widget-links li>a,
+    .comment-title a,
+    .site-menu li.active>a,.site-menu li.active>a span,.offcanvas-menu li.active>span>a,.offcanvas-menu li.active>span>a span)${chrome},
+  ${siteText} :is(.site-menu,.offcanvas-menu,.widget-categories,.widget-links,.entry-navigation) a${chrome}:not(${unavailable})${interactive} {
+    color:var(--esj-link)!important;
+  }
+  ${site} .site-menu>ul>li.active>a { border-top-color:var(--esj-link)!important; }
+  ${site} .offcanvas-menu .back-btn>a { background-color:var(--esj-panel)!important; }
+  ${site} :is(.offcanvas-menu .back-btn>a,.comment .reply-link,.comment-body .show-more)${interactive} {
+    background-color:var(--esj-hover)!important; color:var(--esj-link)!important;
+  }
+  ${siteText} :is(.card-other:not(.widget-title),.card-other:not(.widget-title) .column,.book-update,.user-data span,.text-exp,.text-level,.mem-level,
+    .shop-sorting label,.store-sorting label,.site-footer .footer-copyright,.breadcrumbs li,.page-title .breadcrumbs a,
+    .widget-categories li>span,.widget-links li>span,.comment-meta,.comment-meta a,.comment-floor)${chrome} { color:var(--esj-muted)!important; }
+  ${site} :is(.page-title,.site-footer,.offcanvas-container,.modal-content,.table,.form-edit,.widget,.entry-navigation)
+    :is(.text-gray-dark,.text-dark,.text-white)${chrome} { color:var(--esj-text)!important; }
+  ${site} :is(.page-title,.site-footer,.offcanvas-container,.modal-content,.table,.widget) .text-primary${chrome} { color:var(--esj-link)!important; }
+  ${site} :is(.navbar,.site-branding,.offcanvas-toggle,.site-search,.topbar,.tab-content,.nav-tabs,.widget-title,.widget,
+    .entry-navigation,.modal-header,.modal-footer,.dropdown-divider,.table td,.table th,hr:not([style]))${chrome} {
     border-color:var(--esj-edge)!important;
   }
-  ${site} :is(.nav-link,.navi-link,.list-group-item,.page-link,.pagination a,.dropdown-item):hover {
-    background-color:var(--esj-hover)!important;
+  ${site} :is(.toolbar :is(.search,.account),.offcanvas-menu .back-btn>a,.sidebar-close,.entry-navigation .view-all)${chrome} {
+    border-color:var(--esj-field)!important;
   }
-  ${site} :is(.active>.page-link,.pagination .active>a,.nav-link.active,.list-group-item.active,.dropdown-item.active) {
-    background-color:var(--esj-selected)!important; color:var(--esj-selected-text)!important;
+  ${site} :is(${links},.toolbar :is(.search,.account),.sidebar-close,.tag)${chrome}:not(${unavailable})${interactive} {
+    background-color:var(--esj-hover)!important; border-color:var(--esj-field)!important;
   }
-  ${site} ${controls}:not([type=color],.fr-color-set *), :root[data-esj-dark] #esj-helper-settings-page .form-control {
+  ${siteText} :is(.nav-tabs .nav-link,.pagination span,.bootpag span)${chrome} { color:var(--esj-muted)!important; }
+  ${siteText} .nav-tabs .nav-link${chrome}:not(.active,.nav-item.show>.nav-link,${unavailable})${interactive} { color:var(--esj-link)!important; }
+  ${siteText} ${active}${chrome}:not(${unavailable}) {
+    background-color:var(--esj-selected)!important; color:var(--esj-selected-text)!important; border-color:var(--esj-field)!important;
+    border-bottom-color:var(--esj-tab-edge,var(--esj-field))!important;
+  }
+  ${siteText} ${active}${chrome}:not(${unavailable}) :is(span,i) { color:inherit!important; }
+  ${siteText} .nav-tabs :is(.nav-link.active,.nav-item.show>.nav-link) { --esj-tab-edge:var(--esj-selected); }
+  ${siteText} :is(${links},.nav-tabs .nav-link,.tag,.pagination span,.bootpag span)${chrome}${unavailable},
+  ${siteText} :is(.pagination,.bootpag) .disabled>:is(a,span) {
+    color:var(--esj-muted)!important; border-color:var(--esj-field)!important;
+  }
+  ${siteText} :is(.widget-tags,.show-tag,.widget-categories,.bootstrap-tagsinput) .tag${chrome} { border-color:var(--esj-edge)!important; }
+  ${siteText} :is(.widget-tags,.show-tag,.widget-categories) .tag${chrome}:not(.active,${unavailable}) { color:var(--esj-link)!important; }
+  ${siteText} .bootstrap-tagsinput .tag${chrome}:not(.active,${unavailable}) { color:var(--esj-text)!important; }
+  ${siteText} :is(.widget-tags,.show-tag,.widget-categories,.bootstrap-tagsinput) .tag${chrome}:not(${unavailable})${interactive} {
+    background-color:var(--esj-hover)!important; border-color:var(--esj-field)!important;
+  }
+  ${site} .product-badge${chrome} { background-color:var(--esj-panel)!important; color:var(--esj-text)!important; }
+
+  /* Account surfaces. The asset match is only for the site's stock decoration. */
+  ${site} :is(.user-info-wrapper .user-avatar>img,.account-link .user-ava>img,.sub-menu-user .user-ava>img) {
+    border-color:var(--esj-edge)!important;
+  }
+  ${site} .user-info-wrapper :is(.info-label,.edit-avatar) {
     background-color:var(--esj-control)!important; color:var(--esj-text)!important; border-color:var(--esj-field)!important;
   }
-  ${site} ${controls}::placeholder { color:var(--esj-placeholder); }
-  ${site} ${controls}:not([type=color]):is(:hover,:focus) { border-color:var(--esj-link)!important; }
-  ${site} ${controls}:disabled { color:var(--esj-muted)!important; }
-  ${site} :is(.fr-box,.comment-header,.book-detail,.user-info-wrapper) label:not([style]) { color:var(--esj-text); }
-  ${site} .fr-dropdown-menu :is(a,button):not(.fr-color-set *) { color:var(--esj-text); }
-  ${site} :is(.alert-danger,.alert-warning,.alert-success,.alert-info) { background-color:var(--esj-panel); border-color:currentColor; }
-  ${site} .alert-danger { color:var(--esj-danger); }
-  ${site} .alert-success { color:var(--esj-success); }
-  ${site} .alert-warning { color:var(--esj-warning); }
-  ${site} .alert-info { color:var(--esj-link); }
+  ${site} .user-info-wrapper :is(.info-label,.edit-avatar)${interactive} { background-color:var(--esj-hover)!important; }
+  ${site} .user-info-wrapper>.user-cover:where(${stockCovers}) {
+    background-image:repeating-linear-gradient(55deg,transparent 0 24px,var(--esj-hover) 25px 26px,transparent 27px 50px),
+      repeating-linear-gradient(-55deg,var(--esj-panel) 0 24px,var(--esj-hover) 25px 26px,var(--esj-panel) 27px 50px)!important;
+  }
+
+  /* Ordinary fields and the real composite blacklist field. */
+  ${site} ${fields}${chrome}:not([type=color],.fr-color-set *), ${helper} .form-control,
+  ${site} :is(.bootstrap-tagsinput,.input-group-addon)${chrome} {
+    background-color:var(--esj-control)!important; color:var(--esj-text)!important; border-color:var(--esj-field)!important;
+  }
+  ${site} ${fields}${chrome}::placeholder, ${helper} .form-control::placeholder { color:var(--esj-placeholder); opacity:1; }
+  ${site} ${fields}${chrome}:not(${unavailable},[readonly],[type=color]):is(:hover,:focus),
+  ${site} .bootstrap-tagsinput:focus-within { border-color:var(--esj-link)!important; }
+  ${site} ${fields}${chrome}:is(:disabled,[readonly]), ${helper} .form-control:is(:disabled,[readonly]) {
+    color:var(--esj-muted)!important;
+  }
+  ${site} .bootstrap-tagsinput input${chrome}:not([type=hidden]) { background-color:transparent!important; }
+  ${siteText} :is(.fr-box,.fr-popup,.comment-header,.form-group,.book-detail,.user-info-wrapper) label${chrome}:not([style]) {
+    color:var(--esj-text)!important;
+  }
+  ${site} select${chrome} :is(option,optgroup) { background-color:var(--esj-control); color:var(--esj-text); }
+
+  ${site} :is(.alert,.table-striped tbody tr:nth-of-type(odd),.table .thead-light th,.table .thead-dark th)${chrome} {
+    background-color:var(--esj-panel)!important; border-color:var(--esj-edge)!important;
+  }
+  ${site} :is(.table td,.table th)${chrome} { color:var(--esj-text); }
+  ${site} .table-hover tbody tr:hover${chrome} { background-color:var(--esj-control)!important; }
+  ${site} :is(.alert-danger,.form-group .text-danger,.modal-content .text-danger)${chrome} { color:var(--esj-danger)!important; }
+  ${site} :is(.alert-success,.form-group .text-success,.modal-content .text-success)${chrome} { color:var(--esj-success)!important; }
+  ${site} :is(.alert-warning,.form-group .text-warning,.modal-content .text-warning)${chrome} { color:var(--esj-warning)!important; }
+  ${site} .alert-info${chrome} { color:var(--esj-link)!important; }
 
   ${actions} {
     --esj-action:var(--esj-link);
-    color:var(--esj-action)!important; border-color:currentColor!important; background-color:transparent!important;
+    color:var(--esj-action)!important; border-color:var(--esj-button-edge,currentColor)!important;
+    background-color:var(--esj-button-bg,transparent)!important;
   }
-  ${actions}:is(.btn-secondary,.btn-outline-secondary,.btn-default,.btn-light) { --esj-action:var(--esj-text); }
+  ${actions}:is(.btn-secondary,.btn-default,.btn-light,.btn-sort) { --esj-button-bg:var(--esj-control); }
+  ${actions}:is(.btn-secondary,.btn-outline-secondary,.btn-default,.btn-light,.btn-sort) {
+    --esj-action:var(--esj-text); --esj-button-edge:var(--esj-field);
+  }
   ${actions}:is(.btn-danger,.btn-outline-danger) { --esj-action:var(--esj-danger); }
   ${actions}:is(.btn-success,.btn-outline-success) { --esj-action:var(--esj-success); }
   ${actions}:is(.btn-warning,.btn-outline-warning) { --esj-action:var(--esj-warning); }
-  ${actions}:is(:hover,:focus-visible,:active) { background-color:var(--esj-hover)!important; }
-  ${actions}:is(:disabled,.disabled,[aria-disabled=true]) {
+  ${actions}:not(${unavailable})${interactive} { background-color:var(--esj-hover)!important; }
+  ${actions}${unavailable} {
     color:var(--esj-muted)!important; border-color:var(--esj-field)!important; background-color:transparent!important;
   }
+  ${actions}:not(${unavailable}):focus-visible { outline:2px solid var(--esj-action); outline-offset:2px; }
 
-  /* Author subtrees inherit defaults. No forced color on their links, titles or inline spans. */
-  ${site} :is(.book-detail,.forum-detail,.description,.forum-content,.comment-text,.fr-element,#chapterList) { color:var(--esj-text); }
+  /* Only default ink and native chapter-list states. Keep author-provided styles. */
+  ${site} :is(.book-detail,.forum-detail,.description,.forum-content,.comment-text,#chapterList) { color:var(--esj-text); }
   ${site} :is(.description,.forum-content,.comment-text,#chapterList) a:not(.btn) { color:var(--esj-link); }
   ${site} :is(.forum-content,.description,#chapterList,.comment-text) :is(h2,h3,h4,h5,h6,blockquote) { color:inherit; }
-  ${site} #integration #chapterList p { color:inherit; }
-  ${site} #integration #chapterList :is(p:not(.non),details) { border-color:var(--esj-edge); }
-  ${site} #integration #chapterList p:hover:not(.non) { background-color:var(--esj-hover); }
-  ${site} #integration #chapterList p.active { background-color:var(--esj-selected); }
-  /* The site's two dark presets force these specific roles with !important. */
-  ${site} :is(#mycolor-1,#mycolor-6) :is(.comment .comment-text,.forum-content,.card-body):not([style]) { color:var(--esj-text)!important; }
-  ${site} :is(#mycolor-1,#mycolor-6) .comment .comment-body { background-color:var(--esj-panel)!important; }
-  ${site} :is(#mycolor-1,#mycolor-6) #integration #chapterList p:not([style]) { color:inherit!important; }
-  ${site} :is(#mycolor-1,#mycolor-6) #integration #chapterList :is(p:not(.non),details):not([style]) { border-color:var(--esj-edge)!important; }
-  ${site} :is(.fr-toolbar,.fr-wrapper,.fr-dropdown-menu,.fr-popup,.fr-counter,.fr-second-toolbar) {
+  ${nativeDark} :is(.comment .comment-text,.forum-content,.card-body)${chrome}:not([style]) { color:var(--esj-text)!important; }
+  ${nativeDark} .comment .comment-body { background-color:var(--esj-panel)!important; }
+  ${site} .forum-content-report .mark-fixed { background-color:var(--esj-panel)!important; color:var(--esj-text)!important; }
+  ${siteText} #integration #chapterList :is(details,summary,p):not([style]) { color:inherit!important; }
+  ${siteText} #integration #chapterList :is(p:not(.non),details,summary):not([style]) { border-color:var(--esj-edge)!important; }
+  ${siteText} #integration #chapterList :is(p:not(.non),summary):not([style]):is(:hover,:focus-visible) {
+    color:var(--esj-link)!important;
+  }
+  ${site} #integration #chapterList p:hover:not(.non,[style]) { background-color:var(--esj-hover); }
+  ${siteText} #integration #chapterList :is(p.active,a.active,[aria-current=page]):not([style]) {
+    color:var(--esj-selected-text)!important; border-color:var(--esj-field)!important;
+  }
+  ${site} #integration #chapterList p.active:not([style]) { background-color:var(--esj-selected); }
+
+  /* Froala chrome, including popups mounted outside the editor container. */
+  ${site} :is(.fr-toolbar,.fr-wrapper,.fr-popup,.fr-modal-wrapper,.fr-modal-head,.fr-modal-body,.fr-dropdown-wrapper,.fr-dropdown-content,
+    .fr-command.fr-btn+.fr-dropdown-menu,.fr-more-toolbar,.fr-tabs,.fr-counter,.fr-box .second-toolbar)${chrome} {
     color:var(--esj-text)!important; background-color:var(--esj-panel)!important; border-color:var(--esj-edge)!important;
   }
-  ${site} .fr-box .fr-element { background-color:var(--esj-control); color:var(--esj-text); }
-  ${site} .fr-command.fr-btn:not(.fr-color-set *) { color:var(--esj-text)!important; }
-  ${site} .fr-command.fr-btn svg path:not([fill=none],[stroke],.fr-color-set *) { fill:currentColor!important; }
-  ${site} .fr-command.fr-btn:is(:hover,:focus):not(.fr-color-set *) { background-color:var(--esj-hover)!important; }
+  ${site} .fr-wrapper .fr-element { color:var(--esj-text); }
+  ${site} .fr-wrapper .fr-element:not([style*="background" i]) { background-color:var(--esj-panel)!important; }
+  ${site} .fr-box .fr-counter { color:var(--esj-muted)!important; }
+  ${site} .fr-wrapper .fr-placeholder { color:var(--esj-placeholder)!important; }
+  ${site} :is(.fr-toolbar,.fr-popup) .fr-separator { background-color:var(--esj-edge)!important; }
+  ${site} ${editorButtons} { color:var(--esj-text)!important; }
+  ${site} ${editorButtons} svg :is(path,rect,polygon,circle):not([fill],[stroke],[style]) { fill:currentColor!important; }
+  ${site} ${editorButtons}.fr-dropdown::after { border-top-color:currentColor!important; }
+  ${site} ${editorButtons}:not(${unavailable},.fr-disabled):is(:hover,:focus-visible) { background-color:var(--esj-hover)!important; }
+  ${site} ${editorButtons}:is(.fr-active,.fr-active-tab,.fr-open,.fr-btn-active-popup) {
+    background-color:var(--esj-selected)!important; color:var(--esj-selected-text)!important;
+  }
+  ${site} ${editorButtons}:is(${unavailable},.fr-disabled) { color:var(--esj-muted)!important; }
+  ${site} .fr-popup .fr-arrow { border-bottom-color:var(--esj-panel)!important; }
 `;

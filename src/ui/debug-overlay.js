@@ -34,7 +34,7 @@ export function debugOverlay(controller, total, text) {
     button:disabled { cursor:default; }
     button span { transition:opacity 120ms ease; }
     [data-pause] { z-index:1; }
-    [data-stop] { color:var(--esj-danger); opacity:0; pointer-events:none; }
+    [data-stop] { color:var(--esj-feedback-error,var(--esj-danger)); opacity:0; pointer-events:none; }
     [data-idle] [data-pause] { transform:translateX(calc(-50% - 6px)); }
     [data-idle] [data-stop] { transform:translateX(calc(50% + 6px)); opacity:1; transition-delay:60ms; pointer-events:auto; }
     @media (max-height:480px) {

@@ -24,7 +24,7 @@ export function mountSettingsFooter(updates, panel, toggle) {
       .esj-helper-customizer .esj-managed-note {
         font-size:12px; font-weight:400; opacity:.8; white-space:normal;
       }
-      .esj-helper-customizer [data-esj-locked] { opacity:.42; filter:grayscale(1); }
+      .esj-helper-customizer [data-esj-locked] { opacity:.42; }
       .esj-helper-customizer [data-esj-locked] a { pointer-events:none; }
       .customizer-toggle > .esj-helper-update-dot:not([hidden]) {
         position: absolute;

@@ -58,6 +58,8 @@ export function prepareSettingsRoute() {
   return finish;
 }
 
+const timeArrow = color => `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23${color}'/%3E%3C/svg%3E")`;
+
 export function mountSettingsPageStyles() {
   const css = document.createElement('style');
   const needsRouteStyles = !document.getElementById(settingsRouteStyleId);
@@ -67,7 +69,11 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} [hidden] { display: none !important; }
 
     ${motionStyles('#' + settingsPageId + ' ')}
-    #${settingsPageId} { color-scheme:var(--esj-scheme); }
+    #${settingsPageId} {
+      color-scheme:var(--esj-scheme); --esj-setting-active:#087dab; --esj-setting-idle:#75838e;
+      --esj-time-arrow:${timeArrow('606975')};
+    }
+    :root[data-esj-dark] #${settingsPageId} { --esj-time-arrow:${timeArrow('b2bcc5')}; }
     #${settingsPageId} :is(.esj-settings-card,.esj-reset-dialog) {
       background-color:var(--esj-panel); color:var(--esj-text); border:1px solid var(--esj-edge);
       margin-block:0; border-radius:7px; box-shadow:none;
@@ -84,7 +90,7 @@ export function mountSettingsPageStyles() {
     }
     #${settingsPageId} #esj-appearance-panel input[data-picker] {
       -webkit-appearance:none; appearance:none; cursor:pointer; padding-inline-end:38px;
-      background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23606975'/%3E%3C/svg%3E");
+      background-image:var(--esj-time-arrow);
       background-repeat:no-repeat; background-size:9px 9px; background-position:center right 17px;
     }
     #${settingsPageId} input[data-picker]::-webkit-calendar-picker-indicator { display:none; }
@@ -121,7 +127,7 @@ export function mountSettingsPageStyles() {
       position: fixed; inset: 0; width: min(420px, calc(100% - 32px)); max-height: calc(100% - 32px);
       height: fit-content; padding: 0; margin: auto; overflow: auto;
     }
-    #${settingsPageId} .esj-reset-dialog::backdrop { background-color: var(--esj-backdrop); }
+    #${settingsPageId} .esj-reset-dialog::backdrop { background-color: var(--esj-backdrop,rgb(0 0 0 / 32%)); }
     #${settingsPageId} .esj-setting-row small { display: block; color: var(--esj-muted); }
     #${settingsPageId} .esj-setting-row strong + small { margin-top: 4px; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
@@ -134,27 +140,27 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-setting-modes label { display: flex; align-items: center; gap: 6px; margin: 0; }
     #${settingsPageId} .esj-setting-modes input {
       -webkit-appearance: none; appearance: none; box-sizing: border-box; flex: 0 0 16px;
-      width: 16px; height: 16px; margin: 0; padding: 3px; border: 1px solid var(--esj-field); border-radius: 50%;
+      width: 16px; height: 16px; margin: 0; padding: 3px; border: 1px solid var(--esj-setting-idle); border-radius: 50%;
       background-color: transparent; background-clip: content-box;
     }
-    #${settingsPageId} .esj-setting-modes input:checked { border-color: var(--esj-solid); background-color: var(--esj-solid); }
+    #${settingsPageId} .esj-setting-modes input:checked { border-color: var(--esj-setting-active); background-color: var(--esj-setting-active); }
     #${settingsPageId} .esj-setting-modes input:disabled { opacity: .45; }
-    #${settingsPageId} .esj-setting-modes input:disabled:checked { border-color: var(--esj-field); background-color: var(--esj-field); }
-    #${settingsPageId} .esj-setting-modes input:focus-visible { outline: 2px solid var(--esj-solid); outline-offset: 2px; }
+    #${settingsPageId} .esj-setting-modes input:disabled:checked { border-color: var(--esj-setting-idle); background-color: var(--esj-setting-idle); }
+    #${settingsPageId} .esj-setting-modes input:focus-visible { outline: 2px solid var(--esj-link); outline-offset: 2px; }
     #${settingsPageId} .esj-setting-hint { margin: 6px 0 0; color: var(--esj-muted); font-size: .875rem; }
     #${settingsPageId} .esj-setting-hint:empty { display: none; }
     #${settingsPageId} [data-update-link] { margin-inline-start: .5em; }
     #${settingsPageId} .esj-setting-switch {
       -webkit-appearance: none; appearance: none; position: relative; flex: 0 0 38px;
-      width: 38px; height: 22px; margin: 0; background: var(--esj-field); border: 0; border-radius: 11px; cursor: pointer;
+      width: 38px; height: 22px; margin: 0; background: var(--esj-setting-idle); border: 0; border-radius: 11px; cursor: pointer;
     }
     #${settingsPageId} .esj-setting-switch::before {
       position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
       background: #fff; border-radius: 50%; content: '';
     }
-    #${settingsPageId} .esj-setting-switch:checked { background: var(--esj-solid); }
+    #${settingsPageId} .esj-setting-switch:checked { background: var(--esj-setting-active); }
     #${settingsPageId} .esj-setting-switch:checked::before { transform: translateX(16px); }
-    #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid var(--esj-solid); outline-offset: 2px; }
+    #${settingsPageId} .esj-setting-switch:focus-visible { outline: 2px solid var(--esj-link); outline-offset: 2px; }
     #${settingsPageId} .esj-setting-switch:disabled { opacity: .55; cursor: default; }
     #${settingsPageId} .esj-tool-rows { display: grid; gap: 10px; }
     #${settingsPageId} .esj-tool-rows > * { min-width: 0; }
@@ -179,8 +185,8 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} [data-view=diagnostics] label.esj-setting-row { padding-bottom:12px; border-bottom:1px solid var(--esj-edge); }
     #${settingsPageId} .esj-muted { opacity:.52; filter:grayscale(1); }
     :root #${settingsPageId} .esj-warning:is([data-warning=record],[data-warning=enable])[open] h2,
-    #${settingsPageId} .esj-warning b, #${settingsPageId} [data-check-result] b,
-    #${settingsPageId} [data-error] { color:var(--esj-danger)!important; }
+    #${settingsPageId} .esj-warning b, #${settingsPageId} [data-check-result] b { color:var(--esj-danger)!important; }
+    #${settingsPageId} [data-error] { color:var(--esj-feedback-error,#bc343b)!important; }
     #${settingsPageId} #esj-helper-settings-title:focus,
     #${settingsPageId} .esj-reset-dialog h2[tabindex="-1"]:focus { outline:none; }
     #${settingsPageId} [data-view=diagnostics] button:focus-visible,
