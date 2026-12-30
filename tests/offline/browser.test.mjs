@@ -1378,10 +1378,36 @@ async function appearanceReplay(t) {
     standard: ['36, 39, 40', '41, 45, 47', '225, 229, 232', '178, 188, 197', '136, 204, 235', '70, 78, 84', '227, 243, 251'],
     black: ['17, 20, 23', '26, 30, 33', '225, 229, 232', '170, 182, 191', '136, 204, 235', '52, 61, 69', '225, 243, 254'],
   };
+  async function verifyPanels(panel, emptyCell = panel, ink) {
+    // Replay both the site's frame and the archived wrapper with the same native ID.
+    const frames = await page.locator('#details').evaluate((frame,checkInk) => {
+      const read = () => [getComputedStyle(frame).backgroundColor,
+        ...(checkInk ? [getComputedStyle(frame.querySelector('.description>p')).color] : [])];
+      const plain = read();
+      const archive = document.createElement('div');
+      archive.className = 'description';
+      frame.before(archive);
+      archive.append(frame);
+      const wrapped = read();
+      archive.before(frame);
+      archive.remove();
+      return [...plain,...wrapped];
+    },Boolean(ink));
+    const synopsis = ink ? [panel,ink,panel,ink] : [panel,panel];
+    assert.deepEqual([...frames, await bg('#member-tables'), await bg('#member-tables th'), await bg('#member-tables td[colspan]')],
+      [...synopsis,emptyCell,emptyCell,emptyCell], 'synopsis frames and explicit white table surfaces');
+  }
   async function verifyReadingColors(depth) {
     const [panel,control,text,muted,link,edge,selected] = palette[depth].map(value => 'rgb(' + value + ')');
+    await verifyPanels(panel,panel,text);
     for (const [selector,property,expected] of [
-      ['.bg-secondary.details','backgroundColor',panel], ['.description>p','color',text],
+      ['#details .description>p','color',text], ['.author-announcement p','color',text],
+      ['#member-tables th','color',text], ['#member-tables td[colspan]','color',text],
+      ['#member-tables td[colspan]','borderTopColor',edge], ['#member-tables .table-striped thead th','backgroundColor',panel],
+      ['#member-tables .table-striped tbody tr:first-child','backgroundColor',control],
+      ['#member-tables .table-striped tbody tr:nth-child(2) td','backgroundColor','rgba(0, 0, 0, 0)'],
+      ['#member-tables .table-success td','backgroundColor','rgb(195, 230, 203)'],
+      ['#member-tables .table-success td','color','rgb(55, 66, 80)'],
       ['#chapterList a[href="#test"]>p','color',text], ['#chapterList a[href$="/101.html"]','color',text],
       ['#chapterList li>a','color',text], ['#chapterList a[href="#extra"]>p','color',text],
       ['#chapterList .active','color',selected], ['.comment-text','color',text],
@@ -1400,7 +1426,25 @@ async function appearanceReplay(t) {
     assert.equal(await bg('.forum-content blockquote'), 'rgb(62, 83, 35)');
     assert.equal(await css('.card-img-tiles img','filter'), 'none');
     assert.equal(await css('.card-img-tiles img','height'), '60px');
+    assert.equal(await bg('#details table'), 'rgb(85, 57, 130)');
+    assert.equal(await css('#details table td'), 'rgb(255, 208, 128)');
   }
+  await verifyPanels('rgb(36, 39, 40)', 'rgb(36, 39, 40)', 'rgb(225, 229, 232)');
+  const oldTranslation = page.locator('#details details');
+  await oldTranslation.locator('summary').tap();
+  assert(await oldTranslation.evaluate(el => el.open));
+  assert.equal(await bg('#details'), 'rgb(36, 39, 40)');
+  assert.equal(await bg('a[href="#author-button"]'), 'rgb(33, 109, 100)');
+  assert.equal(await css('a[href="#author-button"]'), 'rgb(255, 255, 255)');
+  assert.equal(await bg('.author-announcement'), 'rgba(57, 133, 121, 0.067)');
+  assert.equal(await css('.author-announcement a'), 'rgb(33, 109, 100)');
+  assert.equal(await css('.author-note'), 'rgb(149, 96, 50)');
+  assert.equal(await css('.author-note','fontSize'), '14px');
+  assert.equal(await oldTranslation.locator('img').getAttribute('src'), '/images/cover.png');
+  await oldTranslation.locator('summary').tap();
+  assert(!(await oldTranslation.evaluate(el => el.open)));
+  assert.equal(await css('#member-tables','overflowX'), 'auto');
+  assert.equal(await page.locator('#member-tables td[colspan]').getAttribute('colspan'), '2');
   const groups = page.locator('#chapterList details');
   const firstGroup = groups.nth(0), secondGroup = groups.nth(1);
   const summary = secondGroup.locator('summary');
@@ -1450,7 +1494,8 @@ async function appearanceReplay(t) {
   assert.deepEqual(await colors.locator('a').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).backgroundColor)), swatches);
   assert.equal(await bg('.site-backdrop'), 'rgb(255, 255, 255)');
   assert.equal(await bg('body'), 'rgb(255, 255, 255)');
-  assert.equal(await bg('.bg-secondary.details'), 'rgb(245, 245, 245)');
+  await verifyPanels('rgb(245, 245, 245)', 'rgb(255, 255, 255)');
+  assert.equal(await bg('#member-tables .table-striped tbody tr:first-child'), 'rgb(245, 245, 245)');
   assert.equal(await bg('.reply-quote'), 'rgb(236, 236, 236)');
   assert.equal(await css('.page-title','borderBottomColor'), 'rgb(225, 231, 236)');
   // Cross a minute boundary without waiting for real time. A hidden tab
@@ -1519,6 +1564,9 @@ async function appearanceReplay(t) {
     assert.deepEqual(await target.evaluate(el => [el.matches(':focus-visible'),getComputedStyle(el).outlineStyle]),
       [true,'solid']);
   }
+  const record = desktop.locator('#member-tables .table-striped tbody tr').first();
+  await record.hover();
+  assert.equal(await record.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(45, 53, 59)');
 }
 
 test('O22 Double initialization mounts one set of controls and the settings route restores page content', async t => {

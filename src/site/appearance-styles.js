@@ -14,6 +14,9 @@ const nativeDark = `${site} :where(header.navbar,.offcanvas-wrapper):is(#mycolor
 const siteText = `:is(${site},${nativeDark})`;
 const authorInk = ':where([color],[style*="color" i])';
 const authorBackground = ':where([bgcolor],[style*="background" i])';
+const tableChrome = `${chrome}:not(:where(.fr-box *,.fr-popup *,.fr-modal *))`;
+const tableTint = ':is(.table-primary,.table-secondary,.table-success,.table-danger,.table-warning,.table-info)';
+const plainTableRow = `:not(${tableTint},.table-active,.table-light,.table-dark)`;
 const readingColumn = 'section.container>.row>.col-xl-9.col-lg-8.p-r-30';
 const sidebarCurrent = ':is(.offcanvas-menu li.active>span>a,.offcanvas-menu li.active>a,.offcanvas-menu a[aria-current=page])';
 const chapterCurrent = ':is(a,p):is(.active,[aria-current=page])';
@@ -53,9 +56,13 @@ export const appearanceStyles = `
     background-color:var(--esj-page)!important; color:var(--esj-text)!important;
   }
   ${site} .customizer :is(.customizer-body,.customizer-toggle) { background-color:var(--esj-gear)!important; }
-  ${site} :is(.topbar,.card,.card-header,.card-footer,.sub-menu,.dropdown-menu,.toolbar-dropdown,.modal-content,.comment-body,.comment-header,.bg-secondary.details,
+  ${site} :is(.topbar,.card,.card-header,.card-footer,.sub-menu,.dropdown-menu,.toolbar-dropdown,.modal-content,.comment-body,.comment-header,
     .user-info-wrapper,.user-info-wrapper>.user-cover,.list-group-item,.page-link,.pagination a,.bootpag a,.site-search)${chrome} {
     background-color:var(--esj-panel)!important; color:var(--esj-text)!important; border-color:var(--esj-edge)!important;
+  }
+  /* The native synopsis frame can also sit inside an archived .description wrapper. */
+  ${site} #details.bg-secondary {
+    background-color:var(--esj-panel)!important; color:var(--esj-text); border-color:var(--esj-edge)!important;
   }
 
   /* Titles, links and metadata in the site's own lists and chrome. */
@@ -83,7 +90,7 @@ export const appearanceStyles = `
     :is(.text-gray-dark,.text-dark,.text-white)${chrome} { color:var(--esj-text)!important; }
   ${site} :is(.page-title,.site-footer,.offcanvas-container,.modal-content,.table,.widget) .text-primary${chrome} { color:var(--esj-link)!important; }
   ${site} :is(.navbar,.site-branding,.offcanvas-toggle,.site-search,.topbar,.tab-content,.nav-tabs,.widget-title,.widget,.page-title,.card>.card-img-tiles,
-    .entry-navigation,.modal-header,.modal-footer,.dropdown-divider,.table td,.table th,hr:not([style]))${chrome} {
+    .entry-navigation,.modal-header,.modal-footer,.dropdown-divider,hr:not([style]))${chrome} {
     border-color:var(--esj-edge)!important;
   }
   ${site} :is(.toolbar :is(.search,.account),.offcanvas-menu .back-btn>a,.sidebar-close,.entry-navigation .view-all)${chrome} {
@@ -142,11 +149,21 @@ export const appearanceStyles = `
   }
   ${site} select${chrome} :is(option,optgroup) { background-color:var(--esj-control); color:var(--esj-text); }
 
-  ${site} :is(.alert,.table-striped tbody tr:nth-of-type(odd),.table .thead-light th,.table .thead-dark th)${chrome} {
+  ${site} .alert${chrome},
+  ${site} :is(.table,.table-responsive,.table :is(thead,tbody,tfoot,tr,th,td):is(.bg-white,.bg-light,.table-light),
+    .table :is(.thead-light,.thead-dark) th)${tableChrome} {
     background-color:var(--esj-panel)!important; border-color:var(--esj-edge)!important;
   }
-  ${site} :is(.table td,.table th)${chrome} { color:var(--esj-text); }
-  ${site} .table-hover tbody tr:hover${chrome} { background-color:var(--esj-control)!important; }
+  ${site} .table${tableChrome} { color:var(--esj-text); }
+  ${site} .table-striped tbody tr:nth-of-type(odd)${plainTableRow}${tableChrome} { background-color:var(--esj-control)!important; }
+  ${site} .table-hover tbody tr:hover${plainTableRow}${tableChrome} { background-color:var(--esj-hover)!important; }
+  /* Bootstrap's tinted statuses retain their native light surface and dark ink. */
+  ${site} .table ${tableTint}${tableChrome} { --esj-table-ink:#374250; }
+  ${siteText} .table :is(td,th)${tableChrome}:not(:where(.text-primary,.text-secondary,.text-success,.text-danger,
+    .text-warning,.text-info,.text-muted,${authorInk})) {
+    color:var(--esj-table-ink,var(--esj-text))!important;
+  }
+  ${site} .table :is(td,th)${tableChrome} { border-color:var(--esj-edge)!important; }
   ${site} :is(.alert-danger,.form-group .text-danger,.modal-content .text-danger)${chrome} { color:var(--esj-danger)!important; }
   ${site} :is(.alert-success,.form-group .text-success,.modal-content .text-success)${chrome} { color:var(--esj-success)!important; }
   ${site} :is(.alert-warning,.form-group .text-warning,.modal-content .text-warning)${chrome} { color:var(--esj-warning)!important; }
