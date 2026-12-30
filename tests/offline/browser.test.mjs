@@ -1285,6 +1285,16 @@ async function appearanceReplay(t) {
   const html = (await fixture('appearance')).replace('<head>', `<head><script>
     queueMicrotask(() => { window.beforeBody = [!!document.body, getComputedStyle(document.documentElement).backgroundColor]; });
     </script>`);
+  async function respond(route,url) {
+    if (url.origin !== origin) return;
+    if (url.pathname === '/assets/img/user-cover-img.jpg') {
+      await route.fulfill({ status:204 });
+      return true;
+    }
+    if (url.pathname !== bookPath) return;
+    await route.fulfill({ contentType:'text/html;charset=utf-8', body:html });
+    return true;
+  }
   const { page } = await checkout(t, { candidate:true, duplicate:true, clock:true, hasTouch:true,
     init: () => {
       localStorage.setItem('esj-helper-appearance', JSON.stringify({ appearanceMode:'dark', appearanceDepth:'gray',
@@ -1294,17 +1304,9 @@ async function appearanceReplay(t) {
       window.GM_getValue = () => '{"appearanceMode":"site"}';
       window.GM_setValue = () => {};
     },
-    async respond(route,url) {
-      if (url.origin !== origin) return;
-      if (url.pathname === '/assets/img/user-cover-img.jpg') {
-        await route.fulfill({ status:204 });
-        return true;
-      }
-      if (url.pathname !== bookPath) return;
-      await route.fulfill({ contentType:'text/html;charset=utf-8', body:html });
-      return true;
-    }
+    respond,
   });
+  await page.setViewportSize({ width:390, height:844 });
   await page.goto(origin + bookPath);
   const css = (selector, key = 'color') => page.locator(selector).first().evaluate((el,k) => getComputedStyle(el)[k], key);
   const bg = selector => css(selector, 'backgroundColor');
@@ -1360,7 +1362,8 @@ async function appearanceReplay(t) {
   assert.equal(await css('.btn-prev','borderTopColor'), 'rgb(70, 81, 90)');
   assert.equal(await css('.btn-next'), 'rgb(178, 188, 197)');
   assert.equal(await bg('.description .card'), 'rgb(85, 57, 130)');
-  assert.equal(await css('.description a'), 'rgb(255, 208, 128)');
+  assert.equal(await css('.description .card a'), 'rgb(255, 208, 128)');
+  assert.equal(await css('.forum-content blockquote h3'), 'rgb(255, 208, 128)');
   assert.equal(await bg('.fr-toolbar'), 'rgb(36, 39, 40)');
   assert.equal(await css('.fr-element b'), 'rgb(251, 160, 38)');
   assert.equal(await bg('.fr-color-set span'), 'rgb(147, 101, 184)');
@@ -1370,8 +1373,57 @@ async function appearanceReplay(t) {
   assert.equal(await css('input[type=submit]'), 'rgb(159, 220, 189)');
   assert.equal(await bg('#esj-download-trigger'), 'rgb(79, 117, 93)');
   assert.equal(await bg('#chapterList .active'), 'rgb(36, 72, 90)');
-  await page.locator('#chapterList a p').hover();
-  assert.equal(await bg('#chapterList a p'), 'rgb(45, 53, 59)');
+  const palette = {
+    gray: ['61, 66, 70', '72, 77, 81', '242, 244, 245', '204, 214, 223', '166, 221, 247', '99, 107, 114', '228, 243, 251'],
+    standard: ['36, 39, 40', '41, 45, 47', '225, 229, 232', '178, 188, 197', '136, 204, 235', '70, 78, 84', '227, 243, 251'],
+    black: ['17, 20, 23', '26, 30, 33', '225, 229, 232', '170, 182, 191', '136, 204, 235', '52, 61, 69', '225, 243, 254'],
+  };
+  async function verifyReadingColors(depth) {
+    const [panel,control,text,muted,link,edge,selected] = palette[depth].map(value => 'rgb(' + value + ')');
+    for (const [selector,property,expected] of [
+      ['.bg-secondary.details','backgroundColor',panel], ['.description>p','color',text],
+      ['#chapterList a[href="#test"]>p','color',text], ['#chapterList a[href$="/101.html"]','color',text],
+      ['#chapterList li>a','color',text], ['#chapterList a[href="#extra"]>p','color',text],
+      ['#chapterList .active','color',selected], ['.comment-text','color',text],
+      ['.reply-quote','backgroundColor',control], ['.reply-quote blockquote','backgroundColor',control],
+      ['.reply-quote p','color',text], ['.forum-content p','color',text],
+      ['section.container h2','color',text], ['#reply','color',text],
+      ['.page-title','borderBottomColor',edge], ['.card-img-tiles','borderBottomColor',edge],
+      ['.form-edit .fr-newline','backgroundColor',edge], ['.commentEditor .fr-newline','backgroundColor',edge],
+      ['.description>p a','color',link], ['.reply-quote a','color',link], ['.forum-content p a','color',link],
+      ['.single-post-meta a','color',link], ['.col-xl-9 .sp-buttons a.m-l-5','color',link],
+    ]) assert.equal(await css(selector,property), expected, selector + ' ' + property);
+    assert.equal(await page.locator('.reply-quote p').first().evaluate(el => getComputedStyle(el,'::before').color), muted);
+    assert.equal(await css('a[href="#test"]>p','fontSize'), '19px');
+    assert.equal(await css('a[href="#authored"]>p'), 'rgb(255, 208, 128)');
+    assert.equal(await css('.comment-text span'), 'rgb(0, 168, 133)');
+    assert.equal(await bg('.forum-content blockquote'), 'rgb(62, 83, 35)');
+    assert.equal(await css('.card-img-tiles img','filter'), 'none');
+    assert.equal(await css('.card-img-tiles img','height'), '60px');
+  }
+  const groups = page.locator('#chapterList details');
+  const firstGroup = groups.nth(0), secondGroup = groups.nth(1);
+  const summary = secondGroup.locator('summary');
+  assert.equal(await page.evaluate(() => matchMedia('(hover:hover) and (pointer:fine)').matches), false);
+  await page.locator('a[href="#sidebar"]').tap();
+  assert.match(page.url(), /#sidebar$/);
+  assert.equal(await css('a[href="#sidebar"]'), 'rgb(225, 229, 232)');
+  assert.equal(await css('.offcanvas-menu li.active a span'), 'rgb(136, 204, 235)');
+  await firstGroup.locator('summary').tap();
+  await summary.tap();
+  assert.equal(await firstGroup.evaluate(el => el.open), false);
+  assert.equal(await secondGroup.evaluate(el => el.open), true);
+  assert.equal(await css('#chapterList details:nth-of-type(2)>summary'), 'rgb(225, 229, 232)');
+  // Some mobile engines retain :hover after tapping. Exercise that pseudo-state
+  // on the coarse pointer context as well as the real taps above.
+  await summary.hover();
+  assert(await summary.evaluate(el => el.matches(':hover')));
+  assert.equal(await css('#chapterList details:nth-of-type(2)>summary'), 'rgb(225, 229, 232)');
+  await page.locator('a[href="#extra"]>p').hover();
+  assert.equal(await bg('a[href="#extra"]>p'), 'rgba(0, 0, 0, 0)');
+  await summary.tap();
+  await firstGroup.locator('summary').tap();
+  assert.equal(await rich(), original);
   const set = async (appearanceMode, appearanceDepth = 'black') => {
     await page.evaluate(p => {
       window.pref = JSON.stringify(p);
@@ -1385,6 +1437,7 @@ async function appearanceReplay(t) {
     if (depth) {
       assert.equal(await bg('body'), expected[depth]);
       assert.equal(await bg('.site-backdrop'), expected[depth]);
+      await verifyReadingColors(depth);
     }
     assert.equal(await css('summary span'), 'rgb(0, 168, 133)');
     assert.equal(await css('summary span','fontSize'), '18px');
@@ -1397,6 +1450,9 @@ async function appearanceReplay(t) {
   assert.deepEqual(await colors.locator('a').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).backgroundColor)), swatches);
   assert.equal(await bg('.site-backdrop'), 'rgb(255, 255, 255)');
   assert.equal(await bg('body'), 'rgb(255, 255, 255)');
+  assert.equal(await bg('.bg-secondary.details'), 'rgb(245, 245, 245)');
+  assert.equal(await bg('.reply-quote'), 'rgb(236, 236, 236)');
+  assert.equal(await css('.page-title','borderBottomColor'), 'rgb(225, 231, 236)');
   // Cross a minute boundary without waiting for real time. A hidden tab
   // reconciles with local wall time when it becomes visible again.
   await page.clock.setSystemTime(new Date(await page.evaluate(() => +new Date(2026,0,1,18,59,50))));
@@ -1425,6 +1481,7 @@ async function appearanceReplay(t) {
   await setID('.offcanvas-wrapper','mycolor-6');
   await page.waitForSelector('html[data-esj-dark=standard]');
   assert.equal(await bg('body'), 'rgb(255, 255, 255)');
+  assert.equal(await css('.comment-text'), 'rgb(34, 34, 34)');
   assert.equal(await colors.getAttribute('aria-disabled'), 'false');
   await page.emulateMedia({ colorScheme:'dark' });
   assert.equal(await bg('body'), 'rgb(255, 255, 255)');
@@ -1437,11 +1494,30 @@ async function appearanceReplay(t) {
   assert.equal(await bg('#esj-download-panel .esj-epub'), 'rgb(60, 102, 77)');
   for (const preset of ['mycolor-1','mycolor-6']) {
     await setID('.offcanvas-wrapper',preset);
+    await verifyReadingColors('black');
     assert.equal(await css('#HoverTreeScroll .linktit'), 'rgb(136, 204, 235)');
     assert.equal(await css('.widget-title h3'), 'rgb(225, 229, 232)');
     assert.equal(await css('.btn-prev','borderTopColor'), 'rgb(61, 72, 82)');
     assert.equal(await css('summary span'), 'rgb(0, 168, 133)');
     assert.equal(await page.locator('.offcanvas-wrapper').getAttribute('id'), preset);
+  }
+
+  const { page: desktop } = await checkout(t, { candidate:true, preferences:{appearanceMode:'dark'}, respond });
+  await desktop.goto(origin + bookPath);
+  assert(await desktop.evaluate(() => matchMedia('(hover:hover) and (pointer:fine)').matches));
+  const menuLink = desktop.locator('a[href="#sidebar"]');
+  await menuLink.hover();
+  assert.equal(await menuLink.evaluate(el => getComputedStyle(el).color), 'rgb(136, 204, 235)');
+  const chapter = desktop.locator('a[href="#test"]>p');
+  await chapter.hover();
+  assert.deepEqual(await chapter.evaluate(el => [getComputedStyle(el).color,getComputedStyle(el).backgroundColor]),
+    ['rgb(136, 204, 235)','rgb(45, 53, 59)']);
+  const heading = desktop.locator('#chapterList summary').last();
+  await desktop.keyboard.press('Tab');
+  for (const target of [menuLink,heading]) {
+    await target.focus();
+    assert.deepEqual(await target.evaluate(el => [el.matches(':focus-visible'),getComputedStyle(el).outlineStyle]),
+      [true,'solid']);
   }
 }
 

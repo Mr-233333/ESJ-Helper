@@ -12,6 +12,13 @@ const chrome = `:not(:where(${authored},${authored} *,.customizer *))`;
 // The two native dark presets give these site roles ID-scoped !important colors.
 const nativeDark = `${site} :where(header.navbar,.offcanvas-wrapper):is(#mycolor-1,#mycolor-6)`;
 const siteText = `:is(${site},${nativeDark})`;
+const authorInk = ':where([color],[style*="color" i])';
+const authorBackground = ':where([bgcolor],[style*="background" i])';
+const readingColumn = 'section.container>.row>.col-xl-9.col-lg-8.p-r-30';
+const sidebarCurrent = ':is(.offcanvas-menu li.active>span>a,.offcanvas-menu li.active>a,.offcanvas-menu a[aria-current=page])';
+const chapterCurrent = ':is(a,p):is(.active,[aria-current=page])';
+const chapterRow = `a>p:not(.non,${chapterCurrent},${authorBackground})`;
+const quote = ':is(.comment-body>blockquote,.comment-body>blockquote blockquote)';
 const fields = ':is(.form-control,.form-select,textarea,select,input:is([type=text],[type=search],[type=password],[type=email],:not([type])))';
 const buttons = ':is(.btn-primary,.btn-forum,.btn-outline-primary,.btn-danger,.btn-outline-danger,.btn-warning,.btn-outline-warning,.btn-success,.btn-outline-success,.btn-info,.btn-outline-info,.btn-secondary,.btn-outline-secondary,.btn-default,.btn-light,.btn-sort)';
 const actions = `:is(${siteText},${helper}) ${buttons}${chrome}:not(#esj-download-trigger)`;
@@ -46,7 +53,7 @@ export const appearanceStyles = `
     background-color:var(--esj-page)!important; color:var(--esj-text)!important;
   }
   ${site} .customizer :is(.customizer-body,.customizer-toggle) { background-color:var(--esj-gear)!important; }
-  ${site} :is(.topbar,.card,.card-header,.card-footer,.sub-menu,.dropdown-menu,.toolbar-dropdown,.modal-content,.comment-body,.comment-header,
+  ${site} :is(.topbar,.card,.card-header,.card-footer,.sub-menu,.dropdown-menu,.toolbar-dropdown,.modal-content,.comment-body,.comment-header,.bg-secondary.details,
     .user-info-wrapper,.user-info-wrapper>.user-cover,.list-group-item,.page-link,.pagination a,.bootpag a,.site-search)${chrome} {
     background-color:var(--esj-panel)!important; color:var(--esj-text)!important; border-color:var(--esj-edge)!important;
   }
@@ -55,17 +62,18 @@ export const appearanceStyles = `
   ${siteText} :is(.page-title h1,.widget-title h3,.widget-title:is(h2,h3,h4),.product-title a,.card-title,.card-title>a,.card-author>a,
     .user-data h4,.offcanvas-container .user-name,.offcanvas-menu .back-btn>a,.toolbar .search,.toolbar .account,
     .site-menu li span,.site-menu a,.offcanvas-menu a,.offcanvas-toggle,.menu-toggle,.sidebar-close,.search-tools :is(.clear-search,.close-search),
-    .navi-link,.nav-link,.dropdown-item,.forum-board a,.forum-board td,.forum-list td,.book-detail>h2:not([style]),.forum-detail>h2:not([style]),
+    .navi-link,.nav-link,.dropdown-item,.forum-board a,.forum-board td,.forum-list td,
+    :is(.book-detail>h2,.forum-detail>h2,:where(${readingColumn})>h2,h4:where(#reply)):not(${authorInk}),
     .comment .reply-link,.comment-body .show-more,.modal-title,.modal .close,.entry-navigation .view-all)${chrome} { color:var(--esj-text)!important; }
   ${siteText} :is(#HoverTreeScroll h3>a.linktit,.widget-title .column>a,.card-body .card-ep a,.widget-categories a,.widget-links li>a,
-    .comment-title a,
-    .site-menu li.active>a,.site-menu li.active>a span,.offcanvas-menu li.active>span>a,.offcanvas-menu li.active>span>a span)${chrome},
-  ${siteText} :is(.site-menu,.offcanvas-menu,.widget-categories,.widget-links,.entry-navigation) a${chrome}:not(${unavailable})${interactive} {
+    .comment-title a,.single-post-meta a,${readingColumn} .sp-buttons a.m-l-5,
+    .site-menu li.active>a,.site-menu li.active>a span,${sidebarCurrent},${sidebarCurrent} span)${chrome},
+  ${siteText} :is(.site-menu,.widget-categories,.widget-links,.entry-navigation) a${chrome}:not(${unavailable})${interactive} {
     color:var(--esj-link)!important;
   }
   ${site} .site-menu>ul>li.active>a { border-top-color:var(--esj-link)!important; }
   ${site} .offcanvas-menu .back-btn>a { background-color:var(--esj-panel)!important; }
-  ${site} :is(.offcanvas-menu .back-btn>a,.comment .reply-link,.comment-body .show-more)${interactive} {
+  ${site} :is(.comment .reply-link,.comment-body .show-more)${interactive} {
     background-color:var(--esj-hover)!important; color:var(--esj-link)!important;
   }
   ${siteText} :is(.card-other:not(.widget-title),.card-other:not(.widget-title) .column,.book-update,.user-data span,.text-exp,.text-level,.mem-level,
@@ -74,7 +82,7 @@ export const appearanceStyles = `
   ${site} :is(.page-title,.site-footer,.offcanvas-container,.modal-content,.table,.form-edit,.widget,.entry-navigation)
     :is(.text-gray-dark,.text-dark,.text-white)${chrome} { color:var(--esj-text)!important; }
   ${site} :is(.page-title,.site-footer,.offcanvas-container,.modal-content,.table,.widget) .text-primary${chrome} { color:var(--esj-link)!important; }
-  ${site} :is(.navbar,.site-branding,.offcanvas-toggle,.site-search,.topbar,.tab-content,.nav-tabs,.widget-title,.widget,
+  ${site} :is(.navbar,.site-branding,.offcanvas-toggle,.site-search,.topbar,.tab-content,.nav-tabs,.widget-title,.widget,.page-title,.card>.card-img-tiles,
     .entry-navigation,.modal-header,.modal-footer,.dropdown-divider,.table td,.table th,hr:not([style]))${chrome} {
     border-color:var(--esj-edge)!important;
   }
@@ -162,23 +170,38 @@ export const appearanceStyles = `
   }
   ${actions}:not(${unavailable}):focus-visible { outline:2px solid var(--esj-action); outline-offset:2px; }
 
-  /* Only default ink and native chapter-list states. Keep author-provided styles. */
+  /* Let author styles win on rich text. Only the native presets need an ink override. */
   ${site} :is(.book-detail,.forum-detail,.description,.forum-content,.comment-text,#chapterList) { color:var(--esj-text); }
-  ${site} :is(.description,.forum-content,.comment-text,#chapterList) a:not(.btn) { color:var(--esj-link); }
-  ${site} :is(.forum-content,.description,#chapterList,.comment-text) :is(h2,h3,h4,h5,h6,blockquote) { color:inherit; }
-  ${nativeDark} :is(.comment .comment-text,.forum-content,.card-body)${chrome}:not([style]) { color:var(--esj-text)!important; }
+  ${site} :is(.description,.forum-content,.comment-text,.comment-body>blockquote) a:not(.btn) { color:var(--esj-link); }
+  ${site} :is(.forum-content,.description,.comment-text) :is(h2,h3,h4,h5,h6,blockquote) { color:inherit; }
+  ${nativeDark} :is(.comment .comment-text,.forum-content):not(${authorInk}),
+  ${nativeDark} .card-body${chrome}:not(${authorInk}) { color:var(--esj-text)!important; }
   ${nativeDark} .comment .comment-body { background-color:var(--esj-panel)!important; }
+  ${site} ${quote} { color:inherit; }
+  ${site} ${quote}:not(${authorBackground}) { background-color:var(--esj-control); }
+  ${site} .comment-body>blockquote p::before, ${site} .comment-body>blockquote p::after { color:var(--esj-muted); }
   ${site} .forum-content-report .mark-fixed { background-color:var(--esj-panel)!important; color:var(--esj-text)!important; }
-  ${siteText} #integration #chapterList :is(details,summary,p):not([style]) { color:inherit!important; }
-  ${siteText} #integration #chapterList :is(p:not(.non),details,summary):not([style]) { border-color:var(--esj-edge)!important; }
-  ${siteText} #integration #chapterList :is(p:not(.non),summary):not([style]):is(:hover,:focus-visible) {
-    color:var(--esj-link)!important;
+  ${site} #chapterList :is(details,summary,p,a[href]:not(.btn)) { color:inherit; }
+  ${nativeDark} #chapterList p:not(${authorInk}) { color:inherit!important; }
+  ${siteText} #chapterList :is(p:not(.non),details,summary):not([style*="border" i]) { border-color:var(--esj-edge)!important; }
+  ${site} #chapterList ${chapterRow} { background-color:transparent; }
+  ${siteText} #chapterList ${chapterCurrent}:not(${authorInk}) { color:var(--esj-selected-text)!important; }
+  ${siteText} #chapterList ${chapterCurrent}:not([style*="border" i]) { border-color:var(--esj-field)!important; }
+  ${site} #chapterList ${chapterCurrent}:not(${authorBackground}) { background-color:var(--esj-selected); }
+
+  /* Keep mobile hover from becoming a selected state, including the site's own link hover. */
+  ${site} :is(.offcanvas-menu a,#chapterList summary,#chapterList a[href]):focus-visible {
+    outline:2px solid var(--esj-link); outline-offset:2px;
   }
-  ${site} #integration #chapterList p:hover:not(.non,[style]) { background-color:var(--esj-hover); }
-  ${siteText} #integration #chapterList :is(p.active,a.active,[aria-current=page]):not([style]) {
-    color:var(--esj-selected-text)!important; border-color:var(--esj-field)!important;
+  ${site} :is(.offcanvas-menu a,#chapterList summary,#chapterList ${chapterRow}):not(${unavailable},${chapterCurrent},${chapterCurrent}>p,${authorBackground}):active {
+    background-color:var(--esj-hover)!important;
   }
-  ${site} #integration #chapterList p.active:not([style]) { background-color:var(--esj-selected); }
+  @media (hover:hover) and (pointer:fine) {
+    ${siteText} .offcanvas-menu a:not(${unavailable}):hover { color:var(--esj-link)!important; }
+    ${site} .offcanvas-menu .back-btn>a:hover { background-color:var(--esj-hover)!important; }
+    ${site} #chapterList :is(summary,a[href]):hover { color:var(--esj-link); }
+    ${site} #chapterList ${chapterRow}:not(${chapterCurrent}>p):hover { background-color:var(--esj-hover); }
+  }
 
   /* Froala chrome, including popups mounted outside the editor container. */
   ${site} :is(.fr-toolbar,.fr-wrapper,.fr-popup,.fr-modal-wrapper,.fr-modal-head,.fr-modal-body,.fr-dropdown-wrapper,.fr-dropdown-content,
@@ -189,7 +212,7 @@ export const appearanceStyles = `
   ${site} .fr-wrapper .fr-element:not([style*="background" i]) { background-color:var(--esj-panel)!important; }
   ${site} .fr-box .fr-counter { color:var(--esj-muted)!important; }
   ${site} .fr-wrapper .fr-placeholder { color:var(--esj-placeholder)!important; }
-  ${site} :is(.fr-toolbar,.fr-popup) .fr-separator { background-color:var(--esj-edge)!important; }
+  ${site} :is(.fr-toolbar .fr-newline,:is(.fr-toolbar,.fr-popup) .fr-separator) { background-color:var(--esj-edge)!important; }
   ${site} ${editorButtons} { color:var(--esj-text)!important; }
   ${site} ${editorButtons} svg :is(path,rect,polygon,circle):not([fill],[stroke],[style]) { fill:currentColor!important; }
   ${site} ${editorButtons}.fr-dropdown::after { border-top-color:currentColor!important; }

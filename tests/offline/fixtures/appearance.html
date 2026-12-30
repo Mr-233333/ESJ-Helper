@@ -5,7 +5,14 @@
 /* Paint inputs taken from the offline, redacted site samples. */
 body,.offcanvas-wrapper { background:white!important; }
 a { color:#0da9ef; }
-h3,h4,h5 { color:#374250; }
+h2,h3,h4,h5 { color:#374250; }
+.bg-faded,.bg-secondary { background-color:#f5f5f5!important; }
+.page-title { border-bottom:1px solid #e1e7ec; background-color:#f5f5f5; }
+.card-img-tiles { display:block; border-bottom:1px solid #e1e7ec; }
+blockquote { background:#ececec; color:#aaa; }
+blockquote p::before,blockquote p::after { content:'"'; color:#9da9b9; }
+.offcanvas-menu ul li a { color:#606975; }
+.offcanvas-menu ul li a:hover { color:#0da9ef; }
 hr,.widget-title,.entry-navigation { border:0; border-top:1px solid #e1e7ec; }
 .widget-title { display:flex; justify-content:space-between; }
 .card-other { color:#9da9b9!important; }
@@ -22,6 +29,8 @@ hr,.widget-title,.entry-navigation { border:0; border-top:1px solid #e1e7ec; }
 .fr-toolbar .fr-command.fr-btn svg path { fill:#333; }
 .fr-toolbar .fr-command.fr-btn.fr-dropdown.fr-active { background:#d6d6d6; }
 .fr-separator { background:#ebebeb; display:inline-block; width:1px; height:1em; }
+.fr-toolbar .fr-newline { height:1px; background:#efefef; }
+.fr-toolbar.fr-bottom.fr-toolbar-open .fr-newline { background:#fff; }
 .second-toolbar { border:1px solid #ccc; border-top:0; background:#fff; border-radius:0 0 10px 10px; }
 .fr-box .fr-counter { color:#999; }
 .nav-tabs .nav-link { color:#606975; }
@@ -33,10 +42,18 @@ hr,.widget-title,.entry-navigation { border:0; border-top:1px solid #e1e7ec; }
 :is(#mycolor-1,#mycolor-6) .card-body,:is(#mycolor-1,#mycolor-6) .column,
 :is(#mycolor-1,#mycolor-6) .user-data span,:is(#mycolor-1,#mycolor-6) .btn-outline-secondary,
 :is(#mycolor-1,#mycolor-6) #integration p { color:#ccc!important; }
+:is(#mycolor-1,#mycolor-6) .comment .comment-text { color:#222!important; }
+:is(#mycolor-1,#mycolor-6) .forum-content { color:#ddd!important; }
 .customizer-color-switch>a { display:inline-block; width:20px; height:20px; border-radius:50%; }
 </style></head>
 <body>
 <div class="site-backdrop"></div>
+<div id="mobile-menu" class="offcanvas-container"><nav class="offcanvas-menu">
+  <ul class="menu">
+    <li class="active"><span><a href="#home"><span>目前位置</span></a></span></li>
+    <li><span><a href="#sidebar">分類</a></span></li>
+  </ul>
+</nav></div>
 <header class="navbar">
   <nav class="site-menu"><ul><li class="active"><a href="/"><span>首頁</span></a></li></ul></nav>
   <div class="customizer">
@@ -63,7 +80,9 @@ hr,.widget-title,.entry-navigation { border:0; border-top:1px solid #e1e7ec; }
     <div id="HoverTreeScroll"><ul><li><h3><a class="linktit" href="#news">站點公告</a></h3></li></ul></div>
     <div class="widget-title card-other"><div class="column"><h3>最新更新</h3></div>
       <div class="column text-right"><a href="#latest">查看更多</a></div></div>
-    <div class="card"><div class="card-body">
+    <div class="card"><a href="#cover" class="card-img-tiles"><div class="inner"><div class="main-img">
+      <img src="/images/cover.png" width="40" height="60" alt="測試封面">
+    </div></div></a><div class="card-body">
       <h5 class="card-title"><a href="#book">測試書</a></h5>
       <div class="card-ep"><a href="/forum/9001/101.html">最新章節</a></div>
       <div class="card-other"><div class="column">閱讀次數</div></div>
@@ -84,6 +103,7 @@ hr,.widget-title,.entry-navigation { border:0; border-top:1px solid #e1e7ec; }
         <div class="fr-toolbar"><button class="fr-command fr-btn fr-dropdown fr-active" type="button">選項</button>
           <div class="fr-dropdown-menu"><div class="fr-dropdown-wrapper"><div class="fr-dropdown-content">段落</div></div></div>
           <span class="fr-separator"></span><div class="fr-color-set"><span style="background:#9365b8">色</span></div>
+          <div class="fr-newline"></div>
         </div>
         <div class="fr-wrapper"><div class="fr-element fr-view" contenteditable><b style="color:#fba026">編輯</b></div></div>
         <div class="second-toolbar"><span class="fr-counter">計數</span></div>
@@ -93,17 +113,47 @@ hr,.widget-title,.entry-navigation { border:0; border-top:1px solid #e1e7ec; }
       <a class="btn btn-secondary btn-sort" href="#sort">排序</a></div></div>
     <div class="alert alert-danger"><a class="btn-primary btn-send">發送</a><a class="btn-primary btn-modify">修改</a>
       <button class="btn-danger" disabled>停用</button><input type="submit" class="btn-success"></div>
-    <div class="description"><div class="card" style="background:#553982"><a class="btn btn-primary" style="color:#ffd080" href="#note">作者連結</a></div></div>
+    <div class="bg-secondary p-20 margin-top-1x details"><div class="row"><div class="col-md-12">
+      <div class="description"><p>測試簡介 <a href="#synopsis-link">連結</a></p>
+        <div class="card" style="background:#553982"><a class="btn btn-primary" style="color:#ffd080" href="#note">作者連結</a></div>
+      </div>
+    </div></div></div>
     <ul class="nav nav-tabs"><li class="nav-item"><a class="nav-link active" href="#list"><span>目錄</span></a></li>
       <li class="nav-item"><a class="nav-link" href="#comment">評論</a></li></ul>
     <div id="integration"><div id="chapterList">
-      <details open><summary><strong><span style="color:#00a885;font-size:18px">作者</span></strong></summary>
-      <p class="non" style="background:#553982;color:white">說明</p><hr style="background:linear-gradient(red,blue)">
-      <a href="#test"><p>章節</p></a><a href="/forum/9001/101.html">第一章</a><p class="active">已選</p></details>
+      <details open><summary style="user-select:none"><strong><span style="color:#00a885;font-size:18px">作者</span></strong></summary>
+        <p class="non" style="background:#553982;color:white">說明</p><hr style="background:linear-gradient(red,blue)">
+        <a href="#test"><p style="font-size:19px">章節</p></a><a href="/forum/9001/101.html">第一章</a>
+        <a href="#authored"><p style="background:linear-gradient(#553982,#34245a);color:#ffd080!important">自訂章名</p></a>
+        <a href="#current"><p class="active">已選</p></a>
+        <ul><li><a href="#list-chapter" style="font-size:17px">列表章名</a></li></ul>
+      </details>
+      <details><summary>第二組</summary><a href="#extra"><p>附錄</p></a></details>
     </div></div>
     <div class="entry-navigation"><div class="column"><a href="#prev" class="btn btn-outline-secondary btn-prev">前章</a></div>
       <div class="column"><a href="#next" class="btn btn-outline-secondary btn-next disabled">下章</a></div></div>
   </section>
+  <div class="page-title"><h1>閱讀頁</h1></div>
+  <section class="container"><div class="row"><div class="col-xl-9 col-lg-8 p-r-30">
+    <h2 style="user-select:none">本章標題</h2>
+    <ul class="single-post-meta"><li><a href="#author">作者</a></li></ul>
+    <div class="sp-buttons"><a class="m-l-5" href="#report">錯漏字回報</a></div>
+    <div class="forum-content mt-3" style="line-height:1.6">
+      <p>正文 <a href="#reading-link">延伸閱讀</a></p>
+      <blockquote style="background:#3e5323;color:#ffd080"><h3 style="color:#ffd080">作者引用</h3></blockquote>
+    </div>
+    <div class="comment"><div class="comment-body">
+      <blockquote class="reply-quote"><p>上則回覆 <a href="#quote-link">連結</a></p>
+        <blockquote><p>巢狀引用</p></blockquote>
+      </blockquote>
+      <p class="comment-text" style="user-select:none">測試留言 <span style="font-size:16px;color:#00a885">作者色</span></p>
+    </div></div>
+    <h4 id="reply" class="padding-top-2x pb-1">你的回應</h4>
+    <div class="commentEditor"><div class="fr-box fr-basic fr-bottom">
+      <div class="fr-toolbar fr-bottom fr-toolbar-open"><div class="fr-newline"></div></div>
+      <div class="second-toolbar"><span class="fr-counter">計數</span></div>
+    </div></div>
+  </div></div></section>
   <footer class="site-footer"><span class="footer-copyright">測試頁尾</span></footer>
 </div>
 </body></html>
