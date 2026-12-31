@@ -1378,6 +1378,67 @@ async function appearanceReplay(t) {
     standard: ['36, 39, 40', '41, 45, 47', '225, 229, 232', '178, 188, 197', '136, 204, 235', '70, 78, 84', '227, 243, 251'],
     black: ['17, 20, 23', '26, 30, 33', '225, 229, 232', '170, 182, 191', '136, 204, 235', '52, 61, 69', '225, 243, 254'],
   };
+  async function verifyDynamicColors(depth, nativeTable = 'rgba(0, 0, 0, 0)') {
+    const [panel,control,text,,link,edge] = (palette[depth] ?? []).map(value => 'rgb(' + value + ')');
+    const mask = await page.locator('#create-book-loading').evaluate(template => {
+      const overlay = template.content.firstElementChild.cloneNode(true);
+      document.body.append(overlay);
+      const frame = getComputedStyle(overlay);
+      const box = getComputedStyle(overlay.querySelector('.mloading-bar'));
+      const label = getComputedStyle(overlay.querySelector('.mloading-text'));
+      const icon = getComputedStyle(overlay.querySelector('.mloading-icon'));
+      const first = [frame.backgroundColor,box.backgroundColor,box.color,label.color,frame.display,frame.position,frame.zIndex,icon.display];
+      overlay.classList.remove('mloading-mask');
+      const unmasked = frame.backgroundColor;
+      overlay.classList.remove('active');
+      const closed = frame.display;
+      overlay.remove();
+      return [...first,unmasked,closed];
+    });
+    const nativeLabel = 'rgb(153, 153, 153)';
+    assert.deepEqual(mask, [depth ? 'rgba(0, 0, 0, 0.62)' : 'rgba(233, 233, 232, 0.75)', panel ?? 'rgb(255, 255, 255)',
+      text ?? nativeLabel,text ?? nativeLabel,'block','fixed','1600','inline','rgba(233, 233, 232, 0)','none'], 'mLoading on insertion and close');
+
+    await page.locator('#create-book-form').evaluate(template => {
+      setTimeout(() => document.body.append(template.content.cloneNode(true)), 20);
+    });
+    await page.clock.fastForward(20);
+    const wells = await page.locator('#createBook #detail').evaluate(detail => {
+      const group = detail.querySelector('.form-group-row');
+      group.after(group.cloneNode(true));
+      return [...detail.querySelectorAll('.well')].map(well => {
+        const style = getComputedStyle(well);
+        return [style.backgroundColor,style.borderTopColor,style.borderRadius,style.padding,
+          ...[...well.querySelectorAll('input')].map(input => getComputedStyle(input).backgroundColor)];
+      });
+    });
+    const well = [panel ?? 'rgb(245, 245, 245)',edge ?? 'rgb(221, 230, 233)','15px','10px 19px',
+      control ?? 'rgb(255, 255, 255)',control ?? 'rgb(255, 255, 255)'];
+    assert.deepEqual(wells, [well,well], 'initial and added link groups');
+    await page.locator('#createBook').evaluate(el => el.remove());
+
+    const loading = page.locator('.fixed-table-loading');
+    assert.equal(await loading.textContent(), 'Loading, please wait...');
+    assert(await loading.isVisible());
+    assert.deepEqual(await Promise.all([
+      bg('.fixed-table-container'),bg('.fixed-table-loading'),bg('.fixed-table-pagination'),bg('#dataTable tbody'),
+    ]), [panel ?? 'rgb(255, 255, 255)',panel ?? 'rgb(255, 255, 255)',panel ?? nativeTable,panel ?? nativeTable],
+      'Bootstrap Table container, loading, pagination and tbody surfaces');
+    if (depth) {
+      assert.equal(await css('.fixed-table-loading'), text);
+      assert.equal(await css('.fixed-table-pagination'), text);
+      assert.equal(await css('.fixed-table-container','borderTopColor'), edge);
+    }
+    await loading.evaluate(el => { el.style.display = 'none'; });
+    assert(await loading.isHidden());
+    assert(await page.locator('.no-records-found').isVisible());
+    assert(await page.locator('.fixed-table-pagination').isHidden());
+    assert.equal(await css('.fixed-table-body','overflowX'), 'auto');
+    await loading.evaluate(el => { el.style.display = 'block'; });
+
+    assert.equal(await css('a[href="#board-title"]'), link ?? 'rgb(13, 169, 239)');
+    assert.equal(await css('a[href="#board-color"]'), 'rgb(149, 96, 50)');
+  }
   async function verifyPanels(panel, emptyCell = panel, ink) {
     // Replay both the site's frame and the archived wrapper with the same native ID.
     const frames = await page.locator('#details').evaluate((frame,checkInk) => {
@@ -1473,7 +1534,7 @@ async function appearanceReplay(t) {
       window.pref = JSON.stringify(p);
       document.dispatchEvent(new Event('visibilitychange'));
     }, { appearanceMode, appearanceDepth });
-    await page.waitForSelector(appearanceMode === 'site' ? 'html:not([data-esj-managed])' : 'html[data-esj-dark=' + appearanceDepth + ']');
+    await page.waitForSelector(appearanceMode === 'site' ? 'html:not([data-esj-managed])' : 'html[data-esj-managed][data-esj-dark=' + appearanceDepth + ']');
   };
   for (const [mode,depth] of [['dark','gray'],['dark','standard'],['dark','black'],['site']]) {
     await set(mode,depth);
@@ -1483,6 +1544,7 @@ async function appearanceReplay(t) {
       assert.equal(await bg('.site-backdrop'), expected[depth]);
       await verifyReadingColors(depth);
     }
+    await verifyDynamicColors(depth);
     assert.equal(await css('summary span'), 'rgb(0, 168, 133)');
     assert.equal(await css('summary span','fontSize'), '18px');
     assert.equal(await bg('p.non'), 'rgb(85, 57, 130)');
@@ -1521,10 +1583,13 @@ async function appearanceReplay(t) {
   const setID = (selector, id) => page.locator(selector).evaluate((el,id) => { el.id = id; }, id);
   await setID('header.navbar','mycolor-1');
   await page.waitForSelector('html[data-esj-dark=standard]');
+  await setID('.offcanvas-wrapper','mycolor-1');
+  await verifyDynamicColors(undefined,'rgb(24, 26, 27)');
   await setID('.offcanvas-wrapper','mycolor-0');
   await page.waitForSelector('html:not([data-esj-dark])');
   await setID('.offcanvas-wrapper','mycolor-6');
   await page.waitForSelector('html[data-esj-dark=standard]');
+  await verifyDynamicColors(undefined,'rgb(60, 60, 60)');
   assert.equal(await bg('body'), 'rgb(255, 255, 255)');
   assert.equal(await css('.comment-text'), 'rgb(34, 34, 34)');
   assert.equal(await colors.getAttribute('aria-disabled'), 'false');
@@ -1540,6 +1605,7 @@ async function appearanceReplay(t) {
   for (const preset of ['mycolor-1','mycolor-6']) {
     await setID('.offcanvas-wrapper',preset);
     await verifyReadingColors('black');
+    await verifyDynamicColors('black');
     assert.equal(await css('#HoverTreeScroll .linktit'), 'rgb(136, 204, 235)');
     assert.equal(await css('.widget-title h3'), 'rgb(225, 229, 232)');
     assert.equal(await css('.btn-prev','borderTopColor'), 'rgb(61, 72, 82)');
@@ -1567,6 +1633,34 @@ async function appearanceReplay(t) {
   const record = desktop.locator('#member-tables .table-striped tbody tr').first();
   await record.hover();
   assert.equal(await record.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(45, 53, 59)');
+
+  // Simulate a populated plugin response and expose its existing pagination.
+  await desktop.locator('.bootstrap-table').evaluate(plugin => {
+    plugin.querySelector('.fixed-table-loading').style.display = 'none';
+    plugin.querySelector('#dataTable tbody').innerHTML = '<tr><td>第 1 筆</td><td>10</td></tr>' +
+      '<tr class="table-success"><td>已處理</td><td>20</td></tr>';
+    plugin.querySelector('.fixed-table-pagination').style.display = 'block';
+  });
+  const pagination = desktop.locator('.fixed-table-pagination');
+  assert(await pagination.isVisible());
+  const paint = locator => locator.evaluate(el => [getComputedStyle(el).backgroundColor,getComputedStyle(el).color]);
+  assert.deepEqual(await paint(pagination), ['rgb(36, 39, 40)','rgb(225, 229, 232)']);
+  assert.deepEqual(await paint(pagination.locator('.page-number:not(.active) a')), ['rgb(36, 39, 40)','rgb(225, 229, 232)']);
+  assert.deepEqual(await paint(pagination.locator('.active a')), ['rgb(36, 72, 90)','rgb(227, 243, 251)']);
+  assert.deepEqual(await paint(pagination.locator('.disabled a')), ['rgb(36, 39, 40)','rgb(178, 188, 197)']);
+  await pagination.locator('a[href="#record-2"]').click();
+  assert.match(desktop.url(), /#record-2$/);
+  const populated = desktop.locator('#dataTable tbody tr').first();
+  await populated.locator('td').first().hover();
+  assert.equal(await populated.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(45, 53, 59)');
+  assert.deepEqual(await paint(desktop.locator('#dataTable .table-success td').first()), ['rgb(195, 230, 203)','rgb(225, 229, 232)']);
+  const title = desktop.locator('a[href="#board-title"]');
+  await title.hover();
+  assert.equal(await title.evaluate(el => getComputedStyle(el).color), 'rgb(136, 204, 235)');
+  await desktop.keyboard.press('Tab');
+  await title.focus();
+  assert.deepEqual(await title.evaluate(el => [el.matches(':focus-visible'),getComputedStyle(el).color]), [true,'rgb(136, 204, 235)']);
+  assert.equal(await desktop.locator('a[href="#board-action"]').evaluate(el => getComputedStyle(el).color), 'rgb(255, 175, 185)');
 }
 
 test('O22 Double initialization mounts one set of controls and the settings route restores page content', async t => {

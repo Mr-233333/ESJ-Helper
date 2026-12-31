@@ -56,6 +56,7 @@ export const appearanceStyles = `
     background-color:var(--esj-page)!important; color:var(--esj-text)!important;
   }
   ${site} .customizer :is(.customizer-body,.customizer-toggle) { background-color:var(--esj-gear)!important; }
+  ${site} #createBook .modal-body #detail .well${chrome},
   ${site} :is(.topbar,.card,.card-header,.card-footer,.sub-menu,.dropdown-menu,.toolbar-dropdown,.modal-content,.comment-body,.comment-header,
     .user-info-wrapper,.user-info-wrapper>.user-cover,.list-group-item,.page-link,.pagination a,.bootpag a,.site-search)${chrome} {
     background-color:var(--esj-panel)!important; color:var(--esj-text)!important; border-color:var(--esj-edge)!important;
@@ -64,6 +65,8 @@ export const appearanceStyles = `
   ${site} #details.bg-secondary {
     background-color:var(--esj-panel)!important; color:var(--esj-text); border-color:var(--esj-edge)!important;
   }
+  ${site} .mloading.mloading-mask { background-color:var(--esj-backdrop)!important; }
+  ${site} .mloading .mloading-bar { background-color:var(--esj-panel)!important; color:var(--esj-text)!important; }
 
   /* Titles, links and metadata in the site's own lists and chrome. */
   ${siteText} :is(.page-title h1,.widget-title h3,.widget-title:is(h2,h3,h4),.product-title a,.card-title,.card-title>a,.card-author>a,
@@ -72,6 +75,7 @@ export const appearanceStyles = `
     .navi-link,.nav-link,.dropdown-item,.forum-board a,.forum-board td,.forum-list td,
     :is(.book-detail>h2,.forum-detail>h2,:where(${readingColumn})>h2,h4:where(#reply)):not(${authorInk}),
     .comment .reply-link,.comment-body .show-more,.modal-title,.modal .close,.entry-navigation .view-all)${chrome} { color:var(--esj-text)!important; }
+  ${site} table.forum-board-detail>tbody>tr>td>a${tableChrome}:not(.btn,[class*="text-"],${authorInk},${unavailable}),
   ${siteText} :is(#HoverTreeScroll h3>a.linktit,.widget-title .column>a,.card-body .card-ep a,.widget-categories a,.widget-links li>a,
     .comment-title a,.single-post-meta a,${readingColumn} .sp-buttons a.m-l-5,
     .site-menu li.active>a,.site-menu li.active>a span,${sidebarCurrent},${sidebarCurrent} span)${chrome},
@@ -149,6 +153,10 @@ export const appearanceStyles = `
   }
   ${site} select${chrome} :is(option,optgroup) { background-color:var(--esj-control); color:var(--esj-text); }
 
+  ${site} .bootstrap-table :is(.fixed-table-container,.fixed-table-loading,.fixed-table-pagination)${tableChrome} {
+    background-color:var(--esj-panel)!important; color:var(--esj-text)!important; border-color:var(--esj-edge)!important;
+  }
+  ${site} .bootstrap-table #dataTable>tbody${tableChrome},
   ${site} .alert${chrome},
   ${site} :is(.table,.table-responsive,.table :is(thead,tbody,tfoot,tr,th,td):is(.bg-white,.bg-light,.table-light),
     .table :is(.thead-light,.thead-dark) th)${tableChrome} {

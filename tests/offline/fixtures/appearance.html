@@ -14,6 +14,24 @@ h2,h3,h4,h5 { color:#374250; }
 .table-striped tbody tr:nth-of-type(odd) { background-color:#f5f5f5; }
 .table-hover tbody tr:hover { background-color:rgba(0,0,0,.075); }
 .table-success,.table-success>td { background-color:#c3e6cb; }
+/* Site plugin colors and native preset conflicts. */
+.mloading { display:none; position:absolute; z-index:1600; background:rgba(233,233,232,0); }
+.mloading.active { display:block; }
+.mloading.mloading-mask { background:rgba(233,233,232,.75); }
+.mloading-full { position:fixed; width:100%; height:100%; top:0; left:0; }
+.mloading-bar { background:#fff; color:#999; border-radius:7px; padding:20px 15px; }
+.modal-body #detail .well {
+  background-color:#f5f5f5; border:1px solid #dde6e9; border-radius:15px; padding:10px 19px; margin-bottom:5px;
+}
+.modal-body #detail .well input { margin-bottom:5px; }
+.fixed-table-container { position:relative; background:#fff; }
+.fixed-table-body { overflow-x:auto; }
+.fixed-table-loading { position:absolute; background:#fff; }
+.fixed-table-pagination { padding:20px; }
+.fixed-table-pagination .pagination a { background:#fff; }
+#mycolor-1 #dataTable tbody,#mycolor-1 .fixed-table-pagination { background-color:#181a1b; }
+#mycolor-6 #dataTable tbody,#mycolor-6 .fixed-table-pagination { background-color:#3c3c3c; }
+.forum-board-detail a:hover,.forum-board-detail a:focus { color:#087dab; }
 .page-title { border-bottom:1px solid #e1e7ec; background-color:#f5f5f5; }
 .card-img-tiles { display:block; border-bottom:1px solid #e1e7ec; }
 blockquote { background:#ececec; color:#aaa; }
@@ -145,6 +163,28 @@ hr,.widget-title,.entry-navigation { border:0; border-top:1px solid #e1e7ec; }
           <tr class="table-success"><td>已處理</td></tr></tbody>
       </table>
     </div>
+    <div class="table-responsive"><div class="bootstrap-table"><div class="fixed-table-container">
+      <div class="fixed-table-body">
+        <div class="fixed-table-loading" style="top:72px;display:block">Loading, please wait...</div>
+        <table id="dataTable" class="table-hover forum-list table" style="min-width:450px">
+          <thead><tr><th>時間</th><th>經驗值</th></tr></thead>
+          <tbody><tr class="no-records-found"><td colspan="2">目前尚無任何資料</td></tr></tbody>
+        </table>
+      </div>
+      <div class="fixed-table-pagination" style="display:none">
+        <div class="pull-left pagination-detail"><span class="pagination-info">第 1 頁</span></div>
+        <div class="pull-right pagination"><ul class="pagination">
+          <li class="page-pre disabled"><a href="#record-previous">上一頁</a></li>
+          <li class="page-number active"><a href="#record-1">1</a></li>
+          <li class="page-number"><a href="#record-2">2</a></li>
+        </ul></div>
+      </div>
+    </div></div></div>
+    <div class="table-responsive"><table class="table forum-board-detail"><tbody><tr>
+      <td><a href="#board-title">站方公告</a><div class="forum-desc"></div></td>
+      <td><a href="#board-color" style="color:#956032">指定顏色</a></td>
+      <td><a href="#board-action" class="btn btn-danger">管理</a></td>
+    </tr></tbody></table></div>
     <ul class="nav nav-tabs"><li class="nav-item"><a class="nav-link active" href="#list"><span>目錄</span></a></li>
       <li class="nav-item"><a class="nav-link" href="#comment">評論</a></li></ul>
     <div id="integration"><div id="chapterList">
@@ -183,4 +223,26 @@ hr,.widget-title,.entry-navigation { border:0; border-top:1px solid #e1e7ec; }
   </div></div></section>
   <footer class="site-footer"><span class="footer-copyright">測試頁尾</span></footer>
 </div>
+<template id="create-book-loading">
+  <div class="mloading mloading-full mloading-mask active"><div class="mloading-body">
+    <div class="mloading-bar"><img class="mloading-icon"><span class="mloading-text">Loading...</span></div>
+  </div></div>
+</template>
+<template id="create-book-form">
+  <form id="createBook" class="modal fade createBook show" style="display:block">
+    <div class="modal-dialog modal-lg"><div class="modal-content"><div class="modal-body"><div class="tab-content">
+      <div id="detail" class="tab-pane fade active show">
+        <div class="form-group-row">
+          <label class="col-sm-2">其他連結</label><div class="col-sm-10 well">
+            <input class="form-control" name="lname[]" placeholder="請輸入名稱">
+            <input class="form-control" name="link[]" placeholder="請輸入連結">
+          </div>
+        </div>
+        <div class="form-group-row"><div class="col-sm-10 text-right">
+          <a href="#more-links" class="btn btn-info btn-more-link">更多連結</a>
+        </div></div>
+      </div>
+    </div></div></div></div>
+  </form>
+</template>
 </body></html>
