@@ -158,7 +158,7 @@ const respond = async (route, body) => {
 test('O35 Password queue pauses dispatch, verifies reuse once, recovers and counts overlapping mapped chapters', async t => {
   let checking = false;
   const phases = [], submitted = [], requested = [], authorized = new Set();
-  const page = await setup(t, [formLock, formLock, text, text], { chapterConcurrency: 2 }, async (route, index) => {
+  const page = await setup(t, [formLock, formLock, text, text], { chapterConcurrency: 2, appearanceMode:'system' }, async (route, index) => {
     if (!checking) return;
     const request = route.request();
     if (request.method() === 'POST') {

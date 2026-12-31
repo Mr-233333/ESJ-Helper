@@ -11,7 +11,8 @@ export const downloadConcurrencyTiers = {
 };
 
 const appearanceDefaults = {
-  appearanceMode: 'system',
+  appearanceMode: 'site',
+  appearanceTransition: false,
   appearanceDepth: 'standard',
   appearanceStart: '19:00',
   appearanceEnd: '06:00',
@@ -27,7 +28,8 @@ export function appearanceFields(data) {
     appearanceEnd: end = appearanceDefaults.appearanceEnd } = data;
   const valid = validTimes(start, end);
   return {
-    appearanceMode: mode === 'site' || mode === 'dark' || (valid && mode === 'clock') ? mode : 'system',
+    appearanceMode: mode === 'site' || mode === 'system' || mode === 'dark' || (valid && mode === 'clock') ? mode : 'site',
+    appearanceTransition: data.appearanceTransition === true,
     appearanceDepth: depth === 'gray' || depth === 'black' ? depth : 'standard',
     appearanceStart: valid ? start : appearanceDefaults.appearanceStart,
     appearanceEnd: valid ? end : appearanceDefaults.appearanceEnd,
@@ -118,7 +120,7 @@ export function readInitialAppearance() {
     if (sharedStorage.readSync) return parsePreferences(sharedStorage.readSync()) ?? readLocalPreferences() ?? defaultPreferences;
     const seed = JSON.parse(localStorage.getItem(appearanceKey));
     if (seed) return appearanceFields(seed);
-  } catch { /* Use system theme until the first confirmed read. */ }
+  } catch { /* Use native site theme until the first confirmed read. */ }
   return appearanceDefaults;
 }
 

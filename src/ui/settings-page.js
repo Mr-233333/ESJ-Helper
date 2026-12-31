@@ -84,7 +84,7 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} #esj-appearance-panel .form-control {
       flex:0 0 min(58%,17rem); box-sizing:border-box; height:44px; padding-inline:18px 38px;
     }
-    #${settingsPageId} #esj-appearance-panel input {
+    #${settingsPageId} #esj-appearance-panel input[type=time] {
       -webkit-appearance:auto; appearance:auto; padding-inline-end:12px;
       text-align:start; font-variant-numeric:tabular-nums; background-image:none;
     }
@@ -99,6 +99,32 @@ export function mountSettingsPageStyles() {
       width:100%; background:none; color:inherit; font:inherit; border:0; padding:0; text-align:left; cursor:pointer;
     }
     #${settingsPageId} .esj-fold > :first-child { min-width:0; }
+    #${settingsPageId} .esj-appearance-experimental { margin-inline-start:.35em; font-size:.85em; font-weight:400; color:var(--esj-muted); }
+    #${settingsPageId} .esj-appearance-fold { cursor:pointer; }
+    #${settingsPageId} .esj-appearance-fold > :first-child { min-width:0; }
+    #${settingsPageId} .esj-appearance-toggle { width:auto; flex:none; }
+    #${settingsPageId} .esj-appearance-fold small:not([data-mode]),
+    #${settingsPageId} [data-appearance-transition-row] small,
+    #${settingsPageId} .esj-compat-help-row small { margin-top:4px; }
+    #${settingsPageId} .esj-appearance-help {
+      display:inline-flex; align-items:center; justify-content:center; position:relative;
+      --esj-help-size:10px; --esj-help-font:7px;
+      width:var(--esj-help-size); height:var(--esj-help-size); min-width:0; min-height:0; vertical-align:super; padding:0; margin:0 0 0 2px; border:0;
+      border-radius:50%; background:transparent!important; color:var(--esj-muted)!important;
+      cursor:pointer; line-height:1;
+    }
+    #${settingsPageId} .esj-appearance-help[data-appearance-help=experimental] { --esj-help-size:8px; --esj-help-font:6px; }
+    #${settingsPageId} .esj-appearance-help > span {
+      display:inline-flex; align-items:center; justify-content:center; width:var(--esj-help-size); height:var(--esj-help-size);
+      border:1px solid currentColor; border-radius:50%; font-size:var(--esj-help-font); font-weight:600; box-sizing:border-box; line-height:1;
+    }
+    #${settingsPageId} .esj-appearance-help::after {
+      content:''; position:absolute; inset:calc((var(--esj-help-size) - 24px) / 2); border-radius:50%;
+    }
+    #${settingsPageId} .esj-appearance-help:focus-visible { outline:2px solid var(--esj-accent); outline-offset:1px; }
+    #${settingsPageId} [data-appearance-transition-row] strong label,
+    #${settingsPageId} .esj-compat-help-row label { margin:0; font-weight:inherit; }
+
     #${settingsPageId} .esj-fold > :last-child { display:flex; align-items:center; flex:none; gap:8px; }
     #${settingsPageId} [data-mode] { margin:0; line-height:1; white-space:nowrap; }
     #${settingsPageId} .esj-fold svg { transition:transform 180ms ease; }
@@ -184,7 +210,7 @@ export function mountSettingsPageStyles() {
     :root.esj-debug-running #${settingsPageId} { display:none !important; }
     #${settingsPageId} [data-view=diagnostics] label.esj-setting-row { padding-bottom:12px; border-bottom:1px solid var(--esj-edge); }
     #${settingsPageId} .esj-muted { opacity:.52; filter:grayscale(1); }
-    :root #${settingsPageId} .esj-warning:is([data-warning=record],[data-warning=enable])[open] h2,
+    :root #${settingsPageId} .esj-warning:is([data-warning=record],[data-warning=enable],[data-warning=appearance])[open] h2,
     #${settingsPageId} .esj-warning b, #${settingsPageId} [data-check-result] b { color:var(--esj-danger)!important; }
     #${settingsPageId} [data-error] { color:var(--esj-feedback-error,#bc343b)!important; }
     #${settingsPageId} #esj-helper-settings-title:focus,
@@ -196,6 +222,7 @@ export function mountSettingsPageStyles() {
     #${settingsPageId} .esj-warning li { margin:4px 0; }
     #${settingsPageId} .esj-warning h2 { font-size: 20px; font-weight:600; margin: 0; text-align: center; }
     #${settingsPageId} .esj-warning p { text-indent:0; text-align:left; font-size:15px; line-height:inherit; margin:0 0 12px; }
+    #${settingsPageId} .esj-warning:is([data-warning=appearance],[data-warning=appearance-transition],[data-warning=apple-toc],[data-warning=apple-pagination]) p + p { margin-top:1em; }
     #${settingsPageId} .esj-warning li { list-style: disc; }
     #${settingsPageId} [data-warning=debug][open] {
       display:flex; flex-direction:column; max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px); overflow:hidden;

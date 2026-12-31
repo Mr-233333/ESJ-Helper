@@ -20,7 +20,7 @@ export async function checkDiagnostics(t, browser) {
   const book = detail.replace(/<a href="\/forum\/9001\/101.html".*<\/a>/, links.join(''))
     .replace(/<a href="[^"]*\/forum\/9001\/10[239].*?<\/a>/g, '');
   let attempts = 0, missing = 0;
-  const { page } = await fixturePage(t, browser, { candidate: true, respond: async (route, url) => {
+  const { page } = await fixturePage(t, browser, { candidate: true, preferences:{appearanceMode:'system'}, respond: async (route, url) => {
     const index = Number(/(7080\d)\.html/.exec(url.pathname)?.[1]) - 70801;
     const content = url.pathname === bookPath ? book : entries[index];
     if (content === 403) await route.fulfill({ status: 403, headers: index === 4 ? { 'cf-mitigated': 'challenge' } : {}, body: secret });

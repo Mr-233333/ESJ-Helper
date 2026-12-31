@@ -635,7 +635,7 @@ async function checkRichExport(t) {
 }
 
 test('O11 EPUB candidate includes a cover, one shared image, synopsis, TOC and expected metadata', async t => {
-  const { page, requests } = await checkout(t, { candidate: true });
+  const { page, requests } = await checkout(t, { candidate: true, preferences:{appearanceMode:'system'} });
   await openExport(page, bookPath + '?preview=1#sample');
   const file = await download(page, 'epub');
   if (process.env.ESJ_OFFLINE_QUALITY_EPUB) await copyFile(file, process.env.ESJ_OFFLINE_QUALITY_EPUB);
@@ -1297,7 +1297,8 @@ async function appearanceReplay(t) {
   }
   const { page } = await checkout(t, { candidate:true, duplicate:true, clock:true, hasTouch:true,
     init: () => {
-      localStorage.setItem('esj-helper-appearance', JSON.stringify({ appearanceMode:'dark', appearanceDepth:'gray',
+      window.PageRevealEvent = undefined;
+      localStorage.setItem('esj-helper-appearance', JSON.stringify({ appearanceMode:'dark', appearanceDepth:'gray', appearanceTransition:true,
         appearanceStart:'19:00', appearanceEnd:'06:00' }));
       window.pref = new Promise(resolve => { window.confirmTheme = resolve; });
       window.GM = { getValue:key => key === 'esj-helper-preferences' ? window.pref : null, setValue() {} };
@@ -1322,6 +1323,7 @@ async function appearanceReplay(t) {
   assert.equal(await css('.site-backdrop','opacity'), '0.2');
   assert.deepEqual(await page.evaluate(() => beforeBody), [false,'rgb(54, 57, 60)']);
   assert.equal(await page.locator('#esj-appearance').count(), 1);
+  assert.equal(await page.locator('style#esj-appearance-transition').count(), 0);
   await page.clock.fastForward(31 * 60000);
   assert.equal(await bg('body'), 'rgb(54, 57, 60)');
   assert.equal(await colors.getAttribute('aria-disabled'), 'true');
@@ -1371,12 +1373,14 @@ async function appearanceReplay(t) {
   assert.equal(await css('.book-detail .btn-danger'), 'rgb(255, 175, 185)');
   for (const key of ['.btn-send','.btn-modify']) assert.equal(await css(key), 'rgb(136, 204, 235)');
   assert.equal(await css('input[type=submit]'), 'rgb(159, 220, 189)');
-  assert.equal(await bg('#esj-download-trigger'), 'rgb(79, 117, 93)');
+  assert.equal(await bg('#esj-download-trigger'), 'rgba(0, 0, 0, 0)');
+  assert.equal(await css('#esj-download-trigger'), 'rgb(159, 220, 189)');
+  assert.equal(await css('#esj-download-trigger','borderTopColor'), 'rgb(159, 220, 189)');
   assert.equal(await bg('#chapterList .active'), 'rgb(36, 72, 90)');
   const palette = {
-    gray: ['61, 66, 70', '72, 77, 81', '242, 244, 245', '204, 214, 223', '166, 221, 247', '99, 107, 114', '228, 243, 251'],
-    standard: ['36, 39, 40', '41, 45, 47', '225, 229, 232', '178, 188, 197', '136, 204, 235', '70, 78, 84', '227, 243, 251'],
-    black: ['17, 20, 23', '26, 30, 33', '225, 229, 232', '170, 182, 191', '136, 204, 235', '52, 61, 69', '225, 243, 254'],
+    gray: ['61, 66, 70', '72, 77, 81', '242, 244, 245', '204, 214, 223', '166, 221, 247', '99, 107, 114', '228, 243, 251', '166, 223, 194'],
+    standard: ['36, 39, 40', '41, 45, 47', '225, 229, 232', '178, 188, 197', '136, 204, 235', '70, 78, 84', '227, 243, 251', '159, 220, 189'],
+    black: ['17, 20, 23', '26, 30, 33', '225, 229, 232', '170, 182, 191', '136, 204, 235', '52, 61, 69', '225, 243, 254', '156, 220, 191'],
   };
   async function verifyDynamicColors(depth, nativeTable = 'rgba(0, 0, 0, 0)') {
     const [panel,control,text,,link,edge] = (palette[depth] ?? []).map(value => 'rgb(' + value + ')');
@@ -1459,7 +1463,7 @@ async function appearanceReplay(t) {
       [...synopsis,emptyCell,emptyCell,emptyCell], 'synopsis frames and explicit white table surfaces');
   }
   async function verifyReadingColors(depth) {
-    const [panel,control,text,muted,link,edge,selected] = palette[depth].map(value => 'rgb(' + value + ')');
+    const [panel,control,text,muted,link,edge,selected,success] = palette[depth].map(value => 'rgb(' + value + ')');
     await verifyPanels(panel,panel,text);
     for (const [selector,property,expected] of [
       ['#details .description>p','color',text], ['.author-announcement p','color',text],
@@ -1487,6 +1491,8 @@ async function appearanceReplay(t) {
     assert.equal(await bg('.forum-content blockquote'), 'rgb(62, 83, 35)');
     assert.equal(await css('.card-img-tiles img','filter'), 'none');
     assert.equal(await css('.card-img-tiles img','height'), '60px');
+    assert.equal(await css('#esj-download-trigger'), success);
+    assert.equal(await css('#esj-download-trigger','borderTopColor'), success);
     assert.equal(await bg('#details table'), 'rgb(85, 57, 130)');
     assert.equal(await css('#details table td'), 'rgb(255, 208, 128)');
   }
@@ -1556,6 +1562,7 @@ async function appearanceReplay(t) {
   assert.deepEqual(await colors.locator('a').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).backgroundColor)), swatches);
   assert.equal(await bg('.site-backdrop'), 'rgb(255, 255, 255)');
   assert.equal(await bg('body'), 'rgb(255, 255, 255)');
+  assert.equal(await bg('#esj-download-trigger'), 'rgb(79, 117, 93)');
   await verifyPanels('rgb(245, 245, 245)', 'rgb(255, 255, 255)');
   assert.equal(await bg('#member-tables .table-striped tbody tr:first-child'), 'rgb(245, 245, 245)');
   assert.equal(await bg('.reply-quote'), 'rgb(236, 236, 236)');
@@ -1584,6 +1591,8 @@ async function appearanceReplay(t) {
   await setID('header.navbar','mycolor-1');
   await page.waitForSelector('html[data-esj-dark=standard]');
   await setID('.offcanvas-wrapper','mycolor-1');
+  assert.equal(await bg('#esj-download-trigger'), 'rgba(0, 0, 0, 0)');
+  assert.equal(await css('#esj-download-trigger','borderTopColor'), 'rgb(159, 220, 189)');
   await verifyDynamicColors(undefined,'rgb(24, 26, 27)');
   await setID('.offcanvas-wrapper','mycolor-0');
   await page.waitForSelector('html:not([data-esj-dark])');

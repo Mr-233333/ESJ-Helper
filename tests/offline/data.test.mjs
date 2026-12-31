@@ -28,7 +28,9 @@ test('O42 Five equal separators, bilingual settings and hidden export preference
     <iframe id="ad-fallback" src="https://img.scupio.com/fixture.html"></iframe>
     <iframe id="ad-lookalike" src="https://img.scupio.com.example.invalid/fixture.html"></iframe>
   `;
-  const { page, requests } = await fixturePage(t, browser, { candidate: true, respond: async (route, url) => {
+  const { page, requests } = await fixturePage(t, browser, { candidate: true, preferences: { appearanceMode:'system' },
+    init: () => { window.GM_info = { scriptHandler:'Tampermonkey' }; },
+    respond: async (route, url) => {
     if (url.origin === origin && url.pathname === bookPath) {
       await route.fulfill({ contentType: 'text/html; charset=utf-8', body: detail.replace('<section id="book">', '<section id="book">' + adFixture) });
       return true;
@@ -95,7 +97,7 @@ test('O42 Five equal separators, bilingual settings and hidden export preference
       }
       check(document.documentElement.scrollWidth <= innerWidth, 'page overflow');
       if (view === 'main') {
-        check(visible('.esj-embed-row').length === (expanded ? 8 : 2), 'switch rows');
+        check(visible('.esj-embed-row').length === (expanded ? 8 : 2) + visible('[data-appearance-transition-row]').length, 'switch rows');
         check(visible('#esj-network-preferences select').length === 2, 'network');
         const version = visible('[data-label=installed] + strong')[0];
         const box = version.parentElement;
@@ -154,7 +156,7 @@ test('O42 Five equal separators, bilingual settings and hidden export preference
       return [
         styles('legend, strong').every(css => css.fontWeight === '700' && css.fontFamily.includes('PingFang') &&
           css.fontFamily.includes('Noto Sans CJK') && css.fontSynthesis.includes('weight')),
-        styles('small, label, .esj-setting-hint, select').every(css => css.fontWeight === '400'),
+        styles('small, label:not(strong label), .esj-setting-hint, select').every(css => css.fontWeight === '400'),
         getComputedStyle(node.querySelector('.esj-setting-row small')).marginTop,
         getComputedStyle(node.querySelector('.esj-settings-card + .esj-settings-card')).marginTop,
       ];
@@ -182,7 +184,53 @@ test('O42 Five equal separators, bilingual settings and hidden export preference
   await page.emulateMedia({ colorScheme:'dark' });
   await root.locator('#esj-appearance-panel').evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)));
   await layout();
+  const notice = root.locator('[data-warning=appearance]');
+  const manual = root.locator('[data-appearance-help=experimental]');
+  const transitionHelp = root.locator('[data-appearance-help=transition]');
+  const transitionSwitch = root.locator('[name=appearanceTransition]');
+  const confirm = dialog => dialog.locator('[value=confirm]').click();
+  assert(await transitionSwitch.isDisabled() && !await transitionSwitch.isChecked());
+  await manual.click();
+  assert(await notice.isVisible() && !await notice.locator('[value=dismiss]').isVisible());
+  assert.match(await notice.locator('strong[data-label=appearanceCompatTMDetected]').textContent(), /UserScripts API Dynamic/);
+  assert.equal(await fold('appearance').getAttribute('aria-expanded'), 'true');
+  await confirm(notice);
   await look.selectOption('clock');
+  assert(await notice.isVisible() && await notice.locator('[value=dismiss]').isVisible());
+  await confirm(notice);
+  assert.equal(await transitionSwitch.count(), 1);
+  await transitionHelp.click();
+  const transitionDialog = root.locator('[data-warning=appearance-transition]');
+  assert(await transitionDialog.isVisible());
+  await confirm(transitionDialog);
+  await look.selectOption('site');
+  await look.selectOption('clock');
+  assert(await notice.isVisible());
+  await notice.locator('[value=dismiss]').click();
+  await look.selectOption('site');
+  await look.selectOption('clock');
+  assert(!await notice.isVisible());
+  await manual.click();
+  assert(await notice.isVisible() && !await notice.locator('[value=dismiss]').isVisible());
+  await confirm(notice);
+  const transitionStyle = page.locator('style#esj-appearance-transition');
+  await look.selectOption('dark');
+  assert(!await notice.isVisible());
+  await transitionSwitch.check();
+  await transitionStyle.waitFor({state:'attached'});
+  assert.match(await transitionStyle.textContent(), /@view-transition\s*\{\s*navigation:auto/);
+  await page.reload();
+  await root.locator('[name=fontMode]:enabled').first().waitFor();
+  await fold('appearance').click();
+  assert.equal(await look.inputValue(), 'dark');
+  assert(await transitionSwitch.isChecked() && !await notice.isVisible());
+  await transitionStyle.waitFor({state:'attached'});
+  await look.selectOption('site');
+  await transitionStyle.waitFor({state:'detached'});
+  assert(await transitionSwitch.isDisabled());
+  assert.equal(await transitionSwitch.count(), 1);
+  await look.selectOption('clock');
+  await transitionSwitch.uncheck();
   await start.fill('06:00');
   assert.equal(await start.inputValue(), '19:00');
   await start.fill('20:15');
@@ -228,6 +276,16 @@ test('O42 Five equal separators, bilingual settings and hidden export preference
   assert(await apple.evaluate(el => { el.focus(); return !el.matches(':focus') && !!el.closest('[inert]'); }));
   await fold('apple').press('Enter');
   assert(!await apple.isChecked() && !await pagination.isChecked() && !await suffix.isChecked());
+  for (const [kind, dialog, control] of [['toc','apple-toc',apple],['pagination','apple-pagination',pagination]]) {
+    const initial = await control.isChecked();
+    await root.locator('[data-appearance-help=' + kind + ']').click();
+    const popup = root.locator('[data-warning=' + dialog + ']');
+    assert(await popup.isVisible());
+    assert.equal(await popup.locator('p').count(), 2);
+    assert.equal(await popup.locator('button').count(), 1);
+    await popup.locator('[value=confirm]').click();
+    assert.equal(await control.isChecked(), initial);
+  }
   await pagination.check();
   assert(!await apple.isChecked() && !await suffix.isChecked());
   await apple.check();
@@ -304,10 +362,10 @@ test('O42 Five equal separators, bilingual settings and hidden export preference
     assert.equal(await root.locator('[data-label=optimizeMode]').textContent(), option);
     assert.equal(await root.locator('[data-label=exportPreferences]').textContent(), pref);
     const simplified = option === '压缩字体';
-    assert.equal(await root.locator('[data-label=appleBooksFoldPagination]').textContent(), simplified ? '折叠分页兼容' : '摺疊分頁相容');
+    assert.equal(await root.locator('#esj-apple-panel [data-label=appleBooksFoldPagination]').textContent(), simplified ? '折叠分页兼容' : '摺疊分頁相容');
     assert.equal(await root.locator('[data-label=foldPaginationHint]').textContent(), simplified ?
       '改善展开后跳页，可能增加空白页' : '改善展開後跳頁，可能增加空白頁');
-    assert.equal(await fold('appearance').locator('strong').textContent(), simplified ? '外观' : '外觀');
+    assert.equal(await root.locator('#esj-appearance-fold-title').textContent(), simplified ? '外观' : '外觀');
     assert.equal(await fold('appearance').locator('[data-mode]').textContent(), simplified ? '沿用网站' : '沿用網站');
     assert.equal(await fold('blocking').locator('strong').textContent(), simplified ? '屏蔽设置' : '隱藏設定');
     assert.equal(await root.locator('[data-label=blockAdsHint]').textContent(), simplified ?
@@ -342,7 +400,9 @@ test('O42 Five equal separators, bilingual settings and hidden export preference
   await root.locator('[data-reset-preferences]').click();
   await reset.press('Enter');
   assert(!await apple.isChecked() && !await pagination.isChecked() && !await suffix.isChecked());
-  assert.equal(await look.inputValue(), 'system');
+  assert.equal(await look.inputValue(), 'site');
+  assert(!await transitionSwitch.isChecked());
+  assert.equal(await page.evaluate(() => localStorage.getItem('esj-helper-appearance-notice-dismissed-v2')), null);
   assert.equal(await start.inputValue(), '19:00');
   assert.equal(await language.getAttribute('aria-disabled'), null);
   assert(!await blockAds.isChecked() && !await adClass() && !await social.isChecked());

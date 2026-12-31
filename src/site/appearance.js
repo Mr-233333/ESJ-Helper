@@ -2,12 +2,8 @@ import { observePreferenceChanges, readInitialAppearance } from '../preferences.
 import { watchMountTargets, whenDocumentNode } from './startup.js';
 import { appearanceStyles } from './appearance-styles.js';
 
-export function darkAt({ appearanceMode: mode, appearanceStart: start, appearanceEnd: end }, system, date) {
-  if (mode !== 'clock') return mode === 'dark' || (mode === 'system' && system);
-  const minute = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
-  const a = minute(start), b = minute(end), t = date.getHours() * 60 + date.getMinutes();
-  return a < b ? a <= t && t < b : t >= a || t < b;
-}
+import { darkAt, updatePageTransition } from './appearance-compat.js';
+export { darkAt } from './appearance-compat.js';
 
 export function mountAppearance(root) {
   const style = document.createElement('style');
@@ -20,6 +16,7 @@ export function mountAppearance(root) {
 
   function render() {
     const managed = darkAt(preferences, system.matches, new Date());
+    updatePageTransition(preferences, managed);
     const preset = /^mycolor-[0-6]$/.test(wrapper?.id) ? wrapper.id : navbar?.id;
     const nativeDark = preset === 'mycolor-1' || preset === 'mycolor-6';
     const depth = managed ? preferences.appearanceDepth : nativeDark ? 'standard' : undefined;

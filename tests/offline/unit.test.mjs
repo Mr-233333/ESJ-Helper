@@ -4,6 +4,7 @@ import test from 'node:test';
 import { fetchImage, imageBudget, readResponse, requestExternalImage } from '../../src/platform/request.js';
 import { fetchChapter } from '../../src/site/chapters.js';
 import { createElapsedTimer } from '../../src/ui/elapsed-time.js';
+import { ordinaryAppearanceRoute } from '../../src/site/appearance-compat.js';
 
 test('O01 A response body can time out after headers arrive', async t => {
   let finishedHeaders = false;
@@ -171,6 +172,14 @@ test('O05 Legacy local settings migrate once and shared values win across mirror
     assert.equal(darkAt({ appearanceMode:mode }, system), mode === 'dark' || mode === 'system' && system);
   }
   assert.equal(defaultPreferences.appleBooksFoldPagination, false);
+  assert.equal(defaultPreferences.appearanceMode, 'site');
+  assert.equal(defaultPreferences.appearanceTransition, false);
+  for (const path of ['/', '/detail/9001.html', '/forum/9001/101.html', '/list-1', '/search', '/tags/1', '/my/record']) {
+    assert(ordinaryAppearanceRoute(path), path);
+  }
+  for (const path of ['/my/login', '/my/logout', '/my/edit', '/forum/9001/post', '/detail/9001/edit']) {
+    assert(!ordinaryAppearanceRoute(path), path);
+  }
   const migrated = { ...defaultPreferences, readingScope: 'chapter', readingMode: 'override', readingScript: 'traditional', hideComments: true, hideSocialIcons: true };
   assert.deepEqual(await readPreferences(), migrated);
   assert.deepEqual(JSON.parse(shared), migrated);
@@ -203,7 +212,7 @@ test('O05 Legacy local settings migrate once and shared values win across mirror
   assert.equal((await readPreferences()).appearanceDepth, 'black');
   globalThis.GM.setValue = globalThis.GM.getValue;
   assert.equal(await savePreferences(defaultPreferences), 'temporary');
-  assert.equal((await readPreferences()).appearanceMode, 'system');
+  assert.equal((await readPreferences()).appearanceMode, 'site');
   assert.deepEqual(readInitialAppearance(), appearanceFields(saved));
   delete globalThis.GM;
   globalThis.GM_getValue = () => JSON.stringify({ appearanceMode:'site' });

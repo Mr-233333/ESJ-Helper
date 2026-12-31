@@ -512,7 +512,7 @@ test('O32 Download interaction keeps real progress, focus and bilingual rotating
   assert.equal(downloadTips.length, 32);
   for (const column of [0, 1]) assert.equal(new Set(downloadTips.map(pair => pair[column])).size, downloadTips.length);
   let hold = true;
-  const { page } = await fixturePage(t, browser, { candidate: true, clock: true, respond: async (route, url) => {
+  const { page } = await fixturePage(t, browser, { candidate: true, clock: true, preferences:{appearanceMode:'system'}, respond: async (route, url) => {
     if (hold && url.pathname === chapter(101)) return true;
     return false;
   } });

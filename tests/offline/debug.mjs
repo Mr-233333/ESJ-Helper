@@ -70,7 +70,7 @@ export async function checkProtocol(t, browser) {
     '")}.forum-content{font-family:"EncryptedFont",sans-serif}</style>';
   let workerSample, shared;
   let prefix = '', slow = false, journey = false;
-  const gm = new Map();
+  const gm = new Map([['esj-helper-preferences', JSON.stringify({ appearanceMode:'system' })]]);
   let resumed;
   const { page } = await fixturePage(t, browser, {
     candidate: true, hasTouch: true,

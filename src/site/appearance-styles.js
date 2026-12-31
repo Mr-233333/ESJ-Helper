@@ -24,7 +24,8 @@ const chapterRow = `a>p:not(.non,${chapterCurrent},${authorBackground})`;
 const quote = ':is(.comment-body>blockquote,.comment-body>blockquote blockquote)';
 const fields = ':is(.form-control,.form-select,textarea,select,input:is([type=text],[type=search],[type=password],[type=email],:not([type])))';
 const buttons = ':is(.btn-primary,.btn-forum,.btn-outline-primary,.btn-danger,.btn-outline-danger,.btn-warning,.btn-outline-warning,.btn-success,.btn-outline-success,.btn-info,.btn-outline-info,.btn-secondary,.btn-outline-secondary,.btn-default,.btn-light,.btn-sort)';
-const actions = `:is(${siteText},${helper}) ${buttons}${chrome}:not(#esj-download-trigger)`;
+// Helper's download trigger is outside settings and also needs the native-dark palette.
+const actions = `:is(:is(${siteText},${helper}) ${buttons}${chrome}:not(#esj-download-trigger),:root[data-esj-dark] #esj-download-trigger${buttons})`;
 const unavailable = ':is(:disabled,.disabled,[aria-disabled=true],.pagination .disabled>a,.bootpag .disabled>a)';
 const interactive = ':is(:hover,:focus-visible,:active)';
 const links = ':is(.nav-link:not(.nav-tabs .nav-link),.navi-link,.list-group-item,.page-link,.pagination a,.bootpag a,.dropdown-item)';

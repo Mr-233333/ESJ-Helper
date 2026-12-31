@@ -3,6 +3,7 @@ import { switchDebug } from '../debug/navigation.js';
 import { switchDiagnostics } from '../diagnostic-store.js';
 import { validTimes, defaultPreferences, downloadConcurrencyTiers, hasSharedPreferenceStorage, readPreferences, savePreferences } from '../preferences.js';
 import { observeInterfaceLanguage, readInterfaceLanguage } from '../site/language.js';
+import { isTampermonkey, supportsPageTransition } from '../site/appearance-compat.js';
 import { SCRIPT_VERSION } from '../updates.js';
 import { translations } from './messages.js';
 import { checkForUpdate, updatePageUrl, updatePending } from './update-status.js';
@@ -33,6 +34,31 @@ export function confirmSettings(dialog, action) {
 
 const labels = {
   appearance: ['外觀', '外观'],
+  appearanceExperimental: ['(實驗性)', '(实验性)'],
+  appearanceTransition: ['頁面過渡優化', '页面过渡优化'],
+  appearanceTransitionHint: ['減少暗色模式切換頁面時的閃白', '减少暗色模式切换页面时的闪白'],
+  appearanceTransitionUnavailable: ['目前瀏覽器不支援原生跨頁過渡', '当前浏览器不支持原生跨页过渡'],
+  appearanceTransitionSite: ['啟用自訂外觀後可設定', '启用自定义外观后可设置'],
+  appearanceCompatTitle: ['實驗性功能提示', '实验性功能提示'],
+  appearanceCompatIntro: [
+    '自訂外觀屬於實驗性功能。受瀏覽器及腳本管理器的相容性和載入時機影響，頁面切換時可能短暫出現閃白或顯示原站配色。',
+    '自定义外观属于实验性功能。受浏览器及脚本管理器的兼容性和加载时机影响，页面切换时可能短暂出现闪白或显示原站配色。'],
+  appearanceCompatEffect: [
+    '啟用頁面過渡優化可改善此現象，具體效果因瀏覽器而異。',
+    '启用页面过渡优化可改善此现象，具体效果因浏览器而异。'],
+  appearanceCompatTMDetected: [
+    '已偵測到 Tampermonkey。建議前往「管理面板 → 設定 → 配置模式 → 進階 → 安全 → Content Script API」，選擇 UserScripts API Dynamic，以獲得最佳閱讀體驗。',
+    '已检测到 Tampermonkey。建议前往「管理面板 → 设置 → 配置模式 → 高级 → 安全 → Content Script API」，选择 UserScripts API Dynamic，以获得最佳阅读体验。'],
+  appearanceCompatTransition: [
+    '利用瀏覽器原生的跨頁過渡功能，在頁面切換時保留上一頁畫面，減少暗色模式下的閃白現象。',
+    '利用浏览器原生的跨页过渡功能，在页面切换时保留上一页画面，减少暗色模式下的闪白现象。'],
+  appearanceTransitionEffect: [
+    '不同瀏覽器的支援程度有所差異，建議根據實際使用體驗選擇是否啟用。',
+    '不同浏览器的支持程度有所差异，建议根据实际使用体验选择是否启用。'],
+  appearanceCompatConfirm: ['確定', '确定'],
+  appearanceCompatDismiss: ['不再提醒', '不再提醒'],
+  appearanceHelp: ['實驗性功能說明', '实验性功能说明'],
+  appearanceTransitionHelp: ['頁面過渡優化說明', '页面过渡优化说明'],
   lookHint: ['設定網站配色與切換時間', '设置网站配色与切换时间'],
   theme: ['主題', '主题'],
   site: ['沿用網站', '沿用网站'],
@@ -51,8 +77,22 @@ const labels = {
   appleBooks: ['Apple Books 相容', 'Apple Books 兼容'],
   appleHint: ['管理閱讀器相容選項', '管理阅读器兼容选项'],
   appleBooksToc: ['多級目錄相容', '多级目录兼容'],
+  appleBooksTocHelp: ['多級目錄相容說明', '多级目录兼容说明'],
+  appleBooksTocSolution: [
+    '對於存在特定多級目錄結構的 EPUB，採用傳統 NCX 目錄替代 EPUB 3 導覽目錄，以改善 Apple Books 中的目錄層級錯亂問題。',
+    '对于存在特定多级目录结构的 EPUB，采用传统 NCX 目录替代 EPUB 3 导航目录，以改善 Apple Books 中的目录层级错乱问题。'],
+  appleBooksTocRisk: [
+    '此方案不符合 EPUB 3 的導覽文件規範，可能導致其他閱讀器無法正確顯示目錄。',
+    '此方案不符合 EPUB 3 的导航文档规范，可能导致其他阅读器无法正确显示目录。'],
   tocHint: ['按需修復多級目錄顯示異常', '按需修复多级目录显示异常'],
   appleBooksFoldPagination: ['摺疊分頁相容', '折叠分页兼容'],
+  appleBooksFoldPaginationHelp: ['摺疊分頁相容說明', '折叠分页兼容说明'],
+  appleBooksFoldPaginationSolution: [
+    '在含有摺疊內容的簡介及書內目錄末尾加入強制分頁，以改善 Apple Books 展開摺疊內容後的異常跳頁問題。',
+    '在含有折叠内容的简介及书内目录末尾加入强制分页，以改善 Apple Books 展开折叠内容后的异常跳页问题。'],
+  appleBooksFoldPaginationRisk: [
+    '此方案可能在簡介及書內目錄末尾產生額外的空白頁。',
+    '此方案可能在简介及书内目录末尾产生额外的空白页。'],
   foldPaginationHint: ['改善展開後跳頁，可能增加空白頁', '改善展开后跳页，可能增加空白页'],
   randomSuffix: ['隨機檔名後綴', '随机文件名后缀'],
   suffixHint: ['避免匯入時重複使用舊快取', '避免导入时复用旧缓存'],
@@ -134,16 +174,38 @@ function concurrencyOptions(name) {
   return downloadConcurrencyTiers[name].map(value => `<option value="${value}">${value}</option>`).join('');
 }
 
+function helpButton(kind) {
+  return `<button type="button" class="esj-appearance-help" data-appearance-help="${kind}" aria-haspopup="dialog"><span aria-hidden="true">?</span></button>`;
+}
+
+function infoDialog(kind, title, first, second) {
+  return `<dialog class="card esj-reset-dialog esj-warning" data-warning="${kind}" aria-labelledby="esj-${kind}-title">
+    <div class="card-header"><h2 class="h6" id="esj-${kind}-title" tabindex="-1" autofocus data-label="${title}"></h2></div>
+    <div class="card-body">
+      <p data-label="${first}"></p>
+      <p data-label="${second}"></p>
+      <form method="dialog">
+        <button class="btn btn-primary btn-sm" type="submit" value="confirm" data-label="appearanceCompatConfirm"></button>
+      </form>
+    </div>
+  </dialog>`;
+}
+
 function fold(name, title, hint, mode = true) {
+  const arrow = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
+  const panel = `<div id="esj-${name}-panel" class="esj-motion" inert aria-hidden="true"><div>`;
+  if (name === 'appearance') return `<div class="esj-setting-row esj-appearance-fold">
+    <span><strong><span id="esj-appearance-fold-title" data-label="${title}"></span><span class="esj-appearance-experimental" data-label="appearanceExperimental"></span></strong>${helpButton('experimental')}<small data-label="${hint}"></small></span>
+    <button class="esj-fold esj-appearance-toggle" type="button" aria-expanded="false" aria-controls="esj-appearance-panel" aria-labelledby="esj-appearance-fold-title">
+      <span><small data-mode></small>${arrow}</span>
+    </button></div>${panel}`;
   return `<button class="esj-setting-row esj-fold" type="button" aria-expanded="false" aria-controls="esj-${name}-panel">
     <span><strong data-label="${title}"></strong><small data-label="${hint}"></small></span>
-    <span>${mode ? '<small data-mode></small>' : ''}
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-    </span></button>
-    <div id="esj-${name}-panel" class="esj-motion" inert aria-hidden="true"><div>`;
+    <span>${mode ? '<small data-mode></small>' : ''}${arrow}</span></button>${panel}`;
 }
 
 export function mountSettingsControls(container, updates) {
+  const tampermonkey = isTampermonkey();
   container.innerHTML = `
     <section class="card esj-settings-card" aria-labelledby="esj-export-heading">
       <div class="card-header"><h2 class="h6" id="esj-export-heading" data-label="exportSection"></h2></div>
@@ -196,14 +258,14 @@ export function mountSettingsControls(container, updates) {
             </div>
             ${fold('apple', 'appleBooks', 'appleHint', false)}
               <div class="esj-setting-options">
-                <label class="esj-setting-row esj-embed-row">
-                  <span><strong data-label="appleBooksToc"></strong><small data-label="tocHint"></small></span>
-                  <input name="appleBooksToc" class="esj-setting-switch" type="checkbox" role="switch">
-                </label>
-                <label class="esj-setting-row esj-embed-row">
-                  <span><strong data-label="appleBooksFoldPagination"></strong><small data-label="foldPaginationHint"></small></span>
-                  <input name="appleBooksFoldPagination" class="esj-setting-switch" type="checkbox" role="switch">
-                </label>
+                <div class="esj-setting-row esj-embed-row esj-compat-help-row">
+                  <span><strong><label for="esj-appleBooksToc-switch" data-label="appleBooksToc"></label></strong>${helpButton('toc')}<small><label for="esj-appleBooksToc-switch" data-label="tocHint"></label></small></span>
+                  <input id="esj-appleBooksToc-switch" name="appleBooksToc" class="esj-setting-switch" type="checkbox" role="switch">
+                </div>
+                <div class="esj-setting-row esj-embed-row esj-compat-help-row">
+                  <span><strong><label for="esj-appleBooksFoldPagination-switch" data-label="appleBooksFoldPagination"></label></strong>${helpButton('pagination')}<small><label for="esj-appleBooksFoldPagination-switch" data-label="foldPaginationHint"></label></small></span>
+                  <input id="esj-appleBooksFoldPagination-switch" name="appleBooksFoldPagination" class="esj-setting-switch" type="checkbox" role="switch">
+                </div>
                 <label class="esj-setting-row esj-embed-row">
                   <span><strong data-label="randomSuffix"></strong><small data-label="suffixHint"></small></span>
                   <input name="randomSuffix" class="esj-setting-switch" type="checkbox" role="switch">
@@ -227,6 +289,10 @@ export function mountSettingsControls(container, updates) {
                   ${appearanceRow('appearanceDepth', 'depth', ['gray','standard','black'])}
                   ${appearanceRow('appearanceStart', 'darkStart')}
                   ${appearanceRow('appearanceEnd', 'darkEnd')}
+                  <div class="esj-setting-row esj-embed-row" data-appearance-transition-row>
+                    <span><strong><label for="esj-appearance-transition-switch" data-label="appearanceTransition"></label></strong>${helpButton('transition')}<small data-appearance-transition-hint></small></span>
+                    <input id="esj-appearance-transition-switch" name="appearanceTransition" class="esj-setting-switch" type="checkbox" role="switch">
+                  </div>
                 </div>
               </div></div>
             </div>
@@ -319,13 +385,66 @@ export function mountSettingsControls(container, updates) {
           <button class="btn btn-danger btn-sm" type="submit" value="reset" data-label="resetConfirm"></button>
         </form>
       </div>
-    </dialog>`;
+    </dialog>
+    <dialog class="card esj-reset-dialog esj-warning" data-warning="appearance" aria-labelledby="esj-appearance-warning-title">
+      <div class="card-header"><h2 class="h6" id="esj-appearance-warning-title" tabindex="-1" autofocus data-label="appearanceCompatTitle"></h2></div>
+      <div class="card-body">
+        <p data-label="appearanceCompatIntro"></p>
+        <p data-label="appearanceCompatEffect"></p>
+        ${tampermonkey ? '<p><strong data-label="appearanceCompatTMDetected"></strong></p>' : ''}
+        <form method="dialog">
+          <button class="btn btn-outline-secondary btn-sm" type="button" value="dismiss" data-label="appearanceCompatDismiss" hidden></button>
+          <button class="btn btn-danger btn-sm" type="submit" value="confirm" data-label="appearanceCompatConfirm"></button>
+        </form>
+      </div>
+    </dialog>
+    ${infoDialog('appearance-transition', 'appearanceTransition', 'appearanceCompatTransition', 'appearanceTransitionEffect')}
+    ${infoDialog('apple-toc', 'appleBooksToc', 'appleBooksTocSolution', 'appleBooksTocRisk')}
+    ${infoDialog('apple-pagination', 'appleBooksFoldPagination', 'appleBooksFoldPaginationSolution', 'appleBooksFoldPaginationRisk')}`;
 
   const form = container.querySelector('#esj-export-preferences');
   const { embedSynopsis, embedContents, appleBooksToc, appleBooksFoldPagination, randomSuffix, fontMode, exportMode, script, engine, idioms } = form.elements;
   const readingForm = container.querySelector('#esj-reading-preferences');
   const { hideComments, hideSocialIcons, blockAds, readingScope, readingMode, readingScript, readingIdioms } = readingForm.elements;
-  const { appearanceMode, appearanceDepth, appearanceStart, appearanceEnd } = readingForm.elements;
+  const { appearanceMode, appearanceDepth, appearanceStart, appearanceEnd, appearanceTransition } = readingForm.elements;
+  const compatibilityDialog = container.querySelector('[data-warning=appearance]');
+  const transitionDialog = container.querySelector('[data-warning=appearance-transition]');
+  const experimentHelp = container.querySelector('[data-appearance-help=experimental]');
+  const transitionHelp = container.querySelector('[data-appearance-help=transition]');
+  const infoEntries = [
+    [transitionHelp, transitionDialog, 'appearanceTransitionHelp'],
+    [container.querySelector('[data-appearance-help=toc]'), container.querySelector('[data-warning=apple-toc]'), 'appleBooksTocHelp'],
+    [container.querySelector('[data-appearance-help=pagination]'), container.querySelector('[data-warning=apple-pagination]'), 'appleBooksFoldPaginationHelp'],
+  ];
+  const transitionRow = container.querySelector('[data-appearance-transition-row]');
+  const transitionHint = container.querySelector('[data-appearance-transition-hint]');
+  const supportedTransition = supportsPageTransition();
+  const noticeKey = 'esj-helper-appearance-notice-dismissed-v2';
+  const dismissNoticeButton = compatibilityDialog.querySelector('[value=dismiss]');
+  let noticeDismissed = false;
+  let previousAppearanceMode = defaultPreferences.appearanceMode;
+  function showCompatibility(automatic = false) {
+    if (compatibilityDialog.open) return;
+    if (automatic) {
+      if (noticeDismissed) return;
+      try { if (localStorage.getItem(noticeKey) === '1') return; } catch {}
+    }
+    dismissNoticeButton.hidden = !automatic;
+    showSettingsDialog(compatibilityDialog);
+  }
+  trustedClick(experimentHelp, () => showCompatibility());
+  confirmSettings(compatibilityDialog, () => {});
+  for (const [help, dialog] of infoEntries) {
+    trustedClick(help, () => { if (!dialog.open) showSettingsDialog(dialog); });
+    confirmSettings(dialog, () => {});
+  }
+  trustedClick(dismissNoticeButton, event => {
+    event.preventDefault();
+    if (!compatibilityDialog.open || dismissNoticeButton.hidden) return;
+    noticeDismissed = true;
+    try { localStorage.setItem(noticeKey, '1'); } catch {}
+    compatibilityDialog.close();
+  });
   let times = defaultPreferences;
   for (const field of [appearanceStart, appearanceEnd]) {
     if (typeof field.showPicker !== 'function') continue;
@@ -368,11 +487,15 @@ export function mountSettingsControls(container, updates) {
   let updateMessage;
 
   for (const button of container.querySelectorAll('.esj-fold')) {
-    const panel = button.nextElementSibling;
-    button.addEventListener('click', () => {
+    const panel = container.querySelector('#' + button.getAttribute('aria-controls'));
+    const toggle = () => {
       const expanded = !panel.hasAttribute('data-expanded');
       button.setAttribute('aria-expanded', String(expanded));
       setExpanded(panel, expanded);
+    };
+    button.addEventListener('click', toggle);
+    if (panel.id === 'esj-appearance-panel') button.parentElement.addEventListener('click', event => {
+      if (!button.matches(':disabled') && !event.target.closest('button')) toggle();
     });
   }
 
@@ -380,6 +503,10 @@ export function mountSettingsControls(container, updates) {
     form.querySelector('[data-mode]').textContent = labels[exportMode.value + 'Mode'][languageIndex];
     readingForm.querySelector('[aria-controls=esj-appearance-panel] [data-mode]').textContent = labels[appearanceMode.value][languageIndex];
     appearanceDepth.parentElement.hidden = appearanceMode.value === 'site';
+    appearanceTransition.disabled = !supportedTransition || appearanceMode.value === 'site';
+    transitionRow.classList.toggle('esj-muted', appearanceTransition.disabled);
+    transitionHint.textContent = labels[!supportedTransition ? 'appearanceTransitionUnavailable' :
+      appearanceMode.value === 'site' ? 'appearanceTransitionSite' : 'appearanceTransitionHint'][languageIndex];
     appearanceStart.parentElement.hidden = appearanceEnd.parentElement.hidden = appearanceMode.value !== 'clock';
     readingForm.querySelector('[aria-controls=esj-reading-panel] [data-mode]').textContent = labels[readingScope.value + 'Mode'][languageIndex];
     const original = script.value === 'original';
@@ -437,6 +564,7 @@ export function mountSettingsControls(container, updates) {
       engine: engine.value,
       idioms: idioms.checked,
       appearanceMode: appearanceMode.value,
+      appearanceTransition: appearanceTransition.checked,
       appearanceDepth: appearanceDepth.value,
       appearanceStart: times.appearanceStart,
       appearanceEnd: times.appearanceEnd,
@@ -451,6 +579,11 @@ export function mountSettingsControls(container, updates) {
       imageConcurrency: Number(imageConcurrency.value),
     });
     refreshOptions();
+    if (event.target === appearanceMode) {
+      const enteringCustom = previousAppearanceMode === 'site' && appearanceMode.value !== 'site';
+      previousAppearanceMode = appearanceMode.value;
+      if (enteringCustom) showCompatibility(true);
+    }
   }
   form.addEventListener('change', saveForm);
   readingForm.addEventListener('change', saveForm);
@@ -485,6 +618,8 @@ export function mountSettingsControls(container, updates) {
     idioms.checked = preferences.idioms;
     times = preferences;
     appearanceMode.value = preferences.appearanceMode;
+    previousAppearanceMode = appearanceMode.value;
+    appearanceTransition.checked = preferences.appearanceTransition === true;
     appearanceDepth.value = preferences.appearanceDepth;
     appearanceStart.value = preferences.appearanceStart;
     appearanceEnd.value = preferences.appearanceEnd;
@@ -507,6 +642,8 @@ export function mountSettingsControls(container, updates) {
   confirmSettings(resetDialog, () => {
     void switchDiagnostics(false);
     void switchDebug(false).catch(() => {});
+    noticeDismissed = false;
+    try { localStorage.removeItem(noticeKey); } catch {}
     applyPreferences(defaultPreferences);
     void persistPreferences(defaultPreferences, true);
   });
@@ -525,6 +662,8 @@ export function mountSettingsControls(container, updates) {
   observeInterfaceLanguage(() => {
     languageIndex = readInterfaceLanguage() === 'zh-Hans' ? 1 : 0;
     for (const node of container.querySelectorAll('[data-label]')) node.textContent = labels[node.dataset.label][languageIndex];
+    experimentHelp.setAttribute('aria-label', labels.appearanceHelp[languageIndex]);
+    for (const [help, , label] of infoEntries) help.setAttribute('aria-label', labels[label][languageIndex]);
     for (const select of [chapterConcurrency, imageConcurrency]) {
       const recommended = select.options[1];
       recommended.textContent = `${recommended.value}（${labels.defaultMode[languageIndex]}）`;
@@ -534,5 +673,5 @@ export function mountSettingsControls(container, updates) {
     refreshPreferenceStatus();
     refreshUpdateResult();
   });
-  return { loadPreferences, closeResetDialog: () => resetDialog.close() };
+  return { loadPreferences, closeResetDialog: () => { resetDialog.close(); compatibilityDialog.close(); for (const [, dialog] of infoEntries) dialog.close(); } };
 }

@@ -1,3 +1,4 @@
+import './site/appearance-prelude.js';
 import { mountAppearance } from './site/appearance.js';
 import { mountSettingsFooter } from './ui/settings.js';
 import { mountSettingsPage, mountSettingsPageStyles, prepareSettingsRoute } from './ui/settings-page.js';
