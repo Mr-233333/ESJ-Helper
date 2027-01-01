@@ -2,7 +2,11 @@
   <h1>📚 ESJ Helper</h1>
   <p class="hero-tagline">一鍵匯出小說·全站體驗增強</p>
   <p class="hero-screenshot">
-    <img src="assets/screenshots/download-dialog.webp" width="780" alt="ESJ Helper 下載視窗，顯示章節範圍、OpenCC 轉換引擎、慣用語開關與 TXT、EPUB 匯出按鈕">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/hero-dark.webp">
+      <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/hero-light.webp">
+      <img src="assets/screenshots/hero-light.webp" width="780" alt="iPad 的下載視窗與 S24 Ultra 的 ESJ Helper 設定介面">
+    </picture>
   </p>
   <p class="hero-website">
     <a href="https://esj-helper.dogetech.lol/"><img src="assets/badges/website.png" width="44%" alt="開啟 ESJ Helper 官方網站"></a>
@@ -23,7 +27,7 @@
 ## ✨ 功能概覽
 
 - 依需求選擇章節，將小說匯出為 TXT 或 EPUB。
-- 調整全站頁面顯示，依閱讀習慣簡化介面。
+- 自訂全站外觀（實驗性），依閱讀習慣簡化介面。
 - 保留原文，或使用站內引擎和 OpenCC 轉換繁簡。
 - 集中管理匯出、線上閱讀和下載偏好。
 
@@ -54,7 +58,7 @@
 <table>
   <tr>
     <td width="50%" align="center"><img src="assets/screenshots/epub-cover.webp" width="100%" alt="閱讀器中顯示的 EPUB 封面"><br>封面</td>
-    <td width="50%" align="center"><img src="assets/screenshots/epub-toc.webp" width="100%" alt="閱讀器中顯示的 EPUB 多層目錄"><br>多層目錄</td>
+    <td width="50%" align="center"><img src="assets/screenshots/epub-toc-folded.webp" width="100%" alt="Apple Books 中顯示的 EPUB 書內摺疊目錄"><br>書內摺疊目錄</td>
   </tr>
   <tr>
     <td width="50%" align="center"><img src="assets/screenshots/epub-reading.webp" width="100%" alt="閱讀器中的 EPUB 正文排版"><br>正文排版</td>
@@ -62,7 +66,23 @@
   </tr>
 </table>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/export-result-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/export-result-light.webp">
+    <img src="assets/screenshots/export-result-light.webp" width="780" alt="EPUB 匯出結果，顯示檔案大小、章節、文字轉換、圖片與特殊章節處理統計">
+  </picture>
+  <br>匯出結果與異常統計（選擇跳過密碼章節的示例）
+</p>
+
 ## 📖 全站體驗增強
+
+- **全站外觀（實驗性）**：可沿用網站、跟隨系統、依固定時間切換或固定深色，提供柔灰、標準、深黑三檔。新安裝預設沿用網站；支援的環境可選擇開啟頁面過渡最佳化，預設關閉。
+
+<p align="center">
+  <img src="assets/screenshots/dark-mode-comparison.webp" width="600" alt="會員專區深色模式修復前後的實機對照：左側有大面積淺色背景，右側配色統一">
+  <br>深色模式修復前（左） · 修復後（右）
+</p>
 
 - 可**隱藏留言區與社群圖示**，包含小說詳細頁面及章節頁面的留言區，或頂端的 Discord、QQ 入口。
 - **線上繁簡轉換**可沿用網站的轉換，或使用 OpenCC 轉換章節正文。選擇全站覆寫時，網頁文字與瀏覽器分頁標題也會轉換。
@@ -81,13 +101,17 @@
 透過網站側欄的 **ESJ Helper 設定**、齒輪或下載視窗的 **更多設定**，也可以點選頁尾版本號進入設定頁面。
 
 <p align="center">
-  <img src="assets/screenshots/settings-page.webp" width="780" alt="ESJ Helper 完整設定頁面">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-portrait-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/settings-portrait-light.webp">
+    <img src="assets/screenshots/settings-portrait-light.webp" width="680" alt="iPad 與 S24 Ultra 的 ESJ Helper 個人化設定，呈現匯出、線上閱讀及網路效能">
+  </picture>
 </p>
 
 | 功能 | 說明 |
 | --- | --- |
 | 匯出偏好 | 支援預設、自動偵測和覆寫，可指定匯出語言及轉換引擎。簡介頁和書內目錄可個別開關。 |
-| 線上閱讀 | 可個別設定留言區、社群圖示及閱讀轉換範圍。 |
+| 線上閱讀 | 可個別設定全站外觀、留言區、社群圖示及閱讀轉換範圍。 |
 | 網路效能 | 分別設定同時下載的章節與圖片數量，預設分別為 4 和 3。 |
 | 偏好儲存 | 設定會自動儲存，可在相容的腳本管理器中跨鏡像共用，也可恢復預設設定。 |
 | 檢查更新 | 支援自動偵測及手動檢查。 |
@@ -115,12 +139,6 @@
 | Windows | Chrome | Tampermonkey | 🟡 |
 
 <sub>🟢 人工實測 · 🟡 AI 實測</sub>
-
-<p align="center">
-  <img src="assets/screenshots/mobile-sidebar-framed.webp" width="24%" alt="窄螢幕側欄中的 ESJ Helper 設定入口">
-  <img src="assets/screenshots/wide-sidebar-framed.webp" width="64%" alt="寬螢幕頁面配置與側欄中的 ESJ Helper 設定入口">
-  <br>窄螢幕側欄 · 寬螢幕頁面與側欄
-</p>
 
 ## 🛡️ 品質驗收
 
