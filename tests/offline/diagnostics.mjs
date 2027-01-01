@@ -4,6 +4,32 @@ import { join } from 'node:path';
 import { bookPath, download, exportField, fixturePage, openEpub, origin, settingsHash, showExport } from './browser-fixtures.mjs';
 import { shapes } from './fixtures/shapes.mjs';
 
+// The same result-page control is exercised by several scenarios. Keep the
+// normal Playwright timeout and include only bounded synthetic state on failure.
+async function clickReport(page, control, scenario) {
+  try {
+    await control.click();
+  } catch (error) {
+    const state = await page.evaluate(() => {
+      const root = document.querySelector('#esj-download-panel')?.shadowRoot;
+      const save = root?.querySelector('[data-save-report]');
+      const back = root?.querySelector('[data-return-download]');
+      return {
+        saveHidden: save?.hidden, backHidden: back?.hidden,
+        localConsent: Boolean(localStorage.getItem('esj-helper-diagnostic-consent')),
+        revoked: Boolean(localStorage.getItem('esj-helper-diagnostic-consent-revoked')),
+        retriesRemaining: window.retryCase?.length,
+        storageReads: window.o48StorageReads?.slice(-6).map(entry => ({
+          kind: entry.kind, ageMs: Math.round(performance.now() - entry.start), elapsedMs: entry.elapsedMs,
+          present: entry.present, failed: entry.failed
+        }))
+      };
+    }).catch(() => null);
+    throw new Error('O48 ' + scenario + ': ' + error.message.split('\n')[0] +
+      '; state=' + JSON.stringify(state));
+  }
+}
+
 export async function checkDiagnostics(t, browser) {
   const detail = await readFile(new URL('fixtures/detail.html', import.meta.url), 'utf8');
   const secret = 'fixture-private-987654';
@@ -76,7 +102,7 @@ export async function checkDiagnostics(t, browser) {
       try { button.click(); return calls; } finally { HTMLAnchorElement.prototype.click = click; }
     }), 0);
     const event = page.waitForEvent('download');
-    await control.click();
+    await clickReport(page, control, 'local-' + result + (control === save ? '-settings' : '-result'));
     const file = await event;
     assert.match(file.suggestedFilename(), /^ESJ-Helper-diagnostics-\d+\.json$/);
     const bytes = await readFile(await file.path());
@@ -380,7 +406,27 @@ export async function checkPrivate(t, browser) {
   const { page } = await fixturePage(t, browser, { candidate: true,
     preferences: { exportMode: 'auto', script: 'simplified', engine: 'opencc', idioms: true },
     init: () => {
-      window.GM = { getValue: key => window.readPrivate(key), setValue: (key, value) => window.writePrivate(key, value) };
+      window.o48StorageReads = [];
+      window.GM = { getValue(key) {
+        const pending = window.readPrivate(key);
+        const kind = key === 'esj-helper-diagnostic-consent' ? 'consent' :
+          key === 'esj-helper-last-report' ? 'report' : null;
+        if (kind) {
+          const reads = window.o48StorageReads;
+          const entry = { kind, start: performance.now() };
+          reads.push(entry);
+          if (reads.length > 12) reads.shift();
+          // Observe the existing promise without changing its return value.
+          pending.then(value => {
+            entry.elapsedMs = Math.round(performance.now() - entry.start);
+            entry.present = Boolean(value);
+          }, () => {
+            entry.elapsedMs = Math.round(performance.now() - entry.start);
+            entry.failed = true;
+          });
+        }
+        return pending;
+      }, setValue: (key, value) => window.writePrivate(key, value) };
       const fetch = window.fetch;
       const timer = window.setTimeout;
       window.setTimeout = (fn, ms, ...args) => timer(fn, window.retryCase && ([1500, 3000].includes(ms) || (ms === 20000 && window.retryCase[0] === 'timeout')) ? 10 : ms, ...args);
@@ -432,7 +478,7 @@ export async function checkPrivate(t, browser) {
     }, { capture: true, once: true }), timeout);
     await field('[value=txt]').click();
     const saved = second.waitForEvent('download', { predicate: file => file.suggestedFilename().endsWith('.json') });
-    await field('[data-save-report]').click();
+    await clickReport(second, field('[data-save-report]'), 'private-retry-' + slot + (timeout ? '-timeout' : '-recovered'));
     const bytes = await readFile(await (await saved).path());
     if (process.env.ESJ_DIAGNOSTIC_SAMPLES) await writeFile(join(process.env.ESJ_DIAGNOSTIC_SAMPLES, 'retry-' + slot + '.json'), bytes);
     assert.deepEqual(await second.evaluate(() => window.retryCase), []);
@@ -479,7 +525,7 @@ export async function checkPrivate(t, browser) {
   await exportField(fresh, '[name=end]').fill('2');
   await download(fresh, 'txt');
   const saved = fresh.waitForEvent('download');
-  await exportField(fresh, '[data-save-report]').click();
+  await clickReport(fresh, exportField(fresh, '[data-save-report]'), 'private-fresh-delayed-consent');
   const two = JSON.parse(await readFile(await (await saved).path()));
   assert.equal(two.counts.chapters, 2);
   await page.locator('[data-report]:enabled').waitFor();
