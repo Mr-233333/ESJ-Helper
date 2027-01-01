@@ -157,11 +157,17 @@ export async function returnToDownloadSettings(page) {
   if (await back.isVisible()) await back.click();
 }
 
-export async function download(page, format, timeout = 8500) {
+export async function download(page, format, timeout = 8500, scenario) {
   await returnToDownloadSettings(page);
-  const event = page.waitForEvent('download', { timeout });
-  await exportField(page, `button[value="${format}"]`).click();
-  const result = await event;
+  let result;
+  if (scenario) {
+    const { observedDownload } = await import('./download-observer.mjs');
+    result = await observedDownload(page, exportField(page, `button[value="${format}"]`), scenario, { timeout });
+  } else {
+    const event = page.waitForEvent('download', { timeout });
+    await exportField(page, `button[value="${format}"]`).click();
+    result = await event;
+  }
   assert.equal(await result.failure(), null);
   assert.ok(result.suggestedFilename().endsWith('.' + format));
   return result.path();

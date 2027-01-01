@@ -4,31 +4,7 @@ import { join } from 'node:path';
 import { bookPath, download, exportField, fixturePage, openEpub, origin, settingsHash, showExport } from './browser-fixtures.mjs';
 import { shapes } from './fixtures/shapes.mjs';
 
-// The same result-page control is exercised by several scenarios. Keep the
-// normal Playwright timeout and include only bounded synthetic state on failure.
-async function clickReport(page, control, scenario) {
-  try {
-    await control.click();
-  } catch (error) {
-    const state = await page.evaluate(() => {
-      const root = document.querySelector('#esj-download-panel')?.shadowRoot;
-      const save = root?.querySelector('[data-save-report]');
-      const back = root?.querySelector('[data-return-download]');
-      return {
-        saveHidden: save?.hidden, backHidden: back?.hidden,
-        localConsent: Boolean(localStorage.getItem('esj-helper-diagnostic-consent')),
-        revoked: Boolean(localStorage.getItem('esj-helper-diagnostic-consent-revoked')),
-        retriesRemaining: window.retryCase?.length,
-        storageReads: window.o48StorageReads?.slice(-6).map(entry => ({
-          kind: entry.kind, ageMs: Math.round(performance.now() - entry.start), elapsedMs: entry.elapsedMs,
-          present: entry.present, failed: entry.failed
-        }))
-      };
-    }).catch(() => null);
-    throw new Error('O48 ' + scenario + ': ' + error.message.split('\n')[0] +
-      '; state=' + JSON.stringify(state));
-  }
-}
+import { observedDownload } from './download-observer.mjs';
 
 export async function checkDiagnostics(t, browser) {
   const detail = await readFile(new URL('fixtures/detail.html', import.meta.url), 'utf8');
@@ -101,9 +77,7 @@ export async function checkDiagnostics(t, browser) {
       HTMLAnchorElement.prototype.click = () => { calls++; };
       try { button.click(); return calls; } finally { HTMLAnchorElement.prototype.click = click; }
     }), 0);
-    const event = page.waitForEvent('download');
-    await clickReport(page, control, 'local-' + result + (control === save ? '-settings' : '-result'));
-    const file = await event;
+    const file = await observedDownload(page, control, 'local-' + result + (control === save ? '-settings' : '-result'));
     assert.match(file.suggestedFilename(), /^ESJ-Helper-diagnostics-\d+\.json$/);
     const bytes = await readFile(await file.path());
     assert(bytes.length <= 524288);
@@ -150,7 +124,7 @@ export async function checkDiagnostics(t, browser) {
   assert(await toggle.isChecked() && await save.isDisabled());
   await bookView();
   await field('[name=end]').fill('1');
-  const txt = await readFile(await download(page, 'txt'));
+  const txt = await readFile(await download(page, 'txt', 8500, 'local-initial-txt'));
   assert(txt.toString().includes(secret));
   await finish('success');
   const normal = await report('success', 'normal');
@@ -165,7 +139,7 @@ export async function checkDiagnostics(t, browser) {
   await bookView();
   await field('[name=script]').selectOption('simplified');
   await field('[name=engine][value=opencc]').check();
-  const pending = download(page, 'epub');
+  const pending = download(page, 'epub', 8500, 'local-partial-epub');
   await field('[data-skip]').click();
   const epub = openEpub(await pending);
   assert(epub.xml('chapter2.xhtml').includes('font1'));
@@ -218,7 +192,7 @@ export async function checkDiagnostics(t, browser) {
   await toggle.click();
   await bookView();
   await field('[name=end]').fill('1');
-  assert.deepEqual(await readFile(await download(page, 'txt')), txt);
+  assert.deepEqual(await readFile(await download(page, 'txt', 8500, 'local-disabled-txt')), txt);
   await finish();
   assert(await save.isDisabled());
   await page.evaluate(() => {
@@ -245,7 +219,7 @@ export async function checkDiagnostics(t, browser) {
       return stringify(value, ...args);
     };
   });
-  assert.deepEqual(await readFile(await download(page, 'txt')), txt);
+  assert.deepEqual(await readFile(await download(page, 'txt', 8500, 'local-fault-txt')), txt);
   await finish();
   assert(await save.isDisabled());
   await page.reload();
@@ -312,9 +286,7 @@ async function runPlan(page, key) {
   const items = await dialog.locator('li').allTextContents();
   assert.deepEqual(items.map(text => text.split(' · ')[1]), plans[key].steps);
   await dialog.locator('[value=confirm]').click();
-  const event = page.waitForEvent('download');
-  await page.locator('[data-debug-save]').click();
-  const file = await event;
+  const file = await observedDownload(page, page.locator('[data-debug-save]'), 'debug-plan-' + key);
   assert.match(file.suggestedFilename(), /^ESJ-Helper-debug-\d+\.json$/);
   const json = await readFile(await file.path(), 'utf8');
   assert.doesNotMatch(json, /fixture-private|9001|https?:|base64|測試書|\.html/i);
@@ -477,9 +449,10 @@ export async function checkPrivate(t, browser) {
       window.retryCase = [503, 522, timeout ? 'timeout' : 0];
     }, { capture: true, once: true }), timeout);
     await field('[value=txt]').click();
-    const saved = second.waitForEvent('download', { predicate: file => file.suggestedFilename().endsWith('.json') });
-    await clickReport(second, field('[data-save-report]'), 'private-retry-' + slot + (timeout ? '-timeout' : '-recovered'));
-    const bytes = await readFile(await (await saved).path());
+    const saved = await observedDownload(second, field('[data-save-report]'),
+      'private-retry-' + slot + (timeout ? '-timeout' : '-recovered'),
+      { predicate: file => file.suggestedFilename().endsWith('.json') });
+    const bytes = await readFile(await saved.path());
     if (process.env.ESJ_DIAGNOSTIC_SAMPLES) await writeFile(join(process.env.ESJ_DIAGNOSTIC_SAMPLES, 'retry-' + slot + '.json'), bytes);
     assert.deepEqual(await second.evaluate(() => window.retryCase), []);
     return JSON.parse(bytes);
@@ -523,10 +496,9 @@ export async function checkPrivate(t, browser) {
   await fresh.goto(origin + bookPath);
   await showExport(fresh);
   await exportField(fresh, '[name=end]').fill('2');
-  await download(fresh, 'txt');
-  const saved = fresh.waitForEvent('download');
-  await clickReport(fresh, exportField(fresh, '[data-save-report]'), 'private-fresh-delayed-consent');
-  const two = JSON.parse(await readFile(await (await saved).path()));
+  await download(fresh, 'txt', 8500, 'private-delayed-consent-txt');
+  const saved = await observedDownload(fresh, exportField(fresh, '[data-save-report]'), 'private-fresh-delayed-consent');
+  const two = JSON.parse(await readFile(await saved.path()));
   assert.equal(two.counts.chapters, 2);
   await page.locator('[data-report]:enabled').waitFor();
   const retry = page.locator('[data-retry-off]');
@@ -550,6 +522,6 @@ export async function checkPrivate(t, browser) {
   await fresh.reload();
   await showExport(fresh);
   await exportField(fresh, '[name=end]').fill('1');
-  await download(fresh, 'txt');
+  await download(fresh, 'txt', 8500, 'private-revoked-txt');
   assert(await exportField(fresh, '[data-save-report]').isHidden());
 }

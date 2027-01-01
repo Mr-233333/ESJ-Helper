@@ -4,6 +4,7 @@ import { compile, registry, type, limits } from '../../src/debug/protocol.js';
 import { schema } from './debug-schema.mjs';
 import { fixturePage, origin, settingsHash } from './browser-fixtures.mjs';
 import { shapes } from './fixtures/shapes.mjs';
+import { observedDownload } from './download-observer.mjs';
 
 const plan = { type, name: 'fixture-secret: <i>demo</i>', version: 'v1', description: 'fixture-secret', schemaVersion: 2, onError: 'continue', onFinish: 'prompt', steps: [
   { op: 'site.book', args: { id: '9001' } },
@@ -207,9 +208,8 @@ export async function checkProtocol(t, browser) {
   assert(hashes.slice(0,-1).every(hash => !hash || /^#esj-helper-hop=\d+(?:-\d+){3}$/.test(hash)));
   assert(await done.locator('h2').evaluate(el => el.matches(':focus')));
   await done.locator('button').first().click();
-  const event = page.waitForEvent('download');
-  await page.locator('[data-debug-save]').click();
-  const bytes = await readFile(await (await event).path());
+  const file = await observedDownload(page, page.locator('[data-debug-save]'), 'protocol-completed');
+  const bytes = await readFile(await file.path());
   if (source) await writeFile(source + '.result', bytes);
   const report = JSON.parse(bytes);
   assert(!bytes.toString().includes('fixture-secret'));
@@ -264,6 +264,7 @@ export async function checkProtocol(t, browser) {
     await input.setInputFiles({ name: 'example.json', mimeType: 'application/json', buffer: Buffer.from(text) });
     await prompt.locator('form button').first().click();
   }
+  let manualSequence = 0;
   async function manual(steps) {
     const json = JSON.stringify({ type, schemaVersion: 2, mode: 'direct', steps });
     await page.locator('#esj-helper-settings-page input[type=file]').setInputFiles({
@@ -271,9 +272,9 @@ export async function checkProtocol(t, browser) {
     });
     await prompt.locator('[value=confirm]').click();
     await page.locator('[data-debug-save]:enabled').waitFor({ timeout: 5000 });
-    const event = page.waitForEvent('download', { predicate: file => file.suggestedFilename().endsWith('.json') });
-    await page.locator('[data-debug-save]').click();
-    return JSON.parse(await readFile(await (await event).path()));
+    const file = await observedDownload(page, page.locator('[data-debug-save]'), 'protocol-manual-' + ++manualSequence,
+      { predicate: file => file.suggestedFilename().endsWith('.json') });
+    return JSON.parse(await readFile(await file.path()));
   }
   assert.equal(await page.locator('[data-enable]').isChecked(), true);
   const starts = report.results.filter(r => r.step === 'export.start');
@@ -486,9 +487,8 @@ export async function checkProtocol(t, browser) {
   const ticket = gm.get('esj-helper-debug-next');
   assert.equal(JSON.parse(ticket).pending.index, 0);
   await page.evaluate(hash => { location.hash = hash; }, settingsHash + '-diagnostics');
-  const partial = page.waitForEvent('download');
-  await page.locator('[data-debug-save]').click();
-  const json = await readFile(await (await partial).path(), 'utf8');
+  const partial = await observedDownload(page, page.locator('[data-debug-save]'), 'protocol-unlinked');
+  const json = await readFile(await partial.path(), 'utf8');
   assert.doesNotMatch(json, /nonce|9001|https?:|\.html|raw|steps|fixture-secret/);
   const snapshot = JSON.parse(json);
   assert.deepEqual([snapshot.reason,snapshot.completed,snapshot.results], ['unlinked',0,[]]);
@@ -611,16 +611,15 @@ export async function checkHandoff(t, browser) {
   assert(await copy.evaluate(async () => !(await navigator.locks.query()).held.some(lock =>
     lock.name.startsWith('esj-helper-debug-next'))));
   await copy.evaluate(hash => { location.hash = hash; }, settingsHash + '-diagnostics');
-  const partial = copy.waitForEvent('download');
-  await copy.locator('[data-debug-save]').click();
-  const denied = JSON.parse(await readFile(await (await partial).path()));
+  const partial = await observedDownload(copy, copy.locator('[data-debug-save]'), 'handoff-owner-mismatch');
+  const denied = JSON.parse(await readFile(await partial.path()));
   assert.equal(denied.reason, 'ownerMismatch');
 
   // Continue in the real history slot. No synthetic key or authorization.
   assert.equal(await page.evaluate(() => history.state), null);
   await page.evaluate(() => location.reload());
   await page.locator('[data-warning=finish] button').first().click();
-  const done = await save();
+  const done = await save('handoff-completed');
   assert.equal(done.completed, 2);
   assert.equal(done.results[0].association, 'fragment');
   assert.equal(done.results[0].reason, 'verified');
@@ -662,23 +661,22 @@ export async function checkHandoff(t, browser) {
   await output.waitFor({ timeout: 6500 });
   const status = page.locator('[data-check-result]');
   const busy = await status.innerText();
-  async function save() {
-    const event = page.waitForEvent('download');
-    await output.click();
-    const bytes = await readFile(await (await event).path(), 'utf8');
+  async function save(scenario) {
+    const file = await observedDownload(page, output, scenario);
+    const bytes = await readFile(await file.path(), 'utf8');
     assert.doesNotMatch(bytes, /_run|nonce|9001|https?:|\.html|raw|steps|fixture-secret/);
     return JSON.parse(bytes);
   }
-  const waiting = await save();
+  const waiting = await save('handoff-lock-busy');
   assert.deepEqual([waiting.reason, waiting.pending.stage, waiting.completed], ['lockBusy','lock',0]);
   await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 65000; });
-  const expired = await save();
+  const expired = await save('handoff-expired');
   assert.deepEqual([expired.reason,expired.summary.timeouts,expired.pending.stage], ['timeout',1,'lock']);
   assert.notEqual(await status.innerText(), busy);
   assert.equal(gm.get(key), ticket);
   // Replacing the manager's latest report cannot swap the run on screen.
   gm.set(latest, JSON.stringify(report));
-  assert.deepEqual(await save(), expired);
+  assert.deepEqual(await save('handoff-replaced-report'), expired);
   assert.equal(second, 2);
 }
 
