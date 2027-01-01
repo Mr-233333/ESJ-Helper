@@ -21,7 +21,7 @@
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="assets/badges/license.png" width="172" alt="查看專案與第三方授權"></a>
   </p>
   <p class="hero-credit"><a href="https://chatgpt.com/"><img src="assets/badges/built-with-chatgpt.png" width="132" alt="Built with ChatGPT"></a></p>
-  <p class="hero-links"><a href="README.md">简体中文</a> · 繁體中文 · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md">Changelog</a></p>
+  <p class="hero-links"><a href="README.md">简体中文</a> · 繁體中文 · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ## ✨ 功能概覽
@@ -72,7 +72,7 @@
     <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/export-result-light.webp">
     <img src="assets/screenshots/export-result-light.webp" width="780" alt="EPUB 匯出結果，顯示檔案大小、章節、文字轉換、圖片與特殊章節處理統計">
   </picture>
-  <br>匯出結果與異常統計（選擇跳過密碼章節的示例）
+  <br>匯出結果與異常統計
 </p>
 
 ## 📖 全站體驗增強
