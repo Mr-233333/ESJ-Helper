@@ -1,4 +1,4 @@
-<div class="readme-hero" align="center">
+<div class="readme-hero" align="center" style="text-align:center">
   <h1>📚 ESJ Helper</h1>
   <p class="hero-tagline">一鍵匯出小說·全站體驗增強</p>
   <p class="hero-screenshot">
@@ -9,11 +9,11 @@
     </picture>
   </p>
   <p class="hero-website">
-    <a href="https://esj-helper.dogetech.lol/"><img src="assets/badges/website.png" width="44%" alt="開啟 ESJ Helper 官方網站"></a>
+    <a href="https://esj-helper.dogetech.lol/"><img src="assets/badges/website.png" width="360" alt="開啟 ESJ Helper 官方網站"></a>
   </p>
   <p class="hero-actions">
-    <a href="https://sleazyfork.org/zh-TW/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/sleazy-fork.png" width="44%" alt="在 Sleazy Fork 安裝"></a>
-    <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 檢視原始碼"></a>
+    <a href="https://sleazyfork.org/zh-TW/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/sleazy-fork.png" width="360" alt="在 Sleazy Fork 安裝"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="360" alt="在 GitHub 檢視原始碼"></a>
   </p>
   <p class="hero-meta">
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#273"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.7.3" width="105" alt="版本 2.7.3"></a>
@@ -21,7 +21,7 @@
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/LICENSE"><img src="assets/badges/license.png" width="172" alt="查看專案與第三方授權"></a>
   </p>
   <p class="hero-credit"><a href="https://chatgpt.com/"><img src="assets/badges/built-with-chatgpt.png" width="132" alt="Built with ChatGPT"></a></p>
-  <p class="hero-links"><a href="README.md">简体中文</a> · 繁體中文 · <a href="CHANGELOG.md">Changelog</a></p>
+  <p class="hero-links"><a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/README.md">简体中文</a> · 繁體中文 · <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md">Changelog</a></p>
 </div>
 
 ## ✨ 功能概覽
@@ -37,7 +37,7 @@
 2. 開啟 `esjzone.one` 或 `esjzone.cc`（支援含或不含 `www`）上的小說詳細頁面，點選書籍操作列中的 **下載**。
 3. 確認書名、作者、章節範圍與繁簡設定，再選擇 **匯出 TXT** 或 **匯出 EPUB**。
 
-<p align="center">
+<p align="center" style="text-align:center">
   <img src="assets/screenshots/download-entry.webp" width="780" alt="小說詳細頁面的書籍操作列與下載入口">
 </p>
 
@@ -55,18 +55,22 @@
 | 混淆章節 | EPUB 可嵌入字型，預設嘗試壓縮，也可保留原字型或跳過章節。TXT 會標明無法匯出的章節。 |
 | 匯出結果 | 查看檔案大小、章節與圖片統計，以及密碼章節和混淆章節的處理結果。 |
 
+<div align="center" style="text-align:center">
+<center>
 <table>
   <tr>
-    <td width="50%" align="center"><img src="assets/screenshots/epub-cover.webp" width="100%" alt="閱讀器中顯示的 EPUB 封面"><br>封面</td>
-    <td width="50%" align="center"><img src="assets/screenshots/epub-toc-folded.webp" width="100%" alt="Apple Books 中顯示的 EPUB 書內摺疊目錄"><br>書內摺疊目錄</td>
+    <td width="50%" align="center" style="text-align:center"><img src="assets/screenshots/epub-cover.webp" width="380" alt="閱讀器中顯示的 EPUB 封面"><br>封面</td>
+    <td width="50%" align="center" style="text-align:center"><img src="assets/screenshots/epub-toc-folded.webp" width="380" alt="Apple Books 中顯示的 EPUB 書內摺疊目錄"><br>書內摺疊目錄</td>
   </tr>
   <tr>
-    <td width="50%" align="center"><img src="assets/screenshots/epub-reading.webp" width="100%" alt="閱讀器中的 EPUB 正文排版"><br>正文排版</td>
-    <td width="50%" align="center"><img src="assets/screenshots/epub-illustration.webp" width="100%" alt="閱讀器中顯示的 EPUB 內嵌插圖"><br>內嵌插圖</td>
+    <td width="50%" align="center" style="text-align:center"><img src="assets/screenshots/epub-reading.webp" width="380" alt="閱讀器中的 EPUB 正文排版"><br>正文排版</td>
+    <td width="50%" align="center" style="text-align:center"><img src="assets/screenshots/epub-illustration.webp" width="380" alt="閱讀器中顯示的 EPUB 內嵌插圖"><br>內嵌插圖</td>
   </tr>
 </table>
+</center>
+</div>
 
-<p align="center">
+<p align="center" style="text-align:center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/export-result-dark.webp">
     <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/export-result-light.webp">
@@ -79,7 +83,7 @@
 
 - **全站外觀（實驗性）**：可沿用網站、跟隨系統、依固定時間切換或固定深色，提供柔灰、標準、深黑三檔。新安裝預設沿用網站；支援的環境可選擇開啟頁面過渡最佳化，預設關閉。
 
-<p align="center">
+<p align="center" style="text-align:center">
   <img src="assets/screenshots/dark-mode-comparison.webp" width="600" alt="會員專區深色模式修復前後的實機對照：左側有大面積淺色背景，右側配色統一">
   <br>深色模式修復前（左） · 修復後（右）
 </p>
@@ -87,11 +91,11 @@
 - 可**隱藏留言區與社群圖示**，包含小說詳細頁面及章節頁面的留言區，或頂端的 Discord、QQ 入口。
 - **線上繁簡轉換**可沿用網站的轉換，或使用 OpenCC 轉換章節正文。選擇全站覆寫時，網頁文字與瀏覽器分頁標題也會轉換。
 
-<p align="center">
+<p align="center" style="text-align:center">
   <img src="assets/screenshots/comments-before-framed.webp" width="780" alt="隱藏前，小說頁面顯示留言區"><br>
   留言區隱藏前
 </p>
-<p align="center">
+<p align="center" style="text-align:center">
   <img src="assets/screenshots/comments-after-framed.webp" width="780" alt="隱藏後，同一小說頁面不顯示留言區"><br>
   留言區隱藏後
 </p>
@@ -100,7 +104,7 @@
 
 透過網站側欄的 **ESJ Helper 設定**、齒輪或下載視窗的 **更多設定**，也可以點選頁尾版本號進入設定頁面。
 
-<p align="center">
+<p align="center" style="text-align:center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-portrait-dark.webp">
     <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/settings-portrait-light.webp">
@@ -142,11 +146,11 @@
 
 ## 🛡️ 品質驗收
 
-<p align="center">
-  <a href="https://github.com/Mr-233333/ESJ-Helper/actions"><img src="assets/badges/github-actions.png" width="44%" alt="Tested on GitHub Actions"></a>
-  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48560278651"><img src="assets/badges/circleci.png" width="44%" alt="Verified on CircleCI"></a>
+<p align="center" style="text-align:center">
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions"><img src="assets/badges/github-actions.png" width="360" alt="Tested on GitHub Actions"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48560278651"><img src="assets/badges/circleci.png" width="360" alt="Verified on CircleCI"></a>
 </p>
-<p align="center">
+<p align="center" style="text-align:center">
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/51548892885"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/50696316707"><img src="assets/badges/beta.png" width="82" alt="Beta · PASS"></a>
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/49729557553"><img src="assets/badges/stable.png" width="97" alt="Stable · PASS"></a>
@@ -154,13 +158,13 @@
 
 ESJ Helper 採用 Alpha、Beta 和 Stable 分階段驗收，透過多環境自動化測試核對閱讀功能及匯出結果，並使用 EPUBCheck 驗證 EPUB 是否合乎規範。上方 PASS 徽章連結到各階段已通過的版本驗收紀錄。
 
-[驗收規範](docs/quality/README.md)
+[驗收規範](https://github.com/Mr-233333/ESJ-Helper/blob/main/docs/quality/README.md)
 
 ## 🌐 隱私與網路
 
 腳本沿用瀏覽器的登入狀態讀取章節，並依需求請求封面、插圖（可能跨網域）、轉換詞庫及版本資訊。繁簡轉換與檔案產生均在本機完成，不主動上傳書名、正文或匯出檔案，也不收集遙測資料。
 
-診斷與調試預設關閉，報告不會自動上傳，可能包含作品及章節編號，分享前請核對。[匯出診斷](docs/diagnostics.md) · [調試腳本](docs/debug-script.md#快速开始)
+診斷與調試預設關閉，報告不會自動上傳，可能包含作品及章節編號，分享前請核對。[匯出診斷](https://github.com/Mr-233333/ESJ-Helper/blob/main/docs/diagnostics.md) · [調試腳本](https://github.com/Mr-233333/ESJ-Helper/blob/main/docs/debug-script.md#快速开始)
 
 請僅匯出有權儲存的內容，並遵守網站規範及作品著作權。
 
