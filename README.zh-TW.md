@@ -9,11 +9,11 @@
     </picture>
   </p>
   <p class="hero-website">
-    <a href="https://esj-helper.dogetech.lol/"><img src="assets/badges/website.png" width="360" alt="開啟 ESJ Helper 官方網站"></a>
+    <a href="https://esj-helper.dogetech.lol/"><img src="assets/badges/website.png" width="44%" alt="開啟 ESJ Helper 官方網站"></a>
   </p>
   <p class="hero-actions">
-    <a href="https://sleazyfork.org/zh-TW/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/sleazy-fork.png" width="360" alt="在 Sleazy Fork 安裝"></a>
-    <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="360" alt="在 GitHub 檢視原始碼"></a>
+    <a href="https://sleazyfork.org/zh-TW/scripts/606727"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/sleazy-fork.png" width="44%" alt="在 Sleazy Fork 安裝"></a>
+    <a href="https://github.com/Mr-233333/ESJ-Helper"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/github.png" width="44%" alt="在 GitHub 檢視原始碼"></a>
   </p>
   <p class="hero-meta">
     <a href="https://github.com/Mr-233333/ESJ-Helper/blob/main/CHANGELOG.md#273"><img src="https://raw.githubusercontent.com/Mr-233333/ESJ-Helper/refs/heads/main/assets/badges/version.png?v=2.7.3" width="105" alt="版本 2.7.3"></a>
@@ -147,8 +147,8 @@
 ## 🛡️ 品質驗收
 
 <p align="center" style="text-align:center">
-  <a href="https://github.com/Mr-233333/ESJ-Helper/actions"><img src="assets/badges/github-actions.png" width="360" alt="Tested on GitHub Actions"></a>
-  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48560278651"><img src="assets/badges/circleci.png" width="360" alt="Verified on CircleCI"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions"><img src="assets/badges/github-actions.png" width="44%" alt="Tested on GitHub Actions"></a>
+  <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/48560278651"><img src="assets/badges/circleci.png" width="44%" alt="Verified on CircleCI"></a>
 </p>
 <p align="center" style="text-align:center">
   <a href="https://github.com/Mr-233333/ESJ-Helper/actions/runs/51548892885"><img src="assets/badges/alpha.png" width="92" alt="Alpha · PASS"></a>
