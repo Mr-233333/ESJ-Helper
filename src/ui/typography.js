@@ -21,12 +21,12 @@ export function mountUiTypography() {
       font-family: ${uiFontFamily} !important;
     }
 
-    #esj-helper-settings-page [data-preference-fields] :is(legend, strong) {
+    #esj-helper-settings-page [data-preference-fields] :is(legend, strong, strong label) {
       font-family: "Maven Pro", Helvetica, Arial, "PingFang SC", "PingFang TC", "Noto Sans CJK SC", "Noto Sans CJK TC", sans-serif !important;
       font-weight: 700 !important;
       font-synthesis: weight;
     }
-    #esj-helper-settings-page [data-preference-fields] :is(label, small, select, .esj-setting-hint) {
+    #esj-helper-settings-page [data-preference-fields] :is(label:not(:where(strong *)), small, select, .esj-setting-hint) {
       font-weight: 400 !important;
     }
 

@@ -78,7 +78,7 @@ export function mountSettingsPageStyles() {
       background-color:var(--esj-panel); color:var(--esj-text); border:1px solid var(--esj-edge);
       margin-block:0; border-radius:7px; box-shadow:none;
     }
-    :root[data-esj-dark] #${settingsPageId} :is(.card-header,.card-body,.page-title,.h6,legend,label,.esj-more a,.esj-warning h2) {
+    :root[data-esj-dark] #${settingsPageId} :is(.card-header,.card-body,.page-title,.h6,legend,label:not(:where(small *)),.esj-more a,.esj-warning h2) {
       background-color:transparent; color:var(--esj-text)!important; border-color:var(--esj-edge);
     }
     #${settingsPageId} #esj-appearance-panel .form-control {
@@ -122,8 +122,7 @@ export function mountSettingsPageStyles() {
       content:''; position:absolute; inset:calc((var(--esj-help-size) - 24px) / 2); border-radius:50%;
     }
     #${settingsPageId} .esj-appearance-help:focus-visible { outline:2px solid var(--esj-accent); outline-offset:1px; }
-    #${settingsPageId} [data-appearance-transition-row] strong label,
-    #${settingsPageId} .esj-compat-help-row label { margin:0; font-weight:inherit; }
+    #${settingsPageId} .esj-setting-row :is(strong, small) label { margin:0; }
 
     #${settingsPageId} .esj-fold > :last-child { display:flex; align-items:center; flex:none; gap:8px; }
     #${settingsPageId} [data-mode] { margin:0; line-height:1; white-space:nowrap; }
@@ -155,6 +154,7 @@ export function mountSettingsPageStyles() {
     }
     #${settingsPageId} .esj-reset-dialog::backdrop { background-color: var(--esj-backdrop,rgb(0 0 0 / 32%)); }
     #${settingsPageId} .esj-setting-row small { display: block; color: var(--esj-muted); }
+    #${settingsPageId} small label { color: inherit !important; }
     #${settingsPageId} .esj-setting-row strong + small { margin-top: 4px; }
     #${settingsPageId} .esj-setting-row .form-control { width: min(58%, 17rem); min-width: 0; margin: 0; }
     #${settingsPageId} .esj-setting-row .btn { flex-shrink: 0; margin: 0; }

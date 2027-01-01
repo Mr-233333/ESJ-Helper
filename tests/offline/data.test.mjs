@@ -393,6 +393,39 @@ test('O42 Five equal separators, bilingual settings and hidden export preference
       assert.match(await root.locator('#esj-font-hint').textContent(), /[^。.]$/);
     }
   }
+  await fold('appearance').press('Enter');
+  await look.selectOption('system');
+  const depth = root.locator('[name=appearanceDepth]');
+  const typographyIssues = [];
+  for (const [theme, ink, muted] of [
+    ['light', 'rgb(96, 105, 117)', 'rgb(103, 117, 128)'],
+    ['gray', 'rgb(242, 244, 245)', 'rgb(204, 214, 223)'],
+    ['standard', 'rgb(225, 229, 232)', 'rgb(178, 188, 197)'],
+    ['black', 'rgb(225, 229, 232)', 'rgb(170, 182, 191)'],
+  ]) {
+    await page.emulateMedia({ colorScheme: theme === 'light' ? 'light' : 'dark' });
+    if (theme !== 'light') await depth.selectOption(theme);
+    await page.waitForSelector(theme === 'light' ? 'html:not([data-esj-dark])' : 'html[data-esj-dark=' + theme + ']');
+    const issues = await root.evaluate((node, { ink, muted }) => {
+      const errors = [];
+      for (const [selector, weight, color] of [
+        ['[data-preference-fields] :is(legend, strong, strong label), .esj-tool-rows strong', '700', ink],
+        ['[data-preference-fields] label:not(strong *, small *)', '400', ink],
+        ['.esj-setting-row :is(small, small label), .esj-setting-hint, .esj-appearance-experimental', '400', muted],
+      ]) {
+        for (const el of node.querySelectorAll(selector)) {
+          if (!el.textContent.trim()) continue;
+          const css = getComputedStyle(el);
+          if (css.fontWeight !== weight || css.color !== color) {
+            errors.push((el.dataset.label || el.textContent.trim()) + ' (' + css.fontWeight + ', ' + css.color + ')');
+          }
+        }
+      }
+      return errors;
+    }, { ink, muted });
+    typographyIssues.push(...issues.map(issue => theme + ': ' + issue));
+  }
+  assert.deepEqual(typographyIssues, [], 'settings typography across all four palettes');
   await root.locator('[data-reset-preferences]').click();
   const reset = root.locator('dialog button[value=reset]');
   await reset.evaluate(el => { el.click(); el.form.requestSubmit(el); });
